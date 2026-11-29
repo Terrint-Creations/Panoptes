@@ -166,6 +166,7 @@ class GraphPanel(QWidget):
     node_selected = Signal(object)          # Finding or Entity
     search_entity = Signal(object)          # Entity -> extend the case with a full search
     run_transform = Signal(object, str)     # (Entity, source name) -> single transform
+    open_url = Signal(str, str)             # (url, "" | "panoptes" | "system")
 
     def __init__(self, sources_for_kind):
         super().__init__()
@@ -230,7 +231,8 @@ class GraphPanel(QWidget):
         # What the clicked dot is: a card over the graph's corner.
         from PySide6.QtWidgets import QTextBrowser
         self.info = QTextBrowser(self.view)
-        self.info.setOpenExternalLinks(True)
+        self.info.setOpenLinks(False)
+        self.info.anchorClicked.connect(lambda u: self.open_url.emit(u.toString(), ""))
         self.info.setStyleSheet("QTextBrowser{background:rgba(22,27,34,235);border:1px solid #30363d;border-radius:8px;"
                                 "padding:8px;color:#e6edf3;font-size:12px}")
         self.info.setFixedWidth(340)
@@ -413,9 +415,7 @@ class GraphPanel(QWidget):
         if d["entity"] is not None:
             self.search_entity.emit(d["entity"])
         elif d["finding"] is not None and d["finding"].url:
-            from PySide6.QtCore import QUrl
-            from PySide6.QtGui import QDesktopServices
-            QDesktopServices.openUrl(QUrl(d["finding"].url))
+            self.open_url.emit(d["finding"].url, "")
 
     def _menu(self, pos):
         node = self._node_at(pos)
@@ -429,9 +429,9 @@ class GraphPanel(QWidget):
         elif d["finding"] is not None:
             targets = list(d["finding"].pivots)
             if d["finding"].url:
-                from PySide6.QtCore import QUrl
-                from PySide6.QtGui import QDesktopServices
-                menu.addAction("Open link", lambda: QDesktopServices.openUrl(QUrl(d["finding"].url)))
+                u = d["finding"].url
+                menu.addAction("Open in Panoptes browser", lambda: self.open_url.emit(u, "panoptes"))
+                menu.addAction("Open in your default browser", lambda: self.open_url.emit(u, "system"))
         for ent in targets[:4]:
             menu.addAction(f"Search {ent.kind}: {ent.value[:40]} (add to case)", lambda e=ent: self.search_entity.emit(e))
             sub = menu.addMenu(f"Run transform on {ent.value[:30]}")

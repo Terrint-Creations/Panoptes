@@ -108,9 +108,56 @@ def detect_kind(value: str) -> str:
     return "username"
 
 
+class InputError(ValueError):
+    """Input that can't be what it looks like (a broken email). `suggestions` are what was probably meant."""
+
+    def __init__(self, message: str, suggestions: list[str] | None = None):
+        super().__init__(message)
+        self.suggestions = suggestions or []
+
+
+def clean_input(value: str) -> str:
+    """Undo the wrappers copying adds: 'mailto:', <angle brackets>, quotes, 'name [at] site [dot] com',
+    spaces around the @."""
+    v = value.strip().strip('"\'').strip()
+    v = re.sub(r"^mailto:", "", v, flags=re.I)
+    if v.startswith("<") and v.endswith(">"):
+        v = v[1:-1].strip()
+    v = re.sub(r"\s*[\[(]\s*at\s*[\])]\s*", "@", v, flags=re.I)
+    v = re.sub(r"\s*[\[(]\s*dot\s*[\])]\s*", ".", v, flags=re.I)
+    if re.fullmatch(r"[^\s@]+\s*@\s*[^\s@]+\.[^\s@]+", v):
+        v = re.sub(r"\s*@\s*", "@", v)
+    return v.rstrip(".,;:")
+
+
+def _broken_email(v: str) -> InputError | None:
+    """An address that can't be one - searched as a username it would only find unrelated accounts."""
+    if v.startswith("@") or " " in v.strip():
+        return None                          # @handle, or a name
+    parts = v.split("@")
+    if len(parts) > 2 and all(parts):
+        first, last = parts[0], parts[-1]
+        ideas = [f"{first}@{last}"]
+        for middle in parts[1:-1]:
+            if "." in middle:
+                ideas.append(f"{first}@{middle}")
+            else:
+                ideas.append(f"{first}@{middle}.{last.split('.', 1)[-1]}" if "." in last else f"{first}@{middle}.com")
+        return InputError(f"'{v}' has {len(parts) - 1} @ signs, so it isn't an email address.", list(dict.fromkeys(ideas)))
+    if len(parts) == 2 and all(parts) and "." not in parts[1] and re.fullmatch(r"[\w.+\-]+", parts[0]) \
+            and re.fullmatch(r"[\w\-]+", parts[1]):
+        return InputError(f"'{v}' is missing the end of the address (.com, .is, ...).",
+                          [f"{v}.com", f"{parts[0]}@gmail.com"])
+    return None
+
+
 def parse_target(value: str, kind: str | None = None) -> Entity:
     """Turn raw user input into an Entity, auto-detecting the kind if not given."""
-    v = value.strip().strip('"')
+    v = clean_input(value)
+    if not kind or kind == "auto" or kind == "email":
+        broken = _broken_email(v)
+        if broken:
+            raise broken
     if kind and kind != "auto":
         if kind not in KINDS:
             raise ValueError(f"Unknown target type '{kind}'. Choose from: {', '.join(KINDS)}")
@@ -144,7 +191,10 @@ def normalize_domain(value: str) -> str:
 
 def parse_all(value: str) -> list[Entity]:
     """Target type 'all': every plausible reading of the input (a handle, a person's name, the detected type…)."""
-    v = value.strip().strip('"')
+    v = clean_input(value)
+    broken = _broken_email(v)
+    if broken:
+        raise broken
     out: list[Entity] = []
     try:
         out.append(parse_target(v))
@@ -158,8 +208,15 @@ def parse_all(value: str) -> list[Entity]:
             out.append(Entity("username", handle))
         out.append(Entity("company", v))
     elif kind == "email":
-        out.append(Entity("username", v.split("@")[0]))
-        out.append(Entity("domain", v.split("@")[1].lower()))
+        from panoptes.sources.email import FREE_PROVIDERS, GENERIC_LOCALPARTS, _owner_label
+        local, domain = v.split("@")[0], v.split("@")[1].lower()
+        owner = _owner_label(local, domain)
+        if owner:
+            out.append(Entity("username", owner))      # jane@janedoe.com: the handle is janedoe, not 'jane'
+        elif local.lower() not in GENERIC_LOCALPARTS:
+            out.append(Entity("username", local))
+        if domain not in FREE_PROVIDERS:
+            out.append(Entity("domain", domain))
     elif kind == "username" and re.fullmatch(r"[A-Za-z0-9_.\-]{2,40}", v):
         out.append(Entity("username", v.lstrip("@")))
     seen, res = set(), []

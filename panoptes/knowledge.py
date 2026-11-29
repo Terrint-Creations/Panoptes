@@ -56,8 +56,10 @@ class Knowledge:
         f.confidence = max(f.confidence, confidence)
         f.user_supplied = f.user_supplied or user_supplied
 
-    def add_entity(self, entity: Entity, user_supplied: bool = False) -> None:
-        self.add(entity.kind, entity.value, "user" if user_supplied else "pivot", 1.0 if user_supplied else 0.7,
+    def add_entity(self, entity: Entity, user_supplied: bool = False, confidence: float = 0.7) -> None:
+        """A searched identifier is a fact too - as trusted as the lead that produced it (a name worked out from a
+        personal domain at 0.9 is the subject's name; a guessed handle at 0.6 isn't)."""
+        self.add(entity.kind, entity.value, "user" if user_supplied else "pivot", 1.0 if user_supplied else confidence,
                  user_supplied)
 
     def observe(self, f: Finding) -> None:
@@ -98,6 +100,10 @@ class Knowledge:
         cc = self.phone_country()
         if cc:
             return cc
+        for place in self.trusted_values("location"):          # "based in Iceland", "Oslo, Norway"
+            cc = country_of(place)
+            if cc:
+                return cc
         from panoptes.sources.synthesis import _name_origin
         for n in self.trusted_values("name"):
             o = _name_origin(n)
@@ -166,9 +172,29 @@ class Knowledge:
         for n in names:
             if len(n) >= 2 and d[-1] == n[-1]:
                 return None          # same surname
+            if len(n) >= 2 and d[:2] == n[:2]:
+                return None          # same first two names ('Jane Doe Photography', 'Jane Doe Smith')
             if set(d) <= set(n):
                 return None          # a shortened form of the known name
+            if _extends(d, n):
+                return None          # the known name and more: a middle name, patronymic or initial
         return " ".join(display.split())
+
+    def fuller_name(self, display: str) -> str | None:
+        """The trusted name that `display` extends (more parts, nothing contradicting), if any."""
+        shown = re.split(r"\s\(@", display)[0]
+        if not looks_like_name(shown):
+            return None                       # a job, a brand, an initial - not a fuller name
+        d = norm_text(shown).split()
+        # a platform that cuts names short ('Jane Doe Smi' next to 'Jane Doe Smith') shows a truncation
+        for (kind, other), _fact in self.facts.items():
+            o = norm_text(other).split()
+            if kind == "name" and len(o) == len(d) and o[:-1] == d[:-1] and o[-1] != d[-1] and o[-1].startswith(d[-1]):
+                return None
+        for n in self.trusted_values("name"):
+            if _extends(d, norm_text(n).split()):
+                return n
+        return None
 
     def user_names(self) -> list[str]:
         return [f.value for (k, _), f in self.facts.items() if k == "name" and f.user_supplied]
@@ -178,6 +204,71 @@ class Knowledge:
         for n in self.trusted_values("name"):
             toks |= set(norm_text(n).split())
         return toks
+
+
+COUNTRIES = {
+    "iceland": "IS", "island": "IS", "ísland": "IS", "norway": "NO", "norge": "NO", "sweden": "SE", "sverige": "SE",
+    "denmark": "DK", "danmark": "DK", "finland": "FI", "suomi": "FI", "faroe islands": "FO", "greenland": "GL",
+    "united kingdom": "GB", "uk": "GB", "england": "GB", "scotland": "GB", "wales": "GB", "northern ireland": "GB",
+    "ireland": "IE", "united states": "US", "usa": "US", "u.s.": "US", "america": "US", "canada": "CA",
+    "mexico": "MX", "brazil": "BR", "argentina": "AR", "chile": "CL", "colombia": "CO", "peru": "PE",
+    "germany": "DE", "deutschland": "DE", "france": "FR", "spain": "ES", "españa": "ES", "portugal": "PT",
+    "italy": "IT", "italia": "IT", "netherlands": "NL", "holland": "NL", "belgium": "BE", "switzerland": "CH",
+    "austria": "AT", "poland": "PL", "polska": "PL", "czechia": "CZ", "czech republic": "CZ", "slovakia": "SK",
+    "hungary": "HU", "romania": "RO", "bulgaria": "BG", "greece": "GR", "turkey": "TR", "türkiye": "TR",
+    "ukraine": "UA", "russia": "RU", "estonia": "EE", "latvia": "LV", "lithuania": "LT", "croatia": "HR",
+    "serbia": "RS", "slovenia": "SI", "israel": "IL", "egypt": "EG", "south africa": "ZA", "nigeria": "NG",
+    "kenya": "KE", "morocco": "MA", "india": "IN", "pakistan": "PK", "bangladesh": "BD", "china": "CN",
+    "japan": "JP", "south korea": "KR", "korea": "KR", "taiwan": "TW", "hong kong": "HK", "singapore": "SG",
+    "malaysia": "MY", "indonesia": "ID", "philippines": "PH", "thailand": "TH", "vietnam": "VN",
+    "australia": "AU", "new zealand": "NZ", "united arab emirates": "AE", "uae": "AE", "saudi arabia": "SA",
+    "luxembourg": "LU", "malta": "MT", "cyprus": "CY",
+}
+
+
+NOT_NAME_WORDS = {
+    "photographer", "photography", "photo", "photos", "studio", "studios", "official", "music", "art", "arts",
+    "artist", "design", "designer", "designs", "films", "film", "media", "commercial", "stock", "tv", "channel",
+    "page", "blog", "shop", "store", "productions", "production", "records", "the", "and", "by", "on", "at", "of",
+    "official", "real", "team", "group", "club", "fan", "fans", "news", "gaming", "games", "games", "dev", "developer",
+    "consulting", "consultant", "agency", "company", "ltd", "inc", "llc", "ehf", "gmbh", "ab", "as", "photographie",
+    "fotografie", "fotografi", "foto", "ljósmyndari", "ljosmyndari", "videography", "video", "videos", "podcast",
+    "coach", "coaching", "author", "writer", "dj", "mc", "mr", "mrs", "ms", "dr", "official", "account", "vlog",
+}
+
+
+def looks_like_name(text: str) -> bool:
+    """A person's name: 2-5 words, letters only, no initials, none of them a job, brand or filler word.
+    'Jane Mary Doe' yes; 'Jane Doe Photographer', 'Jane D.', 'Jane Doe | Studio' no."""
+    words = re.split(r"\s+", re.sub(r"\s\(@.*$", "", text.strip()))
+    if not 2 <= len(words) <= 5:
+        return False
+    for w in words:
+        core = w.strip(".,'’-")
+        if len(core) < 2 or not re.fullmatch(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*", core) or core.lower() in NOT_NAME_WORDS:
+            return False
+    return True
+
+
+def country_of(place: str) -> str | None:
+    """ISO code of the country a place string names ('Reykjavik, Iceland' -> 'IS'), if it names one."""
+    t = " " + re.sub(r"[^\w.' ]+", " ", place.lower()) + " "
+    for name, cc in sorted(COUNTRIES.items(), key=lambda x: -len(x[0])):
+        if f" {name} " in t:
+            return cc
+    return None
+
+
+def _extends(longer: list[str], known: list[str]) -> bool:
+    """'Jane Mary Doe' / 'Jane Doe Smith' / 'Jane Doe S.' all extend 'Jane Doe': every part of the known name is
+    there, in order, and the extra parts are names or initials. That's the same person's fuller name."""
+    if len(known) < 2 or len(longer) <= len(known):
+        return False
+    i = 0
+    for w in longer:
+        if i < len(known) and (w == known[i] or (len(w) == 1 and known[i].startswith(w))):
+            i += 1
+    return i == len(known)
 
 
 def _host(url: str | None) -> str:
@@ -245,7 +336,7 @@ def owned(report: Report, f: Finding, ambiguous: set[str]) -> bool:
     return bool(f.data.get("corroborated_by")) or (f.url and _host(f.url) in corroborated_hosts(report, t))
 
 
-LINKING_EVIDENCE = ("name '", "email '", "domain '", "username '", "same face as")
+LINKING_EVIDENCE = ("name '", "email '", "phone '", "domain '", "username '", "same face as")
 
 
 def doubtful_entities(report: Report) -> set[str]:
@@ -258,7 +349,8 @@ def doubtful_entities(report: Report) -> set[str]:
         if f.data.get("conflicts_with"):
             conflicted.add(str(f.target))
         ev = f.data.get("corroborated_by") or []
-        if f.category != "email" and any(str(e).startswith(LINKING_EVIDENCE) for e in ev):
+        own_contact = any("the subject's own" in str(e) for e in ev)
+        if (f.category != "email" or own_contact) and any(str(e).startswith(LINKING_EVIDENCE) for e in ev):
             corroborated.add(str(f.target))
     roots = {str(e) for e, d, _ in report.entities.values() if d == 0}
     speculative = set(report.meta.get("speculative", []))
@@ -298,6 +390,14 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
             f.sources.add("cross-check")
             changed.append(f)
         display = f.data.get("display_name") or (f.value if f.category == "profile" and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)) else "")
+        fuller = kb.fuller_name(display) if display else None
+        if fuller and "fuller name" not in " ".join(f.data.get("corroborated_by", [])):
+            # 'Jane Mary Doe' on the subject's own account: the same person's fuller name - a sharper lead
+            f.data.setdefault("corroborated_by", []).append(f"fuller name of '{fuller}'")
+            f.confidence = combine_confidence(f.confidence, 0.5)
+            if not any(p.kind == "name" for p in f.pivots):
+                f.pivots = list(f.pivots) + [Entity("name", " ".join(display.split()))]
+            changed.append(f)
         if display and not f.data.get("conflicts_with"):
             other = kb.name_conflict(display)
             if other:
@@ -306,6 +406,47 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
                 changed.append(f)
     changed += _place_corroboration(report, kb)
     changed += _image_corroboration(report)
+    changed += _shows_subject_contact(report, kb)
+    changed += _namesake_listings(report, kb)
+    return changed
+
+
+def _namesake_listings(report: Report, kb: Knowledge) -> list[Finding]:
+    """Directory listings found by a shorter name, judged again once the subject's fuller name is known: 'Jane Doe
+    Smith' isn't the subject 'Jane Doe Brown', even though both came up for 'Jane Doe'."""
+    known = [norm_text(n).split() for n in kb.trusted_values("name")]
+    changed = []
+    for f in report.findings.values():
+        listed = f.data.get("listed_name")
+        if not listed or f.data.get("namesake"):
+            continue
+        s, searched = norm_text(listed).split(), norm_text(f.target.value).split()
+        for k in known:
+            if _extends(k, searched) and _extends(s, searched) and set(k) != set(s) and not _extends(s, k):
+                # marks just this finding (not its whole entity: the searched name is still the subject's)
+                f.data["namesake"] = f"listed as '{listed}', the subject is '{' '.join(k)}'"
+                f.confidence = round(f.confidence * 0.4, 3)
+                changed.append(f)
+                break
+    return changed
+
+
+def _shows_subject_contact(report: Report, kb: Knowledge) -> list[Finding]:
+    """Another site that lists the subject's own email or phone (a company website, a profile page) is tied to the
+    subject - the same address on two sites is one of the strongest links there is."""
+    own = {norm_text(v) for kind in ("email", "phone") for v in kb.trusted_values(kind)}
+    if not own:
+        return []
+    changed = []
+    for f in report.findings.values():
+        if f.category not in ("email", "phone") or norm_text(f.value) not in own or norm_text(f.target.value) in own:
+            continue
+        note = f"email '{f.value}' (the subject's own)" if f.category == "email" else f"phone '{f.value}' (the subject's own)"
+        if note in f.data.get("corroborated_by", []):
+            continue
+        f.data.setdefault("corroborated_by", []).append(note)
+        f.sources.add("cross-check")
+        changed.append(f)
     return changed
 
 

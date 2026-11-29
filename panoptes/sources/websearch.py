@@ -60,6 +60,54 @@ def _mentions(text: str, term: str) -> bool:
     return term.lower() in t
 
 
+LEGAL_SUFFIXES = ["ehf", "hf", "Ltd", "Inc", "LLC", "GmbH", "AB", "AS", "ApS", "Oy", "BV", "SARL", "SRL", "Pty"]
+# The company forms people in each country actually use - one short query each beats one long OR-query, which
+# search engines quietly mangle.
+COUNTRY_SUFFIXES = {"IS": ["ehf", "hf"], "NO": ["AS"], "SE": ["AB"], "DK": ["ApS"], "FI": ["Oy"], "DE": ["GmbH"],
+                    "AT": ["GmbH"], "CH": ["GmbH", "AG"], "GB": ["Ltd"], "IE": ["Ltd"], "US": ["LLC", "Inc"],
+                    "CA": ["Inc"], "AU": ["Pty Ltd"], "NZ": ["Ltd"], "NL": ["BV"], "BE": ["BV"], "FR": ["SARL", "SAS"],
+                    "IT": ["SRL"], "ES": ["SL"], "PT": ["Lda"], "PL": ["sp. z o.o."], "EE": ["OÜ"], "LV": ["SIA"],
+                    "LT": ["UAB"], "CZ": ["s.r.o."], "SK": ["s.r.o."], "IN": ["Pvt Ltd"], "SG": ["Pte Ltd"]}
+COMPANY_IN_TEXT = re.compile(     # capitalised words + a legal suffix (only the suffix ignores case)
+    r"(?<![\w&'’.\-])((?:[A-ZÀ-ÖØ-Þ0-9][\w&'’.\-]*\s+){1,4}"
+    r"(?i:ehf|hf|slf|sf|ltd|limited|inc|llc|gmbh|ab|as|asa|aps|a/s|oy|oyj|bv|nv|sarl|sas|srl|spa|plc|pty ltd))\.?"
+    r"(?=[\s,;:)|]|$)")
+
+
+def companies_in(text: str, person: str) -> list[str]:
+    """Company names with a legal suffix ('Acme ehf.', 'Blue Ocean Labs Ltd') in text that also names the person."""
+    folded = text.lower()
+    if not all(p.lower() in folded for p in person.split()[:1]) or person.split()[-1].lower() not in folded:
+        return []
+    out = []
+    for m in COMPANY_IN_TEXT.finditer(text):
+        name = re.sub(r"\s+", " ", m.group(1)).strip(" .")
+        words = name.split()
+        while words and words[0].lower() in ("the", "and", "of", "in", "at", "for", "by", "with", "a", "an"):
+            words = words[1:]
+        if len(words) >= 2:
+            out.append(" ".join(words))
+    return list(dict.fromkeys(out))[:5]
+
+
+def company_site(url: str, company: str) -> str | None:
+    """The domain of a result that is the company's own website: its name is the domain's name."""
+    from panoptes.models import _base_domain
+    host = (urlparse(url).hostname or "").lower()
+    if not host:
+        return None
+    label = _base_domain(host).split(".")[0].replace("-", "")
+    words = [w for w in re.findall(r"[a-z0-9]+", company.lower()) if w not in LEGAL_WORDS]
+    joined = "".join(words)
+    if len(joined) >= 4 and (label == joined or (label.startswith(joined) and len(label) - len(joined) <= 9)):
+        return _base_domain(host)
+    return None
+
+
+LEGAL_WORDS = {"ehf", "hf", "slf", "sf", "ltd", "limited", "inc", "llc", "gmbh", "ab", "as", "asa", "aps", "oy", "bv",
+               "sarl", "srl", "plc", "pty", "the", "co", "company", "corp"}
+
+
 class WebSearchSource(Source):
     name = "web-search"
     kinds = ("username", "email", "name", "phone", "company")
@@ -107,7 +155,13 @@ class WebSearchSource(Source):
                     ("Code / paste mention", f'{q} (site:github.com OR site:gitlab.com OR site:pastebin.com)')]
             if domain:
                 out.append(("Email written out", f'"{local} at {domain.split(".")[0]}"'))
+        elif entity.kind == "company":
+            kb = ctx.knowledge
+            places = list(dict.fromkeys(p.split(",")[0].strip() for p in (kb.trusted_values("location") if kb else [])))
+            out += [("Company + place", f'{q} "{p}"') for p in places[:2] if p]
         elif entity.kind == "name":
+            cc = ctx.knowledge.country_code() if ctx.knowledge else None
+            out += [("Companies & ventures", f'{q} {suffix}') for suffix in COUNTRY_SUFFIXES.get(cc or "", ["Ltd", "Inc"])]
             out += [("CV / résumé", f'{q} (cv OR resume OR "curriculum vitae" OR portfolio)'),
                     ("Contact details", f'{q} ("@gmail.com" OR "@outlook.com" OR "@hotmail.com" OR "@yahoo.com" OR '
                                         f'"@icloud.com" OR phone OR contact)'),
@@ -133,9 +187,15 @@ class WebSearchSource(Source):
 
         # every query starts at once; the search layer paces each engine and spreads queries across engines
         tasks = [asyncio.ensure_future(one(label, query)) for label, query in queries]
+        read_pages: list[str] = []
+        found_site = False
         for fut in asyncio.as_completed(tasks):
             label, query, results = await fut
             ctx.touch()
+            if entity.kind == "name":
+                # snippets are often just a title: the pages themselves are read for the companies named there
+                read_pages += [r["url"] for r in results[:4] if r.get("url") and _mentions(f"{r['title']} {r['url']}",
+                                                                                          entity.value.split()[-1])]
             empty += not results
             if not results and label == "Web mention" and not ctx.shared.get("search-throttle-warned"):
                 ctx.shared["search-throttle-warned"] = True
@@ -156,12 +216,118 @@ class WebSearchSource(Source):
                 handle = social_handle(url)
                 piv = [Entity("username", handle)] if handle and handle.lower() != entity.value.lower() and entity.kind != "name" else []
                 piv += [Entity("email", e) for e in extract_emails(text) if e != entity.value.lower()][:3]
+                if entity.kind == "name":
+                    for comp in companies_in(text, entity.value):
+                        yield Finding(category="company", title="Company named with this person", value=comp,
+                                      source=self.name, target=entity, confidence=0.5, url=url,
+                                      data={"page_title": res["title"], "snippet": res["snippet"][:300]},
+                                      pivots=[Entity("company", comp)])
+                site = company_site(url, entity.value) if entity.kind == "company" else None
+                conf_here = None
+                if entity.kind == "company" and ctx.knowledge:
+                    # A company name is shared all over the world: a result that matches the subject's place (named,
+                    # or on that country's domain) is about this one; others are probably namesakes.
+                    from panoptes.knowledge import COUNTRIES
+                    cc = (ctx.knowledge.country_code() or "").lower()
+                    places = [p.split(",")[0].strip().lower() for p in ctx.knowledge.trusted_values("location")]
+                    places += [n for n, c in COUNTRIES.items() if c.lower() == cc]
+                    host = (urlparse(url).hostname or "").lower()
+                    local = (label == "Company + place" or (cc and host.endswith("." + cc))
+                             or any(p and p in text.lower() for p in places))
+                    if cc or places:
+                        conf_here = 0.6 if local else 0.3
+                        if not local:
+                            site = None          # not following a namesake's website
+                if site:
+                    piv = piv + [Entity("domain", site)]
+                    label = "Company website (likely)"
+                    found_site = True
                 yield Finding(category="web", title=label, value=url, url=url, source=self.name, target=entity,
                               sources={res.get("engine", "web")},
-                              confidence=(0.6 if entity.kind in ("username", "email", "phone") else 0.5) if exact else 0.35,
+                              confidence=conf_here if conf_here is not None else
+                              (0.6 if entity.kind in ("username", "email", "phone") else 0.5) if exact else 0.35,
                               data={"page_title": res["title"], "snippet": res["snippet"][:400], "query": query,
                                     "site": urlparse(url).hostname, "date": res.get("date")},
                               pivots=piv if exact else [])
+        if read_pages:
+            async for f in read_for_ventures(ctx, entity, read_pages, self.name):
+                yield f
+        if entity.kind == "company" and not found_site:
+            f = await guess_company_site(ctx, entity, self.name)
+            if f:
+                yield f
+
+
+async def guess_company_site(ctx: Context, entity: Entity, source: str) -> Finding | None:
+    """No search result was the company's own site: try the domains a company of that name would have (its name
+    on the subject's country domain, then .com) and keep one whose page names the company."""
+    import httpx
+    from panoptes.sources.sitereader import page_text
+    words = [w for w in re.findall(r"[a-z0-9]+", _ascii(entity.value).lower()) if w not in LEGAL_WORDS]
+    if not words or len("".join(words)) < 4:
+        return None
+    cc = (ctx.knowledge.country_code() or "").lower() if ctx.knowledge else ""
+    labels = list(dict.fromkeys(["".join(words), "-".join(words)]))
+    tlds = [t for t in (cc, "com") if t]
+    for tld in tlds:
+        for label in labels:
+            domain = f"{label}.{tld}"
+            for url in (f"https://{domain}/", f"https://www.{domain}/"):
+                try:
+                    r = await ctx.get(url, timeout=8)
+                except httpx.HTTPError:
+                    continue
+                if r.status_code >= 400:
+                    continue
+                html = r.text[:600_000]
+                text = page_text(html).lower()
+                if len(text) < 250:              # a JavaScript site: look at it the way a visitor would
+                    from panoptes import browser
+                    got = await browser.render(ctx, str(r.url), settle=2.0, timeout=20)
+                    if got:
+                        text = page_text(got[1]).lower()
+                folded = _ascii(text)
+                if all(w in folded for w in words):
+                    local = bool(cc) and tld == cc
+                    return Finding(category="web", title="Company website (found by its name)", value=str(r.url),
+                                   url=str(r.url), source=source, target=entity, confidence=0.75 if local else 0.65,
+                                   pivots=[Entity("domain", domain)],
+                                   data={"how": f"{domain} is named after the company and its page names it"})
+                break        # the domain answered but isn't this company: don't try its www twin
+    return None
+
+
+async def read_for_ventures(ctx: Context, entity: Entity, urls: list[str], source: str):
+    """Open the pages that name a person and pick out the companies named with them (and, on a page about the
+    person, a phone number)."""
+    import httpx
+    from panoptes.sources.sitereader import page_text, phones
+    seen: set[str] = set()
+    for url in list(dict.fromkeys(urls))[:8]:
+        try:
+            r = await ctx.get(url, timeout=min(ctx.options.timeout, 12))
+        except httpx.HTTPError:
+            continue
+        if r.status_code != 200 or "html" not in r.headers.get("content-type", "html"):
+            continue
+        html = r.text[:1_000_000]
+        text = page_text(html)
+        if not _mentions(text, entity.value):
+            continue
+        title = (re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I) or [None, ""])[1]
+        for comp in companies_in(text, entity.value):
+            if comp.lower() in seen:
+                continue
+            seen.add(comp.lower())
+            yield Finding(category="company", title="Company named with this person", value=comp, source=source,
+                          target=entity, confidence=0.55, url=url, pivots=[Entity("company", comp)],
+                          data={"page_title": re.sub(r"\s+", " ", title).strip()[:200]})
+        if _mentions(title, entity.value):        # a page about the person: its phone number is probably theirs
+            for p in sorted(phones(html, text))[:2]:
+                if p not in seen:
+                    seen.add(p)
+                    yield Finding(category="phone", title="Phone on a page about this person", value=p, source=source,
+                                  target=entity, confidence=0.5, url=url, pivots=[Entity("phone", p)])
 
 
 class CorrelatedSearchSource(WebSearchSource):

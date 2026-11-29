@@ -79,9 +79,54 @@ class EmailBasicsSource(Source):
                           value="Domain is a known throwaway email service", confidence=0.95, **base)
 
         handle = re.sub(r"\+.*$", "", local)
+        for f in identity_from_address(handle, domain, base):
+            yield f
+        if domain not in FREE_PROVIDERS and _owner_label(handle, domain):
+            return          # on a personal domain the mailbox name ("jane") isn't a handle - the domain is
         if len(handle) >= 4 and handle not in GENERIC_LOCALPARTS:
             yield Finding(category="lead", title="Possible username (from local part)", value=handle,
                           confidence=0.6, pivots=[Entity("username", handle)], **base)
+
+
+def _owner_label(local: str, domain: str) -> str | None:
+    """The registrable label of a custom domain when it looks like a personal one: janedoe.com for jane@,
+    jane@janedoe.com or doe@janedoe.com. None for webmail or unrelated domains."""
+    from panoptes.models import _base_domain
+    if domain in FREE_PROVIDERS:
+        return None
+    label = _base_domain(domain).split(".")[0].lower()
+    first = re.split(r"[._\-]", local.lower())[0]
+    if len(label) >= 5 and len(first) >= 3 and first.isalpha() and (label.startswith(first) or label.endswith(first)):
+        return label
+    return None
+
+
+def identity_from_address(local: str, domain: str, base: dict) -> list[Finding]:
+    """What an address says about its owner by its shape, generically:
+    jane.doe@... -> name 'Jane Doe'; jane@janedoe.com -> name 'Jane Doe' and handle 'janedoe' (a personal domain:
+    the mailbox is the first name, the rest of the domain the surname)."""
+    out: list[Finding] = []
+    parts = [p for p in re.split(r"[._\-]", local.lower()) if p]
+    if len(parts) == 2 and all(p.isalpha() and len(p) >= 2 for p in parts) and local.lower() not in GENERIC_LOCALPARTS:
+        name = " ".join(p.capitalize() for p in parts)
+        out.append(Finding(category="lead", title="Name from the address (first.last)", value=name, confidence=0.75,
+                           pivots=[Entity("name", name)], **base))
+    label = _owner_label(local, domain)
+    if label:
+        first = parts[0] if parts else local.lower()
+        out.append(Finding(category="lead", title="Username from a personal domain", value=label, confidence=0.85,
+                           pivots=[Entity("username", label)],
+                           data={"how": f"{domain} carries the mailbox name '{first}' - a personal domain"}, **base))
+        rest = label[len(first):] if label.startswith(first) else label[:-len(first)]
+        if len(rest) >= 3 and rest.isalpha() and len(parts) == 1:
+            given, family = (first, rest) if label.startswith(first) else (rest, first)
+            name = f"{given.capitalize()} {family.capitalize()}"
+            # 0.9: names are followed only when well established - and a mailbox that is the first part of its own
+            # domain is about as clear as a name gets without a page saying it
+            out.append(Finding(category="lead", title="Name from a personal domain", value=name, confidence=0.9,
+                               pivots=[Entity("name", name)],
+                               data={"how": f"mailbox '{first}' + the rest of the domain '{rest}'"}, **base))
+    return out
 
 
 def _mail_provider(mx_hosts: list[str]) -> str | None:

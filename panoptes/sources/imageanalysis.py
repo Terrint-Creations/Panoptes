@@ -335,11 +335,10 @@ _geoclip = None
 
 
 def geoclip_available() -> bool:
-    try:
-        import geoclip  # noqa: F401
-        return True
-    except ImportError:
-        return False
+    """Cheap check - nothing heavy is imported until a photo actually needs the model."""
+    import importlib.util
+    from panoptes.components import get as component
+    return component("geoclip").installed() or importlib.util.find_spec("geoclip") is not None
 
 
 def run_geoclip(data: bytes, top_k: int = 20):
@@ -347,6 +346,8 @@ def run_geoclip(data: bytes, top_k: int = 20):
     global _geoclip
     import os
     import tempfile
+    from panoptes.components import get as component
+    component("geoclip").activate()          # the downloaded component, loaded only now
     from geoclip import GeoCLIP
     from PIL import Image
     if _geoclip is None:

@@ -113,11 +113,17 @@ class ReverseDNSSource(Source):
             answers = await resolver.resolve(dns.reversename.from_address(entity.value), "PTR")
         except (dns.exception.DNSException, OSError, ValueError):
             return
+        from panoptes.models import _base_domain
+        own = {_base_domain(e.value.lower()) for e, _d, _v in (ctx.report.entities.values() if ctx.report else [])
+               if e.kind == "domain"}
         for a in answers:
             host = a.to_text().rstrip(".")
-            pivots = [Entity("domain", host)] if host.count(".") <= 2 else []
+            # A server's own name on another domain belongs to whoever runs the server (a hosting company, a
+            # cloud) - following it would investigate the host instead of the subject.
+            mine = _base_domain(host.lower()) in own
             yield Finding(category="network", title="Reverse DNS", value=host, source=self.name, target=entity,
-                          confidence=0.99, pivots=pivots)
+                          confidence=0.99, pivots=[Entity("domain", host)] if mine and host.count(".") <= 2 else [],
+                          data={} if mine else {"note": "the hosting provider's server name, not the subject's"})
 
 
 class RDAPIPSource(Source):
@@ -167,12 +173,18 @@ class InternetDBSource(Source):
             return
         url = f"https://www.shodan.io/host/{ip}"
         base = dict(source=self.name, target=entity, url=url)
+        from panoptes.models import _base_domain
+        own = {_base_domain(e.value.lower()) for e, _d, _v in (ctx.report.entities.values() if ctx.report else [])
+               if e.kind == "domain"}
         if d.get("ports"):
             yield Finding(category="exposure", title="Open ports", value=", ".join(map(str, d["ports"])),
                           confidence=0.9, **base)
         for host in d.get("hostnames", []):
+            mine = _base_domain(host.lower()) in own     # another domain's name for this server is the host's
             yield Finding(category="network", title="Hostname", value=host, confidence=0.85,
-                          pivots=[Entity("domain", host)] if host.count(".") <= 2 else [], **base)
+                          pivots=[Entity("domain", host)] if mine and host.count(".") <= 2 else [],
+                          data={} if mine else {"note": "a name the server has on another domain - the host's"},
+                          **base)
         if d.get("cpes"):
             yield Finding(category="exposure", title="Software", value=", ".join(d["cpes"][:20]), confidence=0.8, **base)
         if d.get("tags"):

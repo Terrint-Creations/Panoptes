@@ -240,6 +240,24 @@ class AccountsSource(Source):
         return site, finding, False
 
     async def search(self, entity: Entity, ctx: Context):
+        """Handles take turns: the subject's real handles two at a time, guessed ones one at a time behind them -
+        thousands of checks for seven handles at once only slows every one of them down."""
+        guessed = bool(ctx.report and str(entity) in ctx.report.meta.get("speculative", []))
+        lanes = ctx.shared.setdefault("account-lanes", {"real": asyncio.Semaphore(2), "guess": asyncio.Semaphore(1)})
+        lane = lanes["guess" if guessed else "real"]
+        while True:
+            try:
+                await asyncio.wait_for(lane.acquire(), 5)
+                break
+            except asyncio.TimeoutError:
+                ctx.touch()                 # waiting for a turn isn't being stuck
+        try:
+            async for f in self._search(entity, ctx):
+                yield f
+        finally:
+            lane.release()
+
+    async def _search(self, entity: Entity, ctx: Context):
         sites = await self._catalog(ctx)
         if not sites:
             ctx.log("No site databases available - run `panoptes update` with internet access", "error")
@@ -265,11 +283,12 @@ class AccountsSource(Source):
             if rules:
                 jobs.append((site, rules))
         guessed = bool(ctx.report and str(entity) in ctx.report.meta.get("speculative", []))
-        if guessed and ctx.options.scope != "full" and len(jobs) > GUESS_SITES:
+        cap = GUESS_SITES if ctx.options.scope != "full" else GUESS_SITES * 3
+        if guessed and len(jobs) > cap:
             # A guessed handle (made from a name, an alias...) is checked on the sites most likely to have it, in
             # one fast pass. A hit there makes it a real lead; the long tail is for handles known to be the subject's.
-            ctx.log(f"accounts: '{username}' is a guessed handle - checking the {GUESS_SITES} most likely sites only")
-            jobs = jobs[:GUESS_SITES]
+            ctx.log(f"accounts: '{username}' is a guessed handle - checking the {cap} most likely sites only")
+            jobs = jobs[:cap]
         rules_by_key = {s.key: r for s, r in jobs}
         two_pass = ctx.options.two_pass and ctx.options.fast_timeout < ctx.options.timeout and not guessed
         first_timeout = ctx.options.fast_timeout if two_pass or guessed else ctx.options.timeout
@@ -286,12 +305,33 @@ class AccountsSource(Source):
         started = time.monotonic()
 
         async def run_pass(batch, timeout, label, fetch=None):
+            """A fixed pool of workers takes the sites most-likely-first and checks each one completely - the
+            hit, then its random-name verification - before taking the next. (Queueing every site at once put
+            each hit's verification behind thousands of other checks, so the first account showed up only when
+            the whole pass was nearly done.)"""
             nonlocal done, found
-            tasks = {asyncio.ensure_future(self._check_site(ctx, s, r, username, timeout, fetch)): (s, r)
-                     for s, r in batch}
+            order = list(batch)
+            out: asyncio.Queue = asyncio.Queue()
+            width = max(8, min(len(order), ctx.options.concurrency))
+            position = 0
+
+            async def worker():
+                nonlocal position
+                while position < len(order):
+                    s, r = order[position]
+                    position += 1
+                    try:
+                        res = await self._check_site(ctx, s, r, username, timeout, fetch)
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        res = (s, None, True)
+                    await out.put(res)
+
+            tasks = [asyncio.ensure_future(worker()) for _ in range(width)]
             try:
-                for fut in asyncio.as_completed(tasks):
-                    site, finding, inconclusive = await fut
+                for _ in range(len(order)):
+                    site, finding, inconclusive = await out.get()
                     done += 1
                     if done % 25 == 0 or done == total:
                         ctx.progress(self.name, entity, done, total)

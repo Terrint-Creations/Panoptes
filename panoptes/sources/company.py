@@ -119,6 +119,7 @@ class OpenCorporatesSource(Source):
 
 
 class CompaniesHouseSource(Source):
+    country = "GB"           # only covers this country's records
     name = "companies-house"
     kinds = ("company", "name")
     description = "UK Companies House: company profiles, officers, and every appointment held by a person (needs key)"
@@ -184,6 +185,7 @@ def _names_match(a: str, b: str) -> bool:
 
 
 class EDGARSource(Source):
+    country = "US"           # only covers this country's records
     name = "sec-edgar"
     kinds = ("company", "name")
     description = "SEC EDGAR: US public-company profile & filings; insider (Form 3/4/5) filings that name a person"

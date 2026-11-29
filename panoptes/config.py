@@ -71,6 +71,13 @@ KEY_GROUPS: dict[str, dict[str, tuple[str, str]]] = {
         "reddit_client_secret": ("Reddit app secret", "Shown on the same app page"),
     },
     "Local search": {
+        "browser_engine": ("Which browser Panoptes drives for searches, bot walls, captchas and the Browser tab",
+                           "auto (default): the Panoptes browser when installed (Settings > Components), otherwise "
+                           "Chrome, Edge or Brave on this computer; panoptes: always the Panoptes browser; system: "
+                           "always your own browser program (Panoptes still uses its own separate profile)"),
+        "open_links": ("Where links Panoptes found open when you click them",
+                       "panoptes (default): the app's Browser tab; system: your default browser. Right-click any "
+                       "link for the other one"),
         "local_search": ("Search through a browser on this computer - no API key, no monthly limit; uses this "
                          "computer's CPU and memory instead",
                          "auto = when no search key is set or the API runs out; first = before any API (saves "
@@ -99,7 +106,9 @@ KEY_GROUPS: dict[str, dict[str, tuple[str, str]]] = {
 }
 KNOWN_KEYS: dict[str, str] = {k: v[0] for group in KEY_GROUPS.values() for k, v in group.items()}
 # Fields with a fixed set of values (shown as a drop-down; the first value is the default).
-CHOICES: dict[str, tuple[str, ...]] = {"local_search": ("auto", "first", "off"),
+CHOICES: dict[str, tuple[str, ...]] = {"browser_engine": ("auto", "panoptes", "system"),
+                                       "open_links": ("panoptes", "system"),
+                                       "local_search": ("auto", "first", "off"),
                                        "browser_window": ("hidden", "visible", "headless"),
                                        "captcha_help": ("ask", "skip")}
 # Logins where a separate throwaway account is strongly recommended: automated lookups can get an account

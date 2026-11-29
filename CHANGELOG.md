@@ -1,5 +1,119 @@
 # Changelog
 
+## 1.2.0
+
+- **National company registers (`is-registry`, `no-registry`, `dk-registry`, `fi-registry`, `fr-registry`).**
+  Iceland (Skatturinn), Norway (Brønnøysund), Denmark (CVR), Finland (PRH) and France (recherche-entreprises), all
+  free. Each gives a company's registered and legal address, founding date, website and the people behind it:
+  board, managers and beneficial owners, often with birth month and ownership share. When one of them is the
+  subject, that is reported as the subject's own role, and the birth date goes on the profile. France also answers
+  the other way round: every French company a person runs. A register is only asked about companies that carry
+  its country's legal form ('ehf', 'AS', 'ApS', 'Oy', 'SARL'...) or when the subject is known to live there, and
+  names must match exactly, so a similarly named company abroad isn't taken for the subject's.
+  A company found next to the subject's name is now followed even as a weaker lead when its legal form has a
+  register to ask, because the register settles it: a company that lists the subject is tied to them, one that
+  doesn't stays unverified.
+- **US people-search records (`us-people`).** Reverse email and reverse phone lookups, and name lookups for
+  subjects known to be in the US: aliases, birth month and age, current and past addresses, relatives. Opened in
+  the local browser. An email or number shown in full on a single record is strong evidence; a name alone is a
+  lead. Most US people-search sites refuse visitors from outside the US, so this uses one that doesn't.
+- **Public code search (`code-search`).** Where an email address or an uncommon handle appears in about a million
+  public repositories (grep.app). A name written next to the address (`Jane Doe <jane@...>`, as in commit and
+  copyright lines) becomes a name lead.
+- **More phone directories.** Germany (Das Örtliche) and Canada (Canada411) join the Nordic ones, each searched by
+  name or by number, with the number typed the way the country dials it. Business listings that only mention a
+  person's name are skipped. A results page's own links are no longer mistaken for a person's entry.
+- **Input is read the way it was meant.** Copied forms (`mailto:`, `<angle brackets>`, `name [at] site [dot] com`,
+  spaces around the @) are cleaned. An address that can't be one (two @ signs, no .com/.is ending) is never
+  searched as a username: the app says what's wrong and offers what was probably meant as one-click fixes. The
+  "all" reading of an address on a personal domain uses the domain's handle, not the mailbox name.
+- **An app window left open is told when Panoptes was updated** and offers to restart, rather than quietly
+  running the older version.
+- **Directory and cross-check timing.** The phone directory waits up to two minutes for the subject's country when
+  it isn't known yet, instead of skipping. Cross-checks also run during a long search, so a fuller name on the
+  subject's account becomes a lead straight away. Listings found by a shorter name are judged again once the fuller
+  name is known; a different person's listing moves to Unverified leads.
+- **Strong leads start at once.** A lead at 85% or more (the name, handle and domain an email reveals) is
+  searched while the source that found it is still running. Before, an entity's leads waited until all its
+  sources finished, so one source stuck on a captcha could hold up the whole investigation.
+- **`social-pages`.** Opens the Facebook profiles and business Pages a search turned up (in web results, social
+  discovery, linked profiles) and reads what a logged-out visitor sees: the Intro's phone, email, website, city,
+  category and followers. Plain requests only get a page title, and a mention of a Page was never opened before.
+  Pages that show nothing public are skipped.
+- **Fewer captchas by asking less.** Search results are kept on disk for three days, so searching someone again
+  doesn't ask the engines the same questions. Images load in the browser again (a browser that never loads an
+  image is a bot signal); video, fonts and trackers stay off.
+- **Phone directories (`white-pages`).** Each country's public directory, opened in the local browser: Iceland
+  (ja.is), Norway (1881), Sweden (hitta.se, Eniro), Denmark (Krak) and Finland (Fonecta). From a name it gets the
+  listed numbers (in international form, so they can be followed), the street address, title and email. From a
+  number it gets who it's listed to. Confidence depends on how many listings share the name. The country comes from
+  what's known about the subject or from the name's origin, which now tells Icelandic patronymics ("-son" with
+  Icelandic letters, "-dóttir") from Swedish "-sson" surnames.
+- **First accounts in seconds, not minutes.** Account discovery now checks sites with a fixed pool of workers, most
+  likely first, verifying each hit straight away. Before, every site was queued at once and each hit's
+  false-positive check waited behind thousands of other checks, so on the full scope the first account came after
+  5½ minutes. Handles take turns: two of the subject's real handles at a time, guessed ones one at a time, and
+  guessed handles are capped in the full scope too.
+- **Captchas and consent dialogs.**
+  - Panoptes ticks ALTCHA proof-of-work checks and plain "I'm not a robot" boxes itself; Mojeek's check now passes
+    in about 7 seconds.
+  - Cookie/consent dialogs are accepted automatically, in a dozen languages and inside other sites' frames.
+  - Three more engines (Mojeek, Yahoo, Qwant) share the load, and each engine's front page is visited first.
+  - An engine that keeps asking for captchas is rested longer each time (5, 15, 45 minutes) and asked less
+    often, calming down again as it answers.
+- **Browser tab.** Typing words instead of an address searches the web, links that would open a new window open in
+  the tab, and the tab shows the page title and when a page is loading.
+- **Infrastructure stays apart from people.** A server's reverse-DNS or Shodan hostname on another domain belongs
+  to the hosting company and is no longer followed. Registration contacts that are the registrar, the host or a
+  privacy service (their email is on the domain's nameserver domain, or the organisation is a hosting or domain
+  business) are shown as proxies, not as the owner.
+- **Addresses read like a person would.** On a personal domain (`jane@janedoe.com`) the mailbox name isn't
+  treated as a handle. The domain gives the handle (`janedoe`) and the name (Jane Doe), and `jane.doe@...` gives
+  "Jane Doe".
+- **`site-reader`.** Reads a domain's website like a visitor: the bare domain or www, rendering JavaScript-only
+  sites in the browser, following About, Contact, Team, Staff and Impressum pages (in several languages). It
+  extracts the owner's own words (occupation, where they're based, the companies they run or founded), phones,
+  emails, footer addresses, social profiles, schema.org data and the copyright holder.
+- **Names that belong together.** "Jane Mary Doe", "Jane Doe Smith" (a further surname or patronymic) and "Jane Doe
+  S." are the same person as "Jane Doe", not conflicts. A fuller name on the subject's own account is followed as a
+  sharper lead. Display names that aren't names ("Jane Doe Photographer", initials, names a platform cut short)
+  aren't searched as people. Derived names the engine trusts show in the profile's Identity.
+- **Companies and ventures.** Companies the subject runs, from their own site, are followed. A company search
+  adds the subject's place, and results that don't match it count as probable namesakes. The company's own
+  website is recognised and read. When no search result is the company's own site, Panoptes tries the domains a
+  company of that name would have (its name on the subject's country domain, then .com). It keeps one only if
+  that page names the company. Name searches use the company forms of the subject's country ("ehf", "AS",
+  "AB", "GmbH", "Ltd"…), and the result pages are read for companies named with the person. A national registry
+  (US spending, SEC, FINRA, UK Companies House) counts for little when the subject is known to be elsewhere.
+- **Searches nobody is watching don't wait on captchas.** A run with no app and no one at a terminal (a script, a
+  scheduled job) skips a captcha instead of holding the search for two minutes.
+- **Strong links.** Another site that lists the subject's own email or phone (their company's website, say) is
+  tied to the subject. Searched identifiers carry their real trust into the knowledge base, and the subject's
+  country can come from where they say they're based.
+- **The Panoptes browser.** A Chromium build (Google's "Chrome for Testing") that Panoptes downloads on request
+  and drives entirely by itself: web searches, sites behind bot walls, captchas and the new Browser tab. It never
+  touches your own browsers or profiles. Settings > Local search > `browser_engine`: auto (default: the Panoptes
+  browser when installed, otherwise Chrome, Edge or Brave), panoptes, or system. Each engine keeps its own
+  profile.
+- **Browser tab.** The page shows inside the app as a live picture, and your clicks, scrolling and typing go
+  through to it: no browser window ever appears. Links Panoptes found open here (`open_links`: panoptes or
+  system), with back, forward, reload, an address bar and "Open in your browser". Right-click any link, in the
+  results, profile or graph, for "Open in Panoptes browser", "Open in your default browser" or "Copy link".
+  The browser starts only when needed and closes five minutes after the tab is out of sight.
+- **Captchas.** Panoptes first ticks "I'm human" checkboxes (Cloudflare Turnstile, hCaptcha, reCAPTCHA) itself
+  with a real mouse click. If that isn't enough, "Solve now" opens the challenge in the Browser tab, and the
+  search continues by itself once it's solved. On Windows the browser's own window is an invisible,
+  click-through ghost at an ordinary screen position, since a window parked off-screen is a bot signal.
+- **Components.** Settings > Components (and `panoptes components list|install|remove`) downloads, sets up and
+  removes large optional parts:
+  - the Panoptes browser: about 215 MB download, 200 MB on disk;
+  - GeoCLIP offline photo geolocation: PyTorch for CPUs plus the model.
+
+  Files are kept compressed by the operating system (NTFS/LZX on Windows, APFS on macOS) and read straight from
+  the compressed copy, so nothing is unpacked. GeoCLIP is loaded only while a photo is being analysed. Its
+  model files live inside its component folder, so removing it frees everything, and its packages never
+  replace Panoptes' own.
+
 ## 1.1.0
 
 - **A browser that stays out of the way.** On Windows the local browser has no taskbar button or Alt-Tab entry

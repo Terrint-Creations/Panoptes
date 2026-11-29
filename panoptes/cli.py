@@ -471,6 +471,61 @@ def login_remove(site: str):
     console.print(f"[green]Removed[/] {site}")
 
 
+components_app = typer.Typer(help="Optional add-ons: the Panoptes browser and GeoCLIP photo geolocation.",
+                             no_args_is_help=True)
+app.add_typer(components_app, name="components")
+
+
+@components_app.command("list")
+def components_list():
+    """Show each component, whether it's installed and how much disk it uses."""
+    from panoptes import components
+    table = Table(border_style="grey37")
+    for col in ("Component", "Name", "Status", "Size"):
+        table.add_column(col)
+    for key, comp in components.COMPONENTS.items():
+        st = comp.status()
+        size = (f"{components.human(st.on_disk)} on disk" + (f" (compressed from {components.human(st.size)})"
+                                                              if st.compressed else "")) if st.installed else comp.size_hint
+        table.add_row(key, comp.title, f"[green]installed {st.version}[/]" if st.installed else "[dim]not installed[/]",
+                      size)
+    console.print(table)
+
+
+@components_app.command("install")
+def components_install(name: str = typer.Argument(..., help="browser | geoclip")):
+    """Download and set up a component (kept compressed on disk)."""
+    import threading
+    from panoptes import components
+    if name not in components.COMPONENTS:
+        raise typer.BadParameter(f"choose one of: {', '.join(components.COMPONENTS)}")
+    last = [""]
+
+    def progress(frac, msg):
+        line = (f"{frac * 100:5.1f}% " if frac is not None else "") + msg
+        if line != last[0]:
+            last[0] = line
+            console.print(f"[dim]{line}[/]")
+    try:
+        components.get(name).install(progress, threading.Event())
+    except KeyboardInterrupt:
+        console.print("[yellow]Cancelled[/]")
+        raise typer.Exit(1)
+    st = components.get(name).status()
+    console.print(f"[green]Installed[/] {name}: {components.human(st.on_disk)} on disk")
+
+
+@components_app.command("remove")
+def components_remove(name: str = typer.Argument(..., help="browser | geoclip")):
+    """Delete a component from this computer."""
+    from panoptes import components
+    if name not in components.COMPONENTS:
+        raise typer.BadParameter(f"choose one of: {', '.join(components.COMPONENTS)}")
+    components.get(name).remove()
+    console.print(f"[green]Removed[/] {name}" if not components.get(name).installed() else
+                  f"[yellow]Couldn't remove everything[/] - close anything using {name} and try again")
+
+
 @config_app.command("show")
 def config_show():
     """Show configured keys (values masked)."""
