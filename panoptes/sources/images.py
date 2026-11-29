@@ -149,19 +149,22 @@ def _yandex_parse(page: str) -> tuple[list[dict], list[str]]:
 async def yandex_search(ctx: Context, url: str | None = None, data: bytes | None = None):
     """Reverse search on Yandex by public URL, or by uploading the bytes. Returns (sites, tags) or None."""
     base = "https://yandex.com/images/search"
+    en = {"Accept-Language": "en-US,en;q=0.9", "Cookie": "yp=2147483647.sp.lang:en; _yasc=en"}   # English tags, not Russian
     try:
         if data is not None:
             r = await ctx.post(base, params={"rpt": "imageview", "format": "json",
                                              "request": json.dumps({"blocks": [{"block": "b-page_type_search-by-image__link"}]})},
-                               files={"upfile": ("image.jpg", data, "image/jpeg")}, timeout=40)
+                               files={"upfile": ("image.jpg", data, "image/jpeg")}, headers=en, timeout=40)
             params = r.json()["blocks"][0]["params"]
             if params.get("url"):
-                r = await ctx.get(f"{base}?{params['url']}&cbir_page=sites", timeout=40)
+                r = await ctx.get(f"{base}?{params['url']}&cbir_page=sites&lang=en", headers=en, timeout=40)
             else:  # current response shape: an id for the uploaded image instead of a ready-made query
-                r = await ctx.get(base, timeout=40, params={"rpt": "imageview", "url": params["originalImageUrl"],
-                                                           "cbir_id": params["cbirId"], "cbir_page": "sites"})
+                r = await ctx.get(base, timeout=40, headers=en,
+                                  params={"rpt": "imageview", "url": params["originalImageUrl"], "lang": "en",
+                                          "cbir_id": params["cbirId"], "cbir_page": "sites"})
         else:
-            r = await ctx.get(base, params={"rpt": "imageview", "url": url, "cbir_page": "sites"}, timeout=40)
+            r = await ctx.get(base, params={"rpt": "imageview", "url": url, "cbir_page": "sites", "lang": "en"},
+                              headers=en, timeout=40)
     except (httpx.HTTPError, ValueError, KeyError, IndexError):
         return None
     if "showcaptcha" in str(r.url):

@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "panoptes"
-version = "1.0.1"
-description = "The many-eyed OSINT tool. One search, every source, merged and verified results."
+version = "1.1.0"
+description = "The many-eyed OSINT tool for Windows, macOS and Linux. One search, every source, merged into one live profile."
 readme = "README.md"
 requires-python = ">=3.11"
 license = "GPL-3.0-or-later"
@@ -19,6 +19,8 @@ classifiers = [
     "Intended Audience :: Information Technology",
     "Operating System :: Microsoft :: Windows",
     "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Environment :: MacOS X",
     "Programming Language :: Python :: 3",
     "Topic :: Security",
     "Topic :: Internet",
@@ -31,6 +33,7 @@ dependencies = [
     "phonenumbers>=8.13",
     "rich>=13",
     "typer>=0.12",
+    "tzdata; sys_platform == 'win32'",
 ]
 
 [project.optional-dependencies]
@@ -57,3 +60,6 @@ panoptes-gui = "panoptes.gui.app:main"
 
 [tool.setuptools.packages.find]
 include = ["panoptes*"]
+
+[tool.setuptools.package-data]
+panoptes = ["assets/*.ico", "assets/*.png"]

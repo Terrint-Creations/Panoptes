@@ -43,6 +43,9 @@ async def ensure_exiftool(ctx: Context) -> str | None:
     found = shutil.which("exiftool")
     if found:
         return found
+    for cand in ("/opt/homebrew/bin/exiftool", "/usr/local/bin/exiftool"):   # macOS apps don't get Homebrew's PATH
+        if __import__("os").path.exists(cand):
+            return cand
     exe = TOOLS / "exiftool" / "exiftool.exe"
     if exe.exists():
         return str(exe)

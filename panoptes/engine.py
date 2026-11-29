@@ -6,6 +6,7 @@ import asyncio
 import logging
 import logging.handlers
 import time
+from dataclasses import dataclass
 
 import httpx
 
@@ -18,7 +19,8 @@ from panoptes.sources.base import USER_AGENT, current_run
 STAGES = ("primary", "enrich", "late")
 # Leads produced by guessing rather than by a profile stating something - they start with low trust.
 GUESS_SOURCES = ("Alias", "alt on", "Username candidate", "Likely email", "Domain named after", "Same/similar image",
-                 "Frequently mentions", "Tagged / mentioned", "Network:", "@handle in image")
+                 "Frequently mentions", "Tagged / mentioned", "Network:", "@handle in image", "name match",
+                 "Co-hosted domain", "Close associate", "Leaked ", "using this handle")
 LOG_FILE = DATA_DIR / "logs" / "panoptes.log"
 
 
@@ -33,8 +35,18 @@ def file_logger() -> logging.Logger:
     return log
 
 
+@dataclass
+class Snapshot:
+    """A consistent copy of the live case for another thread: the merged profile and a frozen report view."""
+    profile: object                 # panoptes.profile.Profile
+    report: Report                  # shallow copy: its dicts never change after the snapshot is taken
+    final: bool
+
+
 class Events:
     """Callback sink. The CLI and GUI subclass this to render progress live."""
+
+    wants_snapshots = False         # set True to receive live profile/graph snapshots while searching
 
     def on_entity(self, entity: Entity, depth: int, via: str | None) -> None: ...
     def on_finding(self, finding: Finding, is_new: bool) -> None: ...
@@ -42,6 +54,13 @@ class Events:
     def on_source_start(self, source: str, entity: Entity) -> None: ...
     def on_source_done(self, source: str, entity: Entity, count: int, error: str | None) -> None: ...
     def on_log(self, level: str, message: str) -> None: ...
+    def on_snapshot(self, snapshot: Snapshot) -> None: ...
+
+    def ask_captcha(self, engine: str, timeout: float) -> bool | None:
+        """A search engine wants a captcha. True: show the browser so the person can solve it; False: skip it.
+        None (the default, e.g. the terminal): no way to ask - the browser window is shown straight away.
+        Called from a worker thread; may block up to `timeout` seconds."""
+        return None
 
 
 class _Logged(Events):
@@ -50,6 +69,13 @@ class _Logged(Events):
     def __init__(self, inner: Events):
         self.inner = inner
         self.log = file_logger()
+        self.wants_snapshots = getattr(inner, "wants_snapshots", False)
+
+    def on_snapshot(self, snapshot):
+        self.inner.on_snapshot(snapshot)
+
+    def ask_captcha(self, engine, timeout):
+        return self.inner.ask_captcha(engine, timeout)
 
     def on_entity(self, entity, depth, via):
         self.log.info("entity %s depth=%s via=%s", entity, depth, via)
@@ -97,6 +123,48 @@ class Engine:
         self.report: Report | None = None  # live report, readable even if the run is interrupted
         self.knowledge = Knowledge(self.options.hint_min_confidence)
         self._used: dict[str, Source] = {}
+        self._changes = 0               # bumps on every new/changed finding or entity (drives live snapshots)
+        self._needs_key: dict[str, tuple[str, str]] = {}   # sources that would have run with a key
+        self._ran: dict[str, int] = {}                     # source -> runs (one per entity)
+        self._failed: dict[str, str] = {}                  # source -> last error
+
+    # ---- live snapshots
+    def snapshot(self, final: bool = False) -> Snapshot | None:
+        """Build the merged profile and a frozen copy of the report. Runs on the engine's own thread, between
+        awaits, so the report can't change underneath it."""
+        report = self.report
+        if report is None:
+            return None
+        from panoptes.profile import build_profile
+        frozen = Report(targets=list(report.targets), findings=dict(report.findings), entities=dict(report.entities),
+                        errors=list(report.errors), started=report.started, finished=report.finished,
+                        meta=dict(report.meta))
+        return Snapshot(build_profile(frozen, final=final), frozen, final)
+
+    def _emit_snapshot(self, final: bool = False) -> float:
+        if not self.events.wants_snapshots:
+            return 0.0
+        t0 = time.perf_counter()
+        try:
+            snap = self.snapshot(final)
+        except Exception as exc:          # a preview must never break the search
+            self.events.on_log("debug", f"live profile failed: {exc.__class__.__name__}: {exc}")
+            return time.perf_counter() - t0
+        if snap is not None:
+            self.events.on_snapshot(snap)
+        return time.perf_counter() - t0
+
+    async def _live(self) -> None:
+        """Re-build the profile and graph every few seconds while there's something new."""
+        interval, seen = self.options.live_interval, -1
+        while True:
+            await asyncio.sleep(interval)
+            if self._changes == seen:
+                continue
+            seen = self._changes
+            cost = self._emit_snapshot()
+            # Never spend more than ~10% of the engine's time on previews, however big the case gets.
+            interval = max(self.options.live_interval, cost * 10)
 
     def plan(self, entity: Entity) -> tuple[list[Source], list[tuple[Source, str]]]:
         """Sources that will run for an entity, and those skipped (with reason)."""
@@ -124,8 +192,10 @@ class Engine:
         if report is None:
             report = Report(targets=list(targets))
         else:
+            spec = set(report.meta.get("speculative", []))
             for f in report.findings.values():
-                self.knowledge.observe(f)
+                if str(f.target) not in spec:
+                    self.knowledge.observe(f)
             for e, d, _ in report.entities.values():
                 self.knowledge.add_entity(e, user_supplied=d == 0)
             report.finished = None
@@ -140,32 +210,26 @@ class Engine:
             ctx.report = report
             ctx.knowledge = self.knowledge
             ctx.heavy = {s.name for s in self.sources if s.heavy}
-            level: list[tuple[Entity, str | None]] = [(t, via) for t in targets]
-            depth = 0
+            live = asyncio.ensure_future(self._live()) if self.events.wants_snapshots else None
             try:
-                while level:
-                    for ent, via in level:
-                        report.entities[ent.key()] = (ent, depth, via)
-                        self.events.on_entity(ent, depth, via)
-                    await asyncio.gather(*(self._search_entity(ent, ctx, report) for ent, _ in level))
-                    self._crosscheck(report)
-                    if depth >= self.options.depth:
-                        break
-                    level = self._next_level(report, depth)
-                    for ent, _ in level:
-                        self.knowledge.add_entity(ent)
-                    depth += 1
+                await self._pivot_stream(ctx, report, targets, via)
                 await self._finalize(ctx, report)
                 self._crosscheck(report)
                 self._discount_untrusted(report)
+                self._search_note(ctx, report)
                 if self.options.correlate:
                     from panoptes.correlate import correlate
                     for finding in correlate(report):
                         self._add(report, finding)
             finally:
+                if live is not None:
+                    live.cancel()
+                from panoptes import browser
+                await browser.release(ctx)
                 report.finished = time.time()
                 self.events.on_log("info", f"Search finished: {len(report.findings)} findings, "
                                            f"{len(report.entities)} entities, {report.finished - report.started:.0f}s")
+        self._emit_snapshot(final=True)
         return report
 
     def _discount_untrusted(self, report: Report) -> None:
@@ -178,6 +242,60 @@ class Engine:
                 f.data["note"] = "about an unverified lead - may be a different person"
                 f.confidence = round(f.confidence * 0.5, 3)
                 self.events.on_finding(f, False)
+
+    def _search_note(self, ctx: Context, report: Report) -> None:
+        """Say so when search engines blocked us, instead of letting 'no web results' look like 'nothing exists'."""
+        from panoptes.search import limited_note
+        if self._needs_key and report.targets:
+            listed = "; ".join(f"{name} ({key})" for name, (key, _) in sorted(self._needs_key.items()))
+            self._add(report, Finding(category="insight", title="More sources available",
+                                      value=f"{len(self._needs_key)} source(s) that apply to this search were skipped for "
+                                            f"a missing key - add it in Settings to include them: {listed}",
+                                      source="panoptes", target=report.targets[0], confidence=0.9,
+                                      data={"severity": "info", "sources": sorted(self._needs_key)}))
+        if report.targets:
+            self._add(report, self._coverage(ctx, report))
+        note = limited_note(ctx)
+        if note and report.targets:
+            self.events.on_log("warning", note)
+            self._add(report, Finding(category="insight", title="Web search limited", value=note, source="panoptes",
+                                      target=report.targets[0], confidence=0.9, data={"severity": "info"}))
+
+    def _coverage(self, ctx: Context, report: Report) -> Finding:
+        """A plain-language account of what this search did, what got in its way and what would find more."""
+        from panoptes.search import status as search_status
+        st = search_status(ctx)
+        entities = len(report.entities)
+        guesses = len(report.meta.get("speculative", []))
+        lines = [f"{len(self._ran)} sources ran {sum(self._ran.values())} checks on {entities} identifiers"
+                 + (f" ({guesses} of them guessed handles/leads, checked lightly)" if guesses else "")
+                 + f" in {time.time() - report.started:.0f}s."]
+        used = st.get("used", {})
+        if used:
+            via = "the local browser" if st.get("local") else "a search API" if st.get("keyed") else "free search engines"
+            lines.append(f"Web search: {sum(used.values())} queries through {via} ({', '.join(sorted(used))}).")
+        if st.get("blocked"):
+            lines.append(f"Engines that asked for a captcha or blocked queries: {', '.join(st['blocked'])}.")
+        walls = len(ctx.shared.get("walled-probes", ()))
+        if walls:
+            lines.append(f"{walls} site check(s) hit a bot wall; up to 12 per handle were re-checked in the local browser.")
+        if self._failed:
+            lines.append("Sources that failed or timed out: " + ", ".join(
+                f"{k} ({v.split(':')[0][:40]})" for k, v in sorted(self._failed.items())[:10]) + ".")
+        tips = []
+        if self._needs_key:
+            tips.append(f"add keys for {len(self._needs_key)} more source(s) (Settings)")
+        if any(k in self._needs_key for k in ("facebook-search", "linkedin-search", "instagram-search")):
+            tips.append("a burner Facebook / LinkedIn / Instagram login adds people search by name")
+        if guesses:
+            tips.append("guessed handles stay under Unverified leads until something ties them to the subject - "
+                        "search one directly to confirm it")
+        if tips:
+            lines.append("To find more: " + "; ".join(tips) + ".")
+        return Finding(category="insight", title="What Panoptes checked", value=" ".join(lines), source="panoptes",
+                       target=report.targets[0], confidence=0.9,
+                       data={"severity": "info", "sources_run": len(self._ran), "failed": sorted(self._failed),
+                             "web_queries": sum(used.values()) if used else 0})
 
     async def wrap_up(self, budget: float = 25.0) -> None:
         """After a stop: cross-check, run the global passes briefly, and correlate - so a stopped search still
@@ -199,6 +317,7 @@ class Engine:
             for finding in correlate(report):
                 self._add(report, finding)
         report.finished = time.time()
+        self._emit_snapshot(final=True)
 
     def _crosscheck(self, report: Report) -> None:
         if not self.options.cooperative:
@@ -221,13 +340,61 @@ class Engine:
 
     def _add(self, report: Report, finding: Finding) -> bool:
         merged, is_new = report.add(finding)
-        if self.options.cooperative:
+        self._changes += 1
+        # What a guessed handle's profiles say is not yet known to be about the subject: it doesn't become shared
+        # knowledge (a namesake's name would otherwise "corroborate" other namesakes).
+        if self.options.cooperative and str(merged.target) not in report.meta.get("speculative", []):
             self.knowledge.observe(merged)
         self.events.on_finding(merged, is_new)
         return is_new
 
-    def _next_level(self, report: Report, depth: int) -> list[tuple[Entity, str | None]]:
+    async def _pivot_stream(self, ctx: Context, report: Report, targets: list[Entity], via: str | None) -> None:
+        """Search the targets and follow pivots as soon as they're found.
+
+        Each entity's pivots start the moment that entity's search is done - a slow entity (a username checked on
+        thousands of sites) no longer holds back every other lead at the same depth. Whenever any search finishes,
+        all finished entities are re-scanned, so a finding corroborated by a later search can still become a pivot."""
+        running: dict[asyncio.Future, tuple[Entity, int]] = {}
+        finished: dict[int, set] = {}
+        launched: dict[int, int] = {}
+
+        def launch(ent: Entity, depth: int, why: str | None) -> None:
+            self._changes += 1
+            report.entities[ent.key()] = (ent, depth, why)
+            self.events.on_entity(ent, depth, why)
+            launched[depth] = launched.get(depth, 0) + 1
+            running[asyncio.ensure_future(self._search_entity(ent, ctx, report))] = (ent, depth)
+
+        seen: set = set()
+        for t in targets:
+            if t.key() not in seen:       # 'Jose Garcia' and 'José García' are one search, not two
+                seen.add(t.key())
+                launch(t, 0, via)
+        try:
+            while running:
+                done, _ = await asyncio.wait(list(running), return_when=asyncio.FIRST_COMPLETED)
+                for fut in done:
+                    ent, depth = running.pop(fut)
+                    fut.result()
+                    finished.setdefault(depth, set()).add(ent.key())
+                self._crosscheck(report)
+                for depth in sorted(finished):
+                    room = self.options.max_entities_per_level - launched.get(depth + 1, 0)
+                    if depth >= self.options.depth or room <= 0:
+                        continue
+                    for ent, why in self._next_level(report, depth, only=finished[depth], limit=room):
+                        self.knowledge.add_entity(ent)
+                        launch(ent, depth + 1, why)
+        finally:
+            for fut in running:
+                fut.cancel()
+
+    def _next_level(self, report: Report, depth: int, only: set | None = None,
+                    limit: int | None = None) -> list[tuple[Entity, str | None]]:
         current = {k for k, (_, d, _) in report.entities.items() if d == depth}
+        if only is not None:
+            current &= only
+        limit = self.options.max_entities_per_level if limit is None else limit
         candidates: dict[tuple, tuple[Entity, str, float]] = {}
         doubtful, ambiguous = set(), set()
         if self.options.cooperative:
@@ -262,7 +429,7 @@ class Engine:
         # spawn further leads until something independently ties them to the subject.
         trust = report.meta.setdefault("trust", {})
         spec = report.meta.setdefault("speculative", [])
-        for e, via, conf in ranked[: self.options.max_entities_per_level]:
+        for e, via, conf in ranked[:limit]:
             parent = via.split(" → ")[0]
             t = conf * trust.get(parent, 1.0)
             if any(k in via for k in GUESS_SOURCES):
@@ -270,15 +437,18 @@ class Engine:
             trust[str(e)] = round(t, 3)
             if t < 0.8 and str(e) not in spec:
                 spec.append(str(e))
-        if len(ranked) > self.options.max_entities_per_level:
-            self.events.on_log("warning", f"{len(ranked)} pivots found; following the top "
+        if len(ranked) > limit and not report.meta.get(f"pivot-cap-{depth}"):
+            report.meta[f"pivot-cap-{depth}"] = True
+            self.events.on_log("warning", f"{len(ranked)} pivots found at depth {depth + 1}; following the top "
                                           f"{self.options.max_entities_per_level} by confidence")
-        return [(e, via) for e, via, _ in ranked[: self.options.max_entities_per_level]]
+        return [(e, via) for e, via, _ in ranked[:limit]]
 
     async def _search_entity(self, entity: Entity, ctx: Context, report: Report) -> None:
         run, skipped = self.plan(entity)
         for s, why in skipped:
             self.events.on_log("debug", f"{s.name}: skipped ({why})")
+            if why.startswith("needs config key"):
+                self._needs_key.setdefault(s.name, (why.split(": ", 1)[-1], s.description))
         for stage in STAGES:
             await asyncio.gather(*(self._run_source(s, entity, ctx, report) for s in run if s.stage == stage))
             if stage == "enrich":
@@ -332,6 +502,9 @@ class Engine:
             self.events.on_log("error", f"{source.name} failed for {entity}: {error}")
         finally:
             ctx.activity.pop(key, None)
+            self._ran[source.name] = self._ran.get(source.name, 0) + 1
+            if error and error != "cancelled":
+                self._failed[source.name] = error
             self.events.on_source_done(source.name, entity, count, error)
 
 

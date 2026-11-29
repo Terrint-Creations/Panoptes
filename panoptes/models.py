@@ -13,7 +13,13 @@ class Entity:
     value: str
 
     def key(self) -> tuple[str, str]:
-        return (self.kind, self.value.strip().lower())
+        v = " ".join(self.value.split()).lower()
+        if self.kind in ("name", "company", "location"):
+            # "Kormákur Gunnarsson" and "Kormakur Gunnarsson" are the same person typed on different keyboards.
+            import unicodedata
+            v = v.replace("ð", "d").replace("þ", "th").replace("æ", "ae").replace("ø", "o")
+            v = "".join(c for c in unicodedata.normalize("NFKD", v) if not unicodedata.combining(c))
+        return (self.kind, v)
 
     def __str__(self) -> str:
         return f"{self.kind}:{self.value}"

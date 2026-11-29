@@ -65,7 +65,7 @@ class Knowledge:
         if f.category in ("summary", "insight", "lead"):
             return
         srcs = sorted(f.sources) or [f.source]
-        if f.category in ("profile", "person") and NAME_TITLE.search(f.title):
+        if f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
             if len(norm_text(f.value).split()) >= 2:
                 for s in srcs:
                     self.add("name", f.value, s, f.confidence)
@@ -193,15 +193,25 @@ def ambiguous_handles(report: Report) -> set[str]:
     out = set()
     by_entity: dict[str, list[set[str]]] = {}
     counts: dict[str, int] = {}
+    own = {w for e, d, _ in report.entities.values() if e.kind == "name" and d == 0
+           for w in norm_text(e.value).split() if len(w) >= 3}
     for f in report.findings.values():
         t = str(f.target)
         if f.target.kind != "username":
             continue
         if f.category == "account":
             counts[t] = counts.get(t, 0) + 1
-        if f.category == "profile" and NAME_TITLE.search(f.title):
-            toks = set(norm_text(f.value).split())
-            if len(toks) >= 2:
+        title = re.sub(r"\(.*?\)", " ", f.title)
+        # page titles are mostly site boilerplate; only the "Jane Doe (@jd) on X" form names a person
+        titled = "display title" in title.lower() and re.match(r"^[^()@|]{2,60}\s\(@", f.value)
+        if f.category == "alias" or (f.category == "profile" and (NAME_TITLE.search(title) or titled)):
+            shown = re.split(r"\s\(@", f.value)[0]
+            words = norm_text(shown).split()
+            # Words that are part of the handle itself ('gunnarsson' in 'kgunnarsson') say nothing about *which*
+            # person it is - only the rest of the name tells namesakes apart.
+            handle = re.sub(r"[^a-z0-9]", "", norm_text(f.target.value))
+            toks = {w for w in words if len(w) >= 2 and w not in handle}
+            if len(words) >= 2 and toks:
                 by_entity.setdefault(t, []).append(toks)
     for t, names in by_entity.items():
         groups: list[set[str]] = []
@@ -212,7 +222,10 @@ def ambiguous_handles(report: Report) -> set[str]:
                     break
             else:
                 groups.append(set(n))
-        if len(groups) >= 2:
+        # One person often shows a different name or nickname per platform, so two name groups only mean
+        # different people when neither is the subject's own name; three or more always do.
+        subject = any(g & own for g in groups)
+        if len(groups) >= 3 or (len(groups) == 2 and not subject):
             out.add(t)
     out |= {t for t, n in counts.items() if n >= 150}
     return out
@@ -232,7 +245,7 @@ def owned(report: Report, f: Finding, ambiguous: set[str]) -> bool:
     return bool(f.data.get("corroborated_by")) or (f.url and _host(f.url) in corroborated_hosts(report, t))
 
 
-LINKING_EVIDENCE = ("name '", "email '", "domain '", "username '")
+LINKING_EVIDENCE = ("name '", "email '", "domain '", "username '", "same face as")
 
 
 def doubtful_entities(report: Report) -> set[str]:
@@ -284,11 +297,90 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
                 f.confidence = combine_confidence(f.confidence, 0.6)
             f.sources.add("cross-check")
             changed.append(f)
-        display = f.data.get("display_name") or (f.value if f.category == "profile" and NAME_TITLE.search(f.title) else "")
+        display = f.data.get("display_name") or (f.value if f.category == "profile" and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)) else "")
         if display and not f.data.get("conflicts_with"):
             other = kb.name_conflict(display)
             if other:
                 f.data["conflicts_with"] = f"profile name '{other}' differs from known name '{kb.best_name()}'"
                 f.confidence *= 0.8
                 changed.append(f)
+    changed += _place_corroboration(report, kb)
+    changed += _image_corroboration(report)
+    return changed
+
+
+def _norm_url(u: str) -> str:
+    return re.sub(r"^https?://(www\.|m\.|en\.)?", "", (u or "").lower()).split("?")[0].rstrip("/")
+
+
+def _image_corroboration(report: Report) -> list[Finding]:
+    """The same face (or the same, not widely published, picture) on two profiles links them. When one of them is
+    already the subject's, the other - e.g. a Facebook page found only by a name match - is corroborated."""
+    import ast
+    accounts: dict[str, list[Finding]] = {}
+    for f in report.findings.values():
+        if f.category in ("account", "alt-account") and f.url:
+            accounts.setdefault(_norm_url(f.url), []).append(f)
+    pairs: list[tuple[str, str, str, float]] = []
+    for f in report.findings.values():
+        if f.category == "face-match" and f.data.get("a") and f.data.get("b"):
+            pairs.append((f.data["a"], f.data["b"], "same face", 0.75))
+        elif f.category == "image-link" and str(f.data.get("widely_published")).lower() != "true":
+            places = f.data.get("places") or []
+            if isinstance(places, str):
+                try:
+                    places = ast.literal_eval(places)
+                except (ValueError, SyntaxError):
+                    places = []
+            pairs += [(a, b, "same profile picture", 0.6) for i, a in enumerate(places) for b in places[i + 1:]]
+    changed = []
+    guesses = set(report.meta.get("speculative", []))
+    for a, b, how, weight in pairs:
+        if _norm_url(a) == _norm_url(b):
+            continue                      # two addresses of the same profile, not two profiles
+        for x, y in ((a, b), (b, a)):
+            # the anchor must be the subject's own: not a namesake match, and not an account of a guessed handle
+            anchors = [g for g in accounts.get(_norm_url(y), []) if g.confidence >= 0.85
+                       and "name match" not in g.title and "same persona" not in g.title
+                       and str(g.target) not in guesses]
+            if not anchors:
+                continue
+            note = f"{how} as the subject's {anchors[0].title} profile"
+            for g in accounts.get(_norm_url(x), []):
+                if note in g.data.get("corroborated_by", []):
+                    continue
+                g.data.setdefault("corroborated_by", []).append(note)
+                g.confidence = combine_confidence(g.confidence, weight)
+                g.sources.add("cross-check")
+                changed.append(g)
+    return changed
+
+
+def _place_corroboration(report: Report, kb: Knowledge) -> list[Finding]:
+    """An account found only because its display name matches (a possible namesake) becomes more credible when the
+    place it shows agrees with where the subject is already known to be. Weaker than a shared email or handle, so it
+    raises confidence but doesn't on its own make the account the subject's."""
+    places = [set(t for t in norm_text(v).split() if len(t) > 3) for v in kb.trusted_values("location")]
+    cc = (kb.country_code() or "").lower()
+    if not places and not cc:
+        return []
+    locs: dict[str, list[Finding]] = {}
+    for f in report.findings.values():
+        if f.category == "location" and f.url:
+            locs.setdefault(f.url, []).append(f)
+    changed = []
+    for f in list(report.findings.values()):
+        if f.category != "account" or "name match" not in f.title or not f.url:
+            continue
+        if any(str(x).startswith("location '") for x in f.data.get("corroborated_by", [])):
+            continue
+        for loc in locs.get(f.url, []):
+            toks = set(norm_text(loc.value).split())
+            hit = next((" ".join(sorted(p)) for p in places if p and p & toks), None) or (cc if cc and cc in toks else None)
+            if hit:
+                f.data.setdefault("corroborated_by", []).append(f"location '{loc.value}' matches the subject's ({hit})")
+                f.confidence = combine_confidence(f.confidence, 0.5)
+                f.sources.add("cross-check")
+                changed.append(f)
+                break
     return changed

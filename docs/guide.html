@@ -56,7 +56,7 @@
     <p>This guide takes you from download to a finished case. If you only want the short version: install, type a username into the search bar, press Enter, and read the Overview.</p>
 
     <h2 id="install">Install</h2>
-    <p>The downloads on this site are ready-to-run apps for <b>Windows 10/11</b> and <b>Linux</b> (64-bit). Each one contains the desktop app, the terminal tool and its own private copy of Python, so there's nothing else to install. Apple (macOS) support is coming soon. If you want the project files to read or change the code, get them from <a href="https://github.com/Terrint-Creations/Panoptes">GitHub</a> instead (see <a href="#source">From source</a>).</p>
+    <p>The downloads on this site are ready-to-run apps for <b>Windows 10/11</b>, <b>macOS 11+</b> (Apple Silicon and Intel) and <b>Linux</b> (64-bit). Each one contains the desktop app, the terminal tool and its own private copy of Python, so there's nothing else to install. If you want the project files to read or change the code, get them from <a href="https://github.com/Terrint-Creations/Panoptes">GitHub</a> instead (see <a href="#source">From source</a>).</p>
     <h3>Windows</h3>
     <ol>
       <li><a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-windows-x64.zip">Download Panoptes for Windows</a> and unzip it into a folder you'll keep, for example <code>Documents\Panoptes</code>.</li>
@@ -65,6 +65,13 @@
     </ol>
     <p>For the terminal, open a Command Prompt or PowerShell in that folder and run <code>panoptes-cli.exe search jdoe42</code> or <code>panoptes-cli.exe --help</code>. Wherever this guide says <code>panoptes</code>, use <code>panoptes-cli.exe</code> on Windows.</p>
     <p>Because Panoptes is new and not code-signed, Windows SmartScreen may say it protected your PC the first time. Choose <em>More info</em>, then <em>Run anyway</em>. To update, download the new version and replace the folder: your cases and settings live in <code>%USERPROFILE%\.panoptes</code> and are kept.</p>
+    <h3>macOS</h3>
+    <ol>
+      <li>Download <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-macos-arm64.dmg">Panoptes for Apple Silicon</a> (M1 and newer) or <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-macos-x64.dmg">for Intel Macs</a>.</li>
+      <li>Open the disk image and drag <code>Panoptes</code> into <code>Applications</code>.</li>
+      <li>Panoptes isn't notarized by Apple yet, so the first time Control-click it and choose <em>Open</em>, then <em>Open</em> again (or <em>System Settings › Privacy &amp; Security › Open Anyway</em>).</li>
+    </ol>
+    <p>For the terminal, run <code>/Applications/Panoptes.app/Contents/MacOS/panoptes-cli search jdoe42</code>, or link it once: <code>ln -s /Applications/Panoptes.app/Contents/MacOS/panoptes-cli /usr/local/bin/panoptes</code>. For the dark-web sources install Tor with <code>brew install tor</code> (or keep Tor Browser running).</p>
     <h3>Linux</h3>
 <pre><span class="p">$ </span>tar xzf Panoptes-linux-x64.tar.gz
 <span class="p">$ </span>./panoptes/panoptes-gui                 <span class="c"># desktop app</span>
@@ -120,7 +127,7 @@
     <h2 id="investigate">Full investigations</h2>
     <p>When you know several things about one subject, use <b>Full investigation</b>. Enter everything you have, names, usernames, emails, phones, domains, companies, places, wallets, files and notes, and choose which capabilities to run. Everything you enter is treated as confirmed, which lets Panoptes verify weaker findings against it.</p>
     <p>The <b>Capabilities</b> menu turns individual techniques on or off: cooperative mode, face recognition, reverse image search, the alternate-account finder, site learning and the dark web.</p>
-    <p><b>Resources</b> sets how hard Panoptes works your computer. <em>Light</em> uses fewer connections and a lower process priority so you can keep working, <em>Heavy</em> is the fastest. All three check the same sites and find the same results.</p>
+    <p><b>Resources</b> sets how hard Panoptes works your computer. <em>Feather</em> runs a trickle of requests at idle priority, <em>Light</em> uses fewer connections and a lower priority so you can keep working, <em>Heavy</em> and <em>Ultra</em> run far more in parallel (Ultra also raises priority) for the fastest results. Every level checks the same sites and finds the same results.</p>
 
     <h2 id="keys">API keys</h2>
     <p>Panoptes works without any keys. Some free or paid keys unlock more data. Add them in <b>Tools &gt; Settings &gt; API keys</b>, or with <code>panoptes config set NAME VALUE</code>.</p>
@@ -128,7 +135,8 @@
       <tr><th>Key</th><th>What it adds</th></tr>
       <tr><td><code>github_token</code></td><td>Higher GitHub rate limits (a token with no scopes is enough)</td></tr>
       <tr><td><code>hibp_api_key</code></td><td>Have I Been Pwned breach lookups</td></tr>
-      <tr><td><code>brave_api_key</code></td><td>Reliable search-engine results (free tier)</td></tr>
+      <tr><td><code>brave_api_key</code></td><td>Search-engine results from an API (free tier). Without it, Panoptes searches through a browser on your computer (Settings &gt; Local search)</td></tr>
+      <tr><td><code>facebook_c_user</code> + <code>facebook_xs</code>, <code>linkedin_li_at</code></td><td>Facebook / LinkedIn people search by name and full profiles. Use a burner account</td></tr>
       <tr><td><code>google_cse_key</code>, <code>google_cse_cx</code></td><td>Google Programmable Search (free daily quota)</td></tr>
       <tr><td><code>serpapi_key</code></td><td>Google results and Google Lens reverse image search</td></tr>
       <tr><td><code>spotify_client_id</code>, <code>spotify_client_secret</code></td><td>Spotify profile names and pictures</td></tr>
@@ -170,7 +178,7 @@
       <tr><td><code>-d, --depth</code></td><td>How many hops of new leads to follow (0 to 4, default 1)</td></tr>
       <tr><td><code>-s, --scope</code></td><td>Username site list: quick, standard or full</td></tr>
       <tr><td><code>-o, --output</code></td><td>Write a report: <code>.html</code>, <code>.json</code>, <code>.csv</code> or <code>.stix.json</code></td></tr>
-      <tr><td><code>-P, --profile</code></td><td>light, balanced or heavy</td></tr>
+      <tr><td><code>-P, --profile</code></td><td>feather, light, balanced, heavy or ultra</td></tr>
       <tr><td><code>--nsfw</code></td><td>Include adult sites in username checks</td></tr>
       <tr><td><code>--name-perms</code></td><td>Turn a full name into candidate usernames and search them</td></tr>
       <tr><td><code>--passive</code></td><td>No active DNS (no brute force or zone transfers)</td></tr>

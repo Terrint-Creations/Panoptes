@@ -40,7 +40,8 @@ class SearchOptions:
     concurrency: int = 96               # parallel requests for bulk sources (account discovery etc.)
     light_concurrency: int = 16         # parallel requests for every other source - each gets its own pool
     per_host: int = 4                   # politeness: parallel requests to any single host
-    profile: str = "balanced"           # resource profile: light | balanced | heavy (see apply_profile)
+    profile: str = "balanced"           # resource profile: feather | light | balanced | heavy | ultra (see apply_profile)
+    live_interval: float = 2.0          # seconds between live profile/graph snapshots (GUI)
     image_workers: int = 6              # images downloaded/analysed in parallel
     include: set[str] | None = None     # only run these sources
     exclude: set[str] = field(default_factory=set)
@@ -68,39 +69,55 @@ class SearchOptions:
 
 
 PROFILES = {
-    # name: (bulk pool, per-source pool, per-host, parallel image jobs, watchdog multiplier, process priority)
-    "light":    (24, 6, 2, 2, 3.0, "below_normal"),
-    "balanced": (96, 16, 4, 6, 1.0, "normal"),
-    "heavy":    (192, 32, 6, 12, 1.0, "normal"),
+    # name: (bulk pool, per-source pool, per-host, parallel image jobs, watchdog multiplier, process priority,
+    #        live-update interval in seconds)
+    "feather":  (8, 3, 1, 1, 6.0, "idle", 6.0),
+    "light":    (24, 6, 2, 2, 3.0, "below_normal", 4.0),
+    "balanced": (96, 16, 4, 6, 1.0, "normal", 2.0),
+    "heavy":    (192, 32, 6, 12, 1.0, "normal", 2.0),
+    "ultra":    (400, 64, 10, 24, 1.0, "above_normal", 1.5),
+}
+PROFILE_HELP = {
+    "feather": "Lighter than light: a trickle of requests at idle priority. Barely noticeable, slowest.",
+    "light": "Runs in the background at low priority with fewer parallel jobs. Keep working while it scans.",
+    "balanced": "The default.",
+    "heavy": "More parallel requests and image jobs.",
+    "ultra": "Heavier than heavy: everything at once at raised priority, for results as fast as possible. "
+             "Uses a lot of CPU, memory and bandwidth.",
 }
 
 
 def apply_profile(options: "SearchOptions", name: str) -> "SearchOptions":
     """Resource profiles change only how much runs at once - never which checks run or their timeouts -
-    so a Light scan finds exactly what a Heavy one does, just more slowly."""
-    bulk, light, host, images, wd, _prio = PROFILES.get(name, PROFILES["balanced"])
+    so a Feather scan finds exactly what an Ultra one does, just more slowly."""
+    if name not in PROFILES:
+        name = "balanced"
+    bulk, light, host, images, wd, _prio, live = PROFILES[name]
     options.profile = name
     options.concurrency, options.light_concurrency, options.per_host, options.image_workers = bulk, light, host, images
     options.idle_timeout = 240.0 * wd
     options.source_timeout = 1800.0 * wd
+    options.live_interval = live
     return options
 
 
 def set_process_priority(name: str) -> None:
-    """Light profile: run below normal priority so the PC stays responsive while scanning."""
+    """Feather/Light lower the process priority so the computer stays responsive; Ultra raises it."""
     import os
     import sys
     level = PROFILES.get(name, PROFILES["balanced"])[5]
     if sys.platform != "win32":
-        # POSIX niceness can only be raised (lowered priority) without root, so only Light changes it.
-        if level == "below_normal":
-            try:
-                os.nice(10)
-            except (AttributeError, OSError):
-                pass
+        # Absolute niceness, so repeated searches don't stack. Without root it can only be raised (lower
+        # priority): going back to normal or Ultra's boost then fails quietly and the current level stays.
+        target = {"idle": 19, "below_normal": 10, "normal": 0, "above_normal": -5}[level]
+        try:
+            if os.getpriority(os.PRIO_PROCESS, 0) != target:
+                os.setpriority(os.PRIO_PROCESS, 0, target)
+        except (AttributeError, OSError):
+            pass
         return
     import ctypes
-    cls = {"below_normal": 0x4000, "normal": 0x20}[level]
+    cls = {"idle": 0x40, "below_normal": 0x4000, "normal": 0x20, "above_normal": 0x8000}[level]
     try:
         ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), cls)
     except Exception:
@@ -124,6 +141,7 @@ class Context:
         self.activity: dict[tuple, float] = {}
         self._locks: dict[str, asyncio.Lock] = {}
         self._hosts: dict[str, asyncio.Semaphore] = {}
+        self._down: dict[str, list] = {}   # host -> [consecutive connect failures, skip-until time]
 
     async def once(self, key: str, factory):
         """Run `factory()` once per search session and share its result across sources."""
@@ -183,11 +201,25 @@ class Context:
                 kw["headers"] = headers
         run = current_run.get()
         bulk = self._bulk if run and run[0] in self.heavy else _NULL
+        host = (urlparse(url).hostname or "").lower()
+        down = self._down.get(host)
+        if down and down[1] > time.monotonic():
+            # A host that refused or never answered the connection several times in a row is skipped for a few
+            # minutes instead of costing a full connect timeout on every request (thousands, for bulk checks).
+            raise httpx.ConnectError(f"{host} is unreachable (skipped for now)")
         async with self._pool(), bulk, self._host_sem(url):
             try:
-                return await asyncio.wait_for(self.client.request(method, url, **kw), limit)
+                r = await asyncio.wait_for(self.client.request(method, url, **kw), limit)
+                self._down.pop(host, None)
+                return r
             except asyncio.TimeoutError:
                 raise httpx.ReadTimeout(f"hard deadline of {limit:.0f}s exceeded for {url}") from None
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                d = self._down.setdefault(host, [0, 0.0])
+                d[0] += 1
+                if d[0] >= 3:
+                    d[1] = time.monotonic() + 180
+                raise
             finally:
                 self.touch()
 

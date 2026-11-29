@@ -25,7 +25,50 @@ def category_rank(cat: str) -> int:
 
 
 def to_json(report: Report) -> str:
-    return json.dumps(report.to_dict(), indent=2, ensure_ascii=False, default=str)
+    from panoptes.profile import build_profile
+    data = report.to_dict()
+    data["profile"] = build_profile(report, final=True).to_dict()
+    return json.dumps(data, indent=2, ensure_ascii=False, default=str)
+
+
+STATUS_CSS = {"given": "var(--acc)", "confirmed": "#3fb950", "likely": "#d29922", "possible": "#f0883e",
+              "unverified": "var(--mut)"}
+
+
+def profile_html(report: Report) -> str:
+    """The merged subject profile as collapsible sections (open by default for the important ones)."""
+    from panoptes.profile import build_profile
+    e = html.escape
+    p = build_profile(report, final=True)
+    h = p.headline
+    facts = " · ".join(e(x) for x in (h.get("place"), h.get("time_zone")) if x)
+    chips = (f"{h.get('accounts', 0)} accounts · {h.get('emails', 0)} emails · {h.get('phones', 0)} phones · "
+             f"{h.get('confirmed', 0)} confirmed facts" + (f" · exposure {e(h['exposure'])}" if h.get("exposure") else ""))
+    out = [f'<section class="profile"><h2>Profile <small>every finding, merged</small></h2>'
+           f'<div class="headline"><div class="pname">{e(h.get("name") or "Unknown subject")}</div>'
+           f'{f"<div>{facts}</div>" if facts else ""}<div class="meta">{chips}</div></div>']
+    open_by_default = {"identity", "insights", "contact", "places", "social", "gaming", "dev", "timeline"}
+    for sec in p.sections:
+        rows = []
+        for it in sec.items:
+            val = e(it.value[:400])
+            if it.url:
+                val = f'<a href="{e(it.url)}" target="_blank" rel="noopener noreferrer">{val}</a>'
+            if sec.key == "insights":
+                rows.append(f'<tr class="sev-{e(it.severity or "info")}"><td>{e((it.severity or "info").upper())}</td>'
+                            f'<td><b>{e(it.label)}</b> - {val}</td><td></td><td></td></tr>')
+                continue
+            dot = STATUS_CSS.get(it.status, "var(--mut)")
+            rows.append(f'<tr><td><span style="color:{dot}">●</span> {e(it.label[:60])}</td><td class="val">{val}</td>'
+                        f'<td class="src">{e(", ".join(sorted(it.sources))[:120])}</td>'
+                        f'<td>{int(it.confidence * 100)}% <small class="src">{e(it.status)}</small></td></tr>')
+        more = f'<tr><td colspan=4 class="src">… {sec.total - len(sec.items)} more</td></tr>' if sec.total > len(sec.items) else ""
+        out.append(f'<details{" open" if sec.key in open_by_default else ""}><summary>{e(sec.title)} '
+                   f'<small>{sec.total}</small></summary><table><tbody>{"".join(rows)}{more}</tbody></table></details>')
+    out.append('<p class="src legend">● given · <span style="color:#3fb950">● confirmed</span> (2+ sources) · '
+               '<span style="color:#d29922">● likely</span> · <span style="color:#f0883e">● possible</span> · ● unverified</p>'
+               '</section>')
+    return "".join(out)
 
 
 def to_csv(report: Report) -> str:
@@ -165,10 +208,14 @@ ul.ins{{list-style:none;margin:0;padding:8px 16px}} ul.ins li{{padding:6px 0 6px
 ul.ins small{{color:var(--mut)}} .sev-high{{border-color:#f85149!important}} .sev-medium{{border-color:#d29922!important}}
 .sev-low{{border-color:#58a6ff!important}} #graph{{width:100%;height:520px;display:block;cursor:grab}}
 .notes{{padding:12px 16px;white-space:pre-wrap}}
+.profile details{{border-top:1px solid var(--line)}} .profile summary{{cursor:pointer;padding:10px 16px;font-weight:600}}
+.profile summary small{{color:var(--mut);font-weight:400}} .headline{{padding:14px 16px}}
+.pname{{font-size:24px;font-weight:700;color:var(--acc)}} .legend{{padding:8px 16px}}
 </style></head><body><header><h1><span>◉</span> PANOPTES{' · ' + e(case) if case else ''}</h1>
 <div class="meta">Targets: {e(', '.join(map(str, report.targets)))} · {started} · {duration} · {len(report.findings)} findings · {len(report.entities)} entities · v{__version__}</div></header>
 <main>
 {f'<section><h2>Case notes</h2><div class="notes">{e(notes)}</div></section>' if notes else ''}
+{profile_html(report)}
 <div class="grid">
 <section><h2>Identity summary</h2><table><tbody>{summary_rows or '<tr><td>No summary</td></tr>'}</tbody></table></section>
 <section><h2>Insights <small>{len(insights)}</small></h2><ul class="ins">{insight_rows or '<li>No notable insights</li>'}</ul></section>

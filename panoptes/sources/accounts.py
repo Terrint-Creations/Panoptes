@@ -8,7 +8,10 @@ Speed without losing coverage:
   * sites are checked most-likely-first (sites that produced verified hits in past searches, then
     sites several databases agree on, then by popularity), so the first hits arrive in seconds;
   * pass 1 uses a short timeout; pass 2 re-checks only the slow/blocked sites with the full timeout;
-  * catch-all sites (that "find" any random name) are remembered and skipped from then on.
+  * catch-all sites (that "find" any random name) are remembered and skipped from then on;
+  * sites that never answer are learned too: within a search, a site that stayed unreachable for one username
+    gets no slow second pass for the next ones; across searches, a site unreachable three searches running is
+    rested (re-tried every few searches so it can come back), unless the scope is "full".
 """
 from __future__ import annotations
 
@@ -29,6 +32,10 @@ from panoptes.sources.sitedb import U, Probe, Rule, Site, build_catalog, site_ke
 
 _catalog_cache: dict[tuple, list[Site]] = {}
 STATS_FILE = CACHE_DIR / "site_stats.json"
+
+
+GUESS_SITES = 300      # sites checked for a guessed (speculative) handle
+WALL_SITES = 12        # bot-walled sites re-checked through the local browser, per username
 
 
 def _random_username() -> str:
@@ -86,6 +93,11 @@ async def _fetch(ctx: Context, probe: Probe, username: str, timeout: float) -> t
                 return r.status_code, _text(r, probe), False
         redirected = bool(r.history) and site_key(str(r.url)) != site_key(url)
         final = str(r.url).lower() + " " + r.headers.get("location", "").lower()
+        if probe.method != "HEAD":
+            from panoptes.browser import walled
+            if walled(r.status_code, r.text[:6000]):
+                ctx.shared.setdefault("walled-probes", set()).add(probe)
+                return None              # a bot wall says nothing about the account: inconclusive
         if r.status_code in (401, 999) or LOGIN_WALL.search(final):
             from panoptes.sessions import cookie_for
             if not cookie_for(url):
@@ -104,15 +116,34 @@ def _text(r: httpx.Response, probe: Probe) -> str:
         return r.content.decode("utf-8", "replace")
 
 
+def _walled(ctx: Context, rules: list[Rule]) -> bool:
+    walls = ctx.shared.get("walled-probes")
+    return bool(walls) and any(r.probe in walls for r in rules)
+
+
+async def _fetch_browser(ctx: Context, probe: Probe, username: str, timeout: float) -> tuple[int, str, bool] | None:
+    """The same check through the local browser, for sites that put a bot wall in front of plain requests."""
+    if probe.method != "GET" or probe.body is not None:
+        return None
+    from panoptes import browser
+    url = probe.url.replace(U, quote(username, safe="@._-+~"))
+    got = await browser.through_wall(ctx, url, budget_key="wall-accounts", budget=80, timeout=16)
+    if not got:
+        return None
+    status, final, page = got
+    return status, page, site_key(final) != site_key(url)
+
+
 async def _run_rules(ctx: Context, rules: list[Rule], username: str,
-                     timeout: float | None = None) -> list[tuple[Rule, bool | None, int | None]]:
+                     timeout: float | None = None, fetch=None) -> list[tuple[Rule, bool | None, int | None]]:
     """Evaluate each rule, issuing one request per distinct (probe, username)."""
     timeout = timeout or ctx.options.timeout
+    fetch = fetch or _fetch
     responses: dict[tuple, asyncio.Task] = {}
     for rule in rules:
         key = (rule.probe, _effective(username, rule))
         if key not in responses:
-            responses[key] = asyncio.ensure_future(_fetch(ctx, rule.probe, key[1], timeout))
+            responses[key] = asyncio.ensure_future(fetch(ctx, rule.probe, key[1], timeout))
     await asyncio.gather(*responses.values())
     out = []
     for rule in rules:
@@ -152,13 +183,13 @@ class AccountsSource(Source):
         return await ctx.once("account-catalog", prepare)
 
     async def _check_site(self, ctx: Context, site: Site, rules: list[Rule], username: str,
-                          timeout: float | None = None):
+                          timeout: float | None = None, fetch=None):
         """Returns (site, finding | None, inconclusive: bool)."""
-        results = await _run_rules(ctx, rules, username, timeout)
+        results = await _run_rules(ctx, rules, username, timeout, fetch)
         yes, total = _tally(results)
         # Case-insensitivity: many sites only know the lowercase handle.
         if yes == 0 and username != username.lower():
-            lower = await _run_rules(ctx, rules, username.lower(), timeout)
+            lower = await _run_rules(ctx, rules, username.lower(), timeout, fetch)
             if _tally(lower)[0]:
                 results, username = lower, username.lower()
                 yes, total = _tally(results)
@@ -172,7 +203,7 @@ class AccountsSource(Source):
             if checkable:
                 decoy_results = []
                 for _ in range(2):  # an unreachable decoy check is retried once rather than trusted
-                    decoy_results = await _run_rules(ctx, checkable, _random_username(), timeout)
+                    decoy_results = await _run_rules(ctx, checkable, _random_username(), timeout, fetch)
                     if any(v is not None for _, v, _ in decoy_results):
                         break
                 unreliable = {id(r) for r, v, _ in decoy_results if v}
@@ -192,11 +223,11 @@ class AccountsSource(Source):
         no = total - yes
         if yes < no or (yes == no and not ctx.options.include_disputed):
             return site, None, False
-        confidence = (1 - 0.35 ** yes) * (yes / total)
-        if verified is False:
-            confidence *= 0.6   # couldn't confirm a random name is rejected - treat as unverified
-        elif verified is None:
-            confidence *= 0.85
+        # The exact handle exists on the site. Verified (the site rejects a random name) that's very likely the same
+        # person's handle: 0.9 from one database, rising as more databases agree; split votes pull it down.
+        base = {True: 0.9, None: 0.8, False: 0.6}[verified]   # None: no random-name check possible for this rule
+        confidence = base + (1 - base) * (1 - 0.5 ** (yes - 1))
+        confidence *= 0.75 + 0.25 * (yes / total)
         profile = site.profile_url.replace(U, quote(username, safe="@._-+~"))
         statuses = sorted({s for _, _, s in results if s is not None})
         finding = Finding(
@@ -216,11 +247,16 @@ class AccountsSource(Source):
         username = entity.value
         stats = load_stats()
         skipped_catchall = 0
+        rested: list[str] = []
         jobs = []
+        thorough_scope = ctx.options.scope == "full"
         for site in sorted(sites, key=lambda s: likelihood(s, stats)):
             st = stats.get(site.key, {})
             if st.get("catch_all_strikes", 0) >= 2:
                 skipped_catchall += 1
+                continue
+            if not thorough_scope and st.get("dead", 0) >= 3 and (st.get("rested", 0) + 1) % 6:
+                rested.append(site.key)     # every 6th search it's tried again, so a site that recovers comes back
                 continue
             weak = set(st.get("weak_dbs", ()))
             rules = [r for r in site.rules if (r.applies_to(_effective(username, r))
@@ -228,21 +264,31 @@ class AccountsSource(Source):
             rules = [r for r in rules if r.db not in weak] or rules   # never drop a site's last rules
             if rules:
                 jobs.append((site, rules))
+        guessed = bool(ctx.report and str(entity) in ctx.report.meta.get("speculative", []))
+        if guessed and ctx.options.scope != "full" and len(jobs) > GUESS_SITES:
+            # A guessed handle (made from a name, an alias...) is checked on the sites most likely to have it, in
+            # one fast pass. A hit there makes it a real lead; the long tail is for handles known to be the subject's.
+            ctx.log(f"accounts: '{username}' is a guessed handle - checking the {GUESS_SITES} most likely sites only")
+            jobs = jobs[:GUESS_SITES]
         rules_by_key = {s.key: r for s, r in jobs}
-        two_pass = ctx.options.two_pass and ctx.options.fast_timeout < ctx.options.timeout
-        first_timeout = ctx.options.fast_timeout if two_pass else ctx.options.timeout
+        two_pass = ctx.options.two_pass and ctx.options.fast_timeout < ctx.options.timeout and not guessed
+        first_timeout = ctx.options.fast_timeout if two_pass or guessed else ctx.options.timeout
         total, done, found = len(jobs), 0, 0
         ctx.log(f"accounts: checking '{username}' on {total} sites, most likely first "
                 f"({sum(len(r) for _, r in jobs)} rules from {len({r.db for _, rs in jobs for r in rs})} databases"
-                + (f"; {skipped_catchall} known catch-all sites skipped" if skipped_catchall else "") + ")")
+                + (f"; {skipped_catchall} known catch-all sites skipped" if skipped_catchall else "")
+                + (f"; {len(rested)} sites that haven't answered lately rested" if rested else "") + ")")
         ctx.progress(self.name, entity, 0, total)
         hits: set[str] = set()
         retry: list[tuple[Site, list[Rule]]] = []
+        unanswered: set[str] = set()
+        dead_now = ctx.shared.setdefault("dead-sites", set())   # unreachable for an earlier username this search
         started = time.monotonic()
 
-        async def run_pass(batch, timeout, label):
+        async def run_pass(batch, timeout, label, fetch=None):
             nonlocal done, found
-            tasks = {asyncio.ensure_future(self._check_site(ctx, s, r, username, timeout)): (s, r) for s, r in batch}
+            tasks = {asyncio.ensure_future(self._check_site(ctx, s, r, username, timeout, fetch)): (s, r)
+                     for s, r in batch}
             try:
                 for fut in asyncio.as_completed(tasks):
                     site, finding, inconclusive = await fut
@@ -254,21 +300,35 @@ class AccountsSource(Source):
                         hits.add(site.key)
                         finding.data["pass"] = label
                         yield finding
-                    elif inconclusive and label == "fast":
+                    elif inconclusive and _walled(ctx, rules_by_key[site.key]):
+                        pass             # a bot wall isn't a dead site: the browser pass takes it
+                    elif inconclusive and label == "fast" and site.key not in dead_now:
                         retry.append((site, rules_by_key[site.key]))
+                    elif inconclusive and label != "browser":
+                        unanswered.add(site.key)
+                        if label != "fast":
+                            dead_now.add(site.key)
             finally:
                 for t in tasks:
                     t.cancel()
 
-        async for f in run_pass(jobs, first_timeout, "fast" if two_pass else "full"):
+        async for f in run_pass(jobs, first_timeout, "fast" if two_pass or guessed else "full"):
             yield f
         ctx.log(f"accounts: pass 1 done in {time.monotonic() - started:.0f}s - {found} accounts; "
                 f"{len(retry)} slow/blocked sites" + (" will be re-checked with a longer timeout" if two_pass else ""))
+        if not two_pass:
+            dead_now.update(unanswered)
         if two_pass and retry:
             total += len(retry)
             async for f in run_pass(retry, ctx.options.timeout, "thorough"):
                 yield f
             ctx.log(f"accounts: pass 2 done - {found} accounts total for '{username}'")
+
+        # Sites that answered with a bot wall: handed to walled-accounts, which checks them through the local
+        # browser while the next stage already runs.
+        rewall = [(s, r) for s, r in jobs if _walled(ctx, r) and s.key not in hits][:WALL_SITES]
+        if rewall and not guessed:
+            ctx.shared[f"walled-jobs:{username.lower()}"] = rewall
 
         walled = sorted(ctx.shared.get("login-walled", set()))
         if walled and not ctx.shared.get("login-walled-reported"):
@@ -284,6 +344,9 @@ class AccountsSource(Source):
         weak_rules = ctx.shared.get("weak-rules", {})
         async with ctx.lock("site-stats"):
             stats = load_stats()
+            for key in rested:
+                st = stats.setdefault(key, {"hits": 0, "checks": 0})
+                st["rested"] = st.get("rested", 0) + 1
             for site, _ in jobs:
                 st = stats.setdefault(site.key, {"hits": 0, "checks": 0})
                 st["checks"] += 1
@@ -292,9 +355,44 @@ class AccountsSource(Source):
                     st["catch_all_strikes"] = st.get("catch_all_strikes", 0) + 1
                 elif site.key in hits:
                     st["catch_all_strikes"] = 0   # a clean, verified hit clears earlier strikes
+                st["dead"] = st.get("dead", 0) + 1 if site.key in unanswered else 0
                 if weak_rules.get(site.key):
                     st["weak_dbs"] = sorted(set(st.get("weak_dbs", ())) | weak_rules[site.key])
             save_stats(stats)
         if catch_all:
             ctx.log(f"accounts: {len(catch_all)} site(s) accepted a random username on every rule (e.g. "
                     f"{sorted(catch_all)[0]}) - skipped from now on if it happens again")
+
+
+class WalledAccountsSource(AccountsSource):
+    """Account checks that hit a bot wall (Cloudflare and the like), done again in the local browser."""
+
+    name = "walled-accounts"
+    kinds = ("username",)
+    stage = "enrich"
+    heavy = False
+    description = ("Re-checks sites that put a bot wall (Cloudflare, DDoS-Guard...) in front of the account check, "
+                   "through the local browser")
+
+    async def search(self, entity: Entity, ctx: Context):
+        jobs = ctx.shared.pop(f"walled-jobs:{entity.value.lower()}", None)
+        if not jobs:
+            return
+        from panoptes import browser
+        if not browser.available(ctx.config) or await browser.get(ctx) is None:
+            return
+        ctx.log(f"walled-accounts: {len(jobs)} site(s) put a bot wall in front of '{entity.value}' - checking them "
+                "through the local browser")
+        tasks = [asyncio.ensure_future(self._check_site(ctx, s, r, entity.value, ctx.options.timeout, _fetch_browser))
+                 for s, r in jobs]
+        try:
+            for i, fut in enumerate(asyncio.as_completed(tasks)):
+                site, finding, _ = await fut
+                ctx.progress(self.name, entity, i + 1, len(tasks))
+                if finding:
+                    finding.source = "accounts"
+                    finding.data["checked_via"] = "local browser (bot wall)"
+                    yield finding
+        finally:
+            for t in tasks:
+                t.cancel()

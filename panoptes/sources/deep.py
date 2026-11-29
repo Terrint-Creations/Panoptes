@@ -164,6 +164,72 @@ async def _site_defaults(ctx: Context, url: str) -> dict:
     return cache[host]
 
 
+def _tnorm(text: str, username: str) -> str:
+    t = re.sub(re.escape(username), " {u} ", (text or "").lower()) if username else (text or "").lower()
+    return re.sub(r"\s+", " ", re.sub(r"\d+", "#", re.sub(r"[^\w{}#\s]", " ", t))).strip()
+
+
+async def profile_template(ctx: Context, url: str, username: str) -> dict | None:
+    """What this site's profile page says for a username that doesn't exist: its title and description, with the
+    handle replaced by {u}. Anything a real profile shares with it is the site's template, not the person's words."""
+    if not username or username.lower() not in url.lower():
+        return None
+    p = urlparse(url)
+    key = (p.hostname or "") + re.sub(re.escape(username), "{u}", p.path + "?" + p.query, flags=re.I)
+    cache = ctx.shared.setdefault("profile-templates", {})
+    if key in cache:
+        return cache[key]
+    import secrets
+    fake = "zq" + secrets.token_hex(5)
+    cache[key] = None
+    try:
+        r = await ctx.get(re.sub(re.escape(username), fake, url, flags=re.I), timeout=12)
+        page = r.text[:400_000]
+    except httpx.HTTPError:
+        return None
+    title = META["og:title"].search(page) or re.search(r"<title[^>]*>([^<]{1,300})", page, re.I)
+    desc = META["og:description"].search(page) or META["description"].search(page)
+    img = META["og:image"].search(page)
+    cache[key] = {"title": _tnorm(htmlmod.unescape(title.group(1)) if title else "", fake),
+                  "desc": _tnorm(htmlmod.unescape(desc.group(1)) if desc else "", fake),
+                  "image": htmlmod.unescape(img.group(1)) if img else ""}
+    return cache[key]
+
+
+UI_WORDS = set("""a an and the of on in to for from by with your you their his her its our is are was be has have
+had see view check out discover search share follow following followers join sign log login up more about overview
+profile profiles page user users member members account accounts home stats statistics activities activity played
+games game past streams streamer streaming videos video channel gifs gif animated popular lists list favorites
+favourites anime manga code repository repositories repo repos available star fork creating gists gist one no
+latest recent new photos photo pictures picture posts post read write blog articles music tracks playlists
+community forum wiki wikis contributions edits talk ratings reviews progress learning language courses
+level rank ranking matches match history inventory badges achievements friends groups servers clips""".split())
+
+
+def says_nothing(text: str, username: str, site: str = "") -> bool:
+    """Only the handle, the site's own name, numbers and generic UI words: a page template, not the person."""
+    site_words = set(re.split(r"[^a-z0-9]+", site.lower())) - {""}
+    words = [w for w in re.split(r"[^a-z0-9]+", _tnorm(text, username).replace("{u}", " ")) if w]
+    return bool(words) and all(w in UI_WORDS or w in site_words or w.isdigit() or w in ("s", "com", "net", "org", "io",
+                                                                                        "tv", "www", "u")
+                               for w in words)
+
+
+def is_template(text: str, template: str | None, username: str, site: str = "") -> bool:
+    """True when `text` is the site's boilerplate around the handle (same words, maybe different numbers)."""
+    if not text:
+        return False
+    if says_nothing(text, username, site):
+        return True
+    if not template:
+        return False
+    a, b = _tnorm(text, username), template
+    if a == b:
+        return True
+    ta, tb = set(a.split()), set(b.split())
+    return bool(ta and tb) and len(ta & tb) / len(ta | tb) >= 0.75
+
+
 async def site_default_image(ctx: Context, url: str) -> str:
     return (await _site_defaults(ctx, url))["image"]
 

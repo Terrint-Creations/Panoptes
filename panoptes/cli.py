@@ -73,8 +73,9 @@ class CLIEvents(Events):
         self.progress.update(self._task(source, entity), completed=done, total=total)
 
     def on_source_done(self, source, entity, count, error):
-        tid = self._task(source, entity)
-        self.progress.remove_task(tid)
+        tid = self.tasks.pop((source, entity.key()), None)
+        if tid is not None:
+            self.progress.remove_task(tid)
         if self.verbose:
             self.progress.console.print(f"  [dim]✓ {source} on {entity.value}: {count} findings"
                                         f"{' - ' + error if error else ''}[/]")
@@ -98,18 +99,43 @@ class CLIEvents(Events):
         self.progress.console.print(f"  [{style}]» {message}[/]")
 
 
+def print_profile(report: Report, limit: int = 8, sections: set[str] | None = None) -> None:
+    """The merged subject profile: every finding across every entity, sorted into one dossier."""
+    from panoptes.profile import build_profile
+    p = build_profile(report, final=True)
+    h = p.headline
+    head = " · ".join(x for x in (h.get("place"), h.get("time_zone")) if x)
+    console.print(Panel(f"[bold yellow]{h.get('name') or 'Unknown subject'}[/]" + (f"\n{head}" if head else "")
+                        + f"\n[dim]{h.get('accounts', 0)} accounts · {h.get('emails', 0)} emails · {h.get('phones', 0)} "
+                        f"phones · {h.get('confirmed', 0)} confirmed facts"
+                        + (f" · exposure {h['exposure']}" if h.get("exposure") else "") + "[/]",
+                        title="[bold]◉ Profile[/]", title_align="left", border_style="yellow", expand=True))
+    status_style = {"given": "yellow", "confirmed": "green", "likely": "yellow", "possible": "dark_orange",
+                    "unverified": "dim"}
+    for sec in p.sections:
+        if sections is not None and sec.key not in sections:
+            continue
+        if sec.key == "insights":
+            continue                      # printed with severities by print_overview
+        t = Table(title=f"[bold]{sec.title}[/] [dim]{sec.total}[/]", title_justify="left", expand=True,
+                  border_style="grey37", show_header=False)
+        t.add_column("Field", no_wrap=True, max_width=34)
+        t.add_column("Value", ratio=3, overflow="fold")
+        t.add_column("Sources", style="dim", ratio=1, overflow="fold")
+        t.add_column("Conf", justify="right", no_wrap=True)
+        items = sec.items[-limit:] if sec.key == "timeline" else sec.items[:limit]
+        for it in items:
+            t.add_row(it.label, it.value, ", ".join(sorted(it.sources - {"correlation"})),
+                      Text(f"{int(it.confidence * 100)}% {it.status}", style=status_style.get(it.status, "")))
+        if sec.total > len(items):
+            t.add_row("[dim]…[/]", f"[dim]{sec.total - len(items)} more - `panoptes cases profile <id> --all`[/]", "", "")
+        console.print(t)
+
+
 def print_overview(report: Report) -> None:
-    summary = sorted((f for f in report.findings.values() if f.category == "summary"), key=lambda f: (f.title, -f.confidence))
+    """Insights with severities (the identity summary is part of print_profile)."""
     insights = sorted((f for f in report.findings.values() if f.category == "insight"),
                       key=lambda f: ["high", "medium", "low", "info"].index(f.data.get("severity", "info")))
-    if summary:
-        t = Table(title="[bold yellow]Identity summary[/]", title_justify="left", border_style="yellow", expand=True)
-        t.add_column("Field", style="bold", no_wrap=True)
-        t.add_column("Value", ratio=3, overflow="fold")
-        t.add_column("Corroborated by", style="dim", ratio=1)
-        for f in summary:
-            t.add_row(f.title, f.value, ", ".join(sorted(f.sources)) if f.sources != {"correlation"} else "")
-        console.print(t)
     if insights:
         t = Table(title="[bold red]Insights[/]", title_justify="left", border_style="red", expand=True)
         t.add_column("Severity", no_wrap=True)
@@ -123,6 +149,10 @@ def print_overview(report: Report) -> None:
 
 
 def print_summary(report: Report, show_all: bool) -> None:
+    print_profile(report, limit=1000 if show_all else 8,
+                  sections=None if show_all else {"identity", "contact", "places", "social", "gaming", "dev", "accounts",
+                                                  "associates", "work",
+                                                  "exposure", "activity", "timeline"})
     print_overview(report)
     for target, cats in report.by_entity().items():
         cats = {k: v for k, v in cats.items() if k not in ("summary", "insight")}
@@ -183,7 +213,7 @@ def search(
     no_discovery: bool = typer.Option(False, "--no-discovery", help="Don't learn/check new sites from profile links"),
     no_darkweb: bool = typer.Option(False, "--no-darkweb", help="Skip dark-web index lookups"),
     no_websearch: bool = typer.Option(False, "--no-websearch", help="Skip search engines, news and public records"),
-    profile: str = typer.Option("balanced", "--profile", "-P", help="Resources: light (run in background, slower) | balanced | heavy - same results, different speed"),
+    profile: str = typer.Option("balanced", "--profile", "-P", help="Resources: feather | light | balanced | heavy | ultra. Same checks and results, different speed (feather: barely noticeable; ultra: as fast as possible)"),
     timeout: float = typer.Option(15.0, "--timeout", help="Per-request timeout in seconds"),
     concurrency: int = typer.Option(50, "--concurrency", "-c", min=1, max=500, help="Parallel HTTP requests"),
     show_all: bool = typer.Option(False, "--all", "-a", help="Show every finding in the summary"),
@@ -203,7 +233,9 @@ def search(
                             active_dns=not passive, name_permutations=perms, cooperative=not no_coop, faces=not no_faces,
                             reverse_image=not no_reverse, alt_accounts=not no_alts, discover_sites=not no_discovery,
                             darkweb=not no_darkweb, websearch=not no_websearch)
-    from panoptes.sources.base import apply_profile
+    from panoptes.sources.base import PROFILES, apply_profile
+    if profile not in PROFILES:
+        raise typer.BadParameter(f"profile must be one of: {', '.join(PROFILES)}")
     apply_profile(options, profile)
     if pivot:
         options.pivot_kinds = _split(pivot)
@@ -262,6 +294,7 @@ def investigate(
     scope: str = typer.Option("full", "--scope", "-s", help="Username site scope (default full)"),
     nsfw: bool = typer.Option(False, "--nsfw"),
     passive: bool = typer.Option(False, "--passive", help="No active DNS techniques"),
+    profile: str = typer.Option("balanced", "--profile", "-P", help="Resources: feather | light | balanced | heavy | ultra"),
     output: List[Path] = typer.Option([], "--output", "-o", help="Report files (.html .json .csv .stix.json)"),
     show_all: bool = typer.Option(False, "--all", "-a"),
     quiet: bool = typer.Option(False, "--quiet", "-q"),
@@ -294,6 +327,10 @@ def investigate(
         console.print("[red]Nothing to investigate.[/]")
         raise typer.Exit(1)
     options = investigation_options(depth, scope, nsfw, passive, bool(fields["name"]))
+    from panoptes.sources.base import PROFILES, apply_profile
+    if profile not in PROFILES:
+        raise typer.BadParameter(f"profile must be one of: {', '.join(PROFILES)}")
+    apply_profile(options, profile)
     if not output:
         slug = re.sub(r"[^A-Za-z0-9_-]+", "_", case or entities[0].value)[:60]
         output = [Path("reports") / f"{slug}_{dt.datetime.now():%Y%m%d_%H%M}.html"]
@@ -327,6 +364,23 @@ def cases_show(case_id: int, show_all: bool = typer.Option(False, "--all", "-a")
         console.print(f"[red]No case #{case_id}[/]")
         raise typer.Exit(1)
     print_summary(report, show_all)
+
+
+@cases_app.command("profile")
+def cases_profile(case_id: int, show_all: bool = typer.Option(False, "--all", "-a", help="Every item in every section"),
+                  as_json: bool = typer.Option(False, "--json", help="Print the profile as JSON")):
+    """Print the merged subject profile of a saved case."""
+    from panoptes.storage import load_case
+    report = load_case(case_id)
+    if not report:
+        console.print(f"[red]No case #{case_id}[/]")
+        raise typer.Exit(1)
+    if as_json:
+        import json
+        from panoptes.profile import build_profile
+        print(json.dumps(build_profile(report, final=True).to_dict(), indent=2, ensure_ascii=False, default=str))
+        return
+    print_profile(report, limit=100000 if show_all else 15)
 
 
 @cases_app.command("export")

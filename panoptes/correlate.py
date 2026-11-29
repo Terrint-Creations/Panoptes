@@ -43,7 +43,8 @@ def _privacy_proxy(f: Finding) -> bool:
                           f"{f.value} {f.data}", re.I))
 
 
-def correlate(report: Report) -> list[Finding]:
+def correlate(report: Report, mutate: bool = True) -> list[Finding]:
+    """`mutate=False` is a dry run for live previews: nothing in the report is changed."""
     findings = list(report.findings.values())
     if not findings or not report.targets:
         return []
@@ -76,18 +77,21 @@ def correlate(report: Report) -> list[Finding]:
             vote(names, e.value, "user", True)
     from panoptes.knowledge import ambiguous_handles, doubtful_entities, owned
     doubtful = doubtful_entities(report)
+    # guessed handles nothing has tied to the subject don't vote on who the subject is
+    from panoptes.profile import unconfirmed_guesses
+    excluded = doubtful | unconfirmed_guesses(report)
     ambiguous = ambiguous_handles(report)
     for f in findings:
-        if f.category in ("summary", "insight") or str(f.target) in doubtful:
+        if f.category in ("summary", "insight") or str(f.target) in excluded:
             continue
         if ambiguous and not owned(report, f, ambiguous):
             continue  # a shared handle: other people's profiles don't describe the subject
-        if f.category in ("profile", "person") and NAME_TITLE.search(f.title):
+        if f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
             # one vote per *platform* ("Codewars name", "GitHub name"), not per Panoptes module
             vote(names, f.value, re.sub(r"\s*(real |display |full )?name$", "", f.title, flags=re.I) or f.source, True)
         for p in f.pivots:
             # relationship/associate pivots name *other* people - only the subject's own name fields vote
-            if p.kind == "name" and f.category in ("profile", "person") and NAME_TITLE.search(f.title):
+            if p.kind == "name" and f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
                 vote(names, p.value, re.sub(r"\s*(real |display |full )?name$", "", f.title, flags=re.I) or f.source, True)
         if f.category == "location" or (f.category == "profile" and LOCATION_TITLE.search(f.title)):
             if f.category == "location" and "GPS" in f.title:
@@ -98,7 +102,7 @@ def correlate(report: Report) -> list[Finding]:
     # A name that appears on the person's own account pages (titles, bios) is corroborated by each of them.
     for key, (display, srcs) in list(names.items()):
         for f in findings:
-            if f.category != "account" or str(f.target) in doubtful or f.confidence < 0.6:
+            if f.category != "account" or str(f.target) in excluded or f.confidence < 0.6:
                 continue
             page = _fold(" ".join(str(f.data.get(k, "")) for k in ("page_title", "page_desc", "display_name")))
             if key and f" {key} " in f" {page} ":
@@ -122,7 +126,7 @@ def correlate(report: Report) -> list[Finding]:
     for e in entities:
         by_kind[e.kind].add(e.value)
     for f in findings:
-        if str(f.target) in doubtful or (ambiguous and not owned(report, f, ambiguous)):
+        if str(f.target) in excluded or (ambiguous and not owned(report, f, ambiguous)):
             continue
         if f.target.kind == "ip":
             continue  # network owners' contacts, not the subject's
@@ -132,7 +136,7 @@ def correlate(report: Report) -> list[Finding]:
     # Leads we couldn't tie to the subject, and infrastructure contacts (network abuse desks, registrars), aren't
     # part of who the person is.
     for k in list(by_kind):
-        by_kind[k] = {v for v in by_kind[k] if f"{k}:{v}" not in doubtful
+        by_kind[k] = {v for v in by_kind[k] if f"{k}:{v}" not in excluded
                       and not (k == "email" and re.search(r"abuse|noc|hostmaster|ipmanagement|routing|registrar|"
                                                           r"domains?@|dns@|postmaster|support@|privacy|whois", v, re.I))}
     # Usernames *generated* from the name are guesses: they only describe the subject once one of their pages
@@ -151,7 +155,7 @@ def correlate(report: Report) -> list[Finding]:
     addresses: dict[str, tuple[str, set[str]]] = {}
     street = re.compile(r"\d+\w?\s*,?\s+\S+|\S+\s+\d+\w?\b")
     for f in findings:
-        if str(f.target) in doubtful or f.confidence < 0.55 or f.target.kind == "ip":
+        if str(f.target) in excluded or f.confidence < 0.55 or f.target.kind == "ip":
             continue  # an IP's RDAP addresses are the network operator's
         if re.search(r"abuse|noc|routing|dns|technical|billing|registrar|administrative", f.title, re.I):
             continue  # infrastructure contacts, not the subject
@@ -175,7 +179,7 @@ def correlate(report: Report) -> list[Finding]:
 
     accounts_by_user: dict[str, int] = defaultdict(int)
     for f in findings:
-        if f.category == "account":
+        if f.category == "account" and str(f.target) not in excluded:   # namesakes' accounts aren't the subject's
             accounts_by_user[str(f.target)] += 1
     total_accounts = sum(accounts_by_user.values())
     if total_accounts:
@@ -276,7 +280,7 @@ def correlate(report: Report) -> list[Finding]:
                             f"{'; '.join(vals[:3])}", "high" if email else "low", 0.9 if email else 0.5))
     for f in findings:
         if (f.category == "image-link" and len(f.data.get("entities", [])) > 1 and not f.data.get("widely_published")
-                and not set(f.data.get("entities", [])) & doubtful):
+                and not set(f.data.get("entities", [])) & excluded):
             out.append(_insight(f.target, "Accounts linked by profile picture",
                                 f"The same picture is used by {', '.join(f.data['entities'])}", "info"))
         if f.category == "face-match" and f.data.get("involves_target_photo"):
@@ -326,7 +330,11 @@ def correlate(report: Report) -> list[Finding]:
     # ------------------------------------------------------------------ email <-> username joins
     # An email registered on a service + the person's handle = the likely profile on that service (and when the
     # handle's account there was already found, the two corroborate each other).
-    out += _service_joins(report, findings, doubtful, ambiguous)
+    out += _service_joins(report, findings, excluded, ambiguous, mutate)
+
+    # ------------------------------------------------------------------ fusions across sources
+    out += _timezone_fusion(primary, findings, excluded)
+    out += _associates(primary, findings, excluded)
 
     # ------------------------------------------------------------------ overall score
     # one contribution per kind of insight, so 10 similar hits don't max out the score
@@ -365,7 +373,8 @@ def _service_key(text: str) -> str | None:
     return None
 
 
-def _service_joins(report: Report, findings: list[Finding], doubtful: set[str], ambiguous: set[str]) -> list[Finding]:
+def _service_joins(report: Report, findings: list[Finding], doubtful: set[str], ambiguous: set[str],
+                   mutate: bool = True) -> list[Finding]:
     from panoptes.knowledge import owned
     handles = [e.value for e, d, _ in report.entities.values() if e.kind == "username" and str(e) not in doubtful]
     if not handles:
@@ -386,12 +395,16 @@ def _service_joins(report: Report, findings: list[Finding], doubtful: set[str], 
     primary = report.targets[0]
     for k, emails in registered.items():
         label, template = SERVICE_PROFILES[k]
+        holders = {f.target.value.lower() for f in findings if f.category == "account" and f.target.kind == "username"
+                   and _service_key(f.title + " " + (f.url or "")) == k}
         for h in handles:
             matching = [e for e in emails if e.split("@")[0].lower() == h.lower()]
             existing = [f for f in findings if f.category == "account" and f.target.kind == "username"
                         and f.target.value.lower() == h.lower() and _service_key(f.title + " " + (f.url or "")) == k]
+            if existing and not matching and len(holders) > 1:
+                continue      # one email is one account: with several handles there, it doesn't say which
             if existing:
-                for f in existing:
+                for f in existing if mutate else ():
                     note = f"email {sorted(emails)[0]} is registered on {label}"
                     if note not in f.data.get("corroborated_by", []):
                         f.data.setdefault("corroborated_by", []).append(note)
@@ -403,4 +416,139 @@ def _service_joins(report: Report, findings: list[Finding], doubtful: set[str], 
                                    source="correlation", target=Entity("username", h), confidence=0.6,
                                    data={"evidence": f"{matching[0]} is registered on {label} and matches this handle",
                                          "note": "profile URL inferred - open it to confirm"}))
+    return out
+
+
+# ----------------------------------------------------------------------------- time zone fusion
+
+TZ_OFFSET = re.compile(r"UTC\s*([+-]\d{1,2})(?::?(\d{2}))?")
+TZ_NAME = re.compile(r"\b((?:Africa|America|Antarctica|Asia|Atlantic|Australia|Europe|Indian|Pacific)/[A-Za-z_\-]+(?:/[A-Za-z_\-]+)?)")
+
+
+def _iana_offset(name: str) -> float | None:
+    try:
+        import datetime as dt
+        from zoneinfo import ZoneInfo
+        off = dt.datetime.now(ZoneInfo(name)).utcoffset()
+        return off.total_seconds() / 3600 if off is not None else None
+    except Exception:  # unknown zone or no tz database on this system
+        return None
+
+
+def _tz_evidence(f: Finding) -> tuple[str, float, list[float]] | None:
+    """(label, weight, candidate UTC offsets in hours) for a finding that says something about a time zone."""
+    title = f.title.lower()
+    if "utc_offset_minutes" in f.data:
+        return f.title, 0.9, [f.data["utc_offset_minutes"] / 60]
+    if not re.search(r"time ?zone", title):
+        return None
+    if f.target.kind == "ip":
+        label, weight = "IP geolocation", 0.2           # often a server or VPN, not the person
+    elif "calendar" in title:
+        label, weight = "Google Calendar", 0.85
+    elif "activity" in title or "posting" in title:
+        label, weight = f.title, 0.5
+    elif f.target.kind == "phone":
+        label, weight = "phone number", 0.6
+    elif f.target.kind == "location":
+        label, weight = f"place: {f.target.value[:40]}", 0.45
+    else:
+        label, weight = f.title, 0.5
+    offsets: list[float] = []
+    m = TZ_OFFSET.search(f.value)
+    if m:
+        offsets.append(int(m.group(1)) + (int(m.group(2) or 0) / 60) * (1 if int(m.group(1)) >= 0 else -1))
+    else:
+        for name in TZ_NAME.findall(f.value)[:6]:
+            off = _iana_offset(name)
+            if off is not None and off not in offsets:
+                offsets.append(off)
+    return (label, weight, offsets) if offsets else None
+
+
+def _fmt_offset(h: float) -> str:
+    sign = "+" if h >= 0 else "-"
+    h = abs(h)
+    return f"UTC{sign}{int(h):02d}:{int(round((h - int(h)) * 60)):02d}"
+
+
+def _timezone_fusion(primary: Entity, findings: list[Finding], doubtful: set[str]) -> list[Finding]:
+    """Every signal about when/where the person lives in time - git commit offsets, calendar settings, posting
+    hours, phone numbering plans, places - voted together into one estimate."""
+    votes: dict[float, list[tuple[str, float]]] = defaultdict(list)
+    seen_labels: set[tuple[str, float]] = set()
+    for f in findings:
+        if f.category in ("summary", "insight") or str(f.target) in doubtful or f.confidence < 0.45:
+            continue
+        ev = _tz_evidence(f)
+        if not ev:
+            continue
+        label, weight, offsets = ev
+        share = weight / len(offsets)          # a number valid in 4 US zones says less about each
+        for off in offsets:
+            key = round(off * 2) / 2
+            if (label, key) in seen_labels:
+                continue
+            seen_labels.add((label, key))
+            votes[key].append((label, share * f.confidence))
+    if not votes:
+        return []
+
+    def strength(items):
+        p = 1.0
+        for _, w in items:
+            p *= 1 - min(0.95, w)
+        return 1 - p
+    # Neighbouring offsets (DST, ±1h activity estimates) support each other a little.
+    scored = {k: strength(v) + 0.25 * sum(strength(votes.get(k + d, [])) for d in (-1, 1)) for k, v in votes.items()}
+    best = max(scored, key=scored.get)
+    agreeing = votes[best]
+    conf = min(0.95, strength(agreeing))
+    if conf < 0.35:
+        return []
+    labels = sorted({lbl for lbl, _ in agreeing})
+    out = [Finding(category="summary", title="Time zone", value=f"{_fmt_offset(best)} - from {', '.join(labels)}",
+                   source="correlation", target=primary, confidence=round(conf, 3), sources=set(labels) or {"correlation"},
+                   data={"utc_offset_hours": best, "evidence": {_fmt_offset(k): sorted({l for l, _ in v}) for k, v in votes.items()}})]
+    strong_other = [k for k, v in votes.items() if abs(k - best) >= 3 and strength(v) >= 0.6]
+    if strong_other and conf >= 0.6:
+        other = max(strong_other, key=lambda k: strength(votes[k]))
+        out.append(_insight(primary, "Time zone mismatch",
+                            f"Most signals put the subject at {_fmt_offset(best)}, but "
+                            f"{', '.join(sorted({l for l, _ in votes[other]}))} point to {_fmt_offset(other)} - "
+                            "travel, relocation, a VPN, or a different person", "info", 0.6))
+    return out
+
+
+# ----------------------------------------------------------------------------- associates
+
+def _associates(primary: Entity, findings: list[Finding], doubtful: set[str]) -> list[Finding]:
+    """People the subject interacts with on more than one platform are their real circle - one-platform mentions
+    are noise. Also the people named next to the subject in company and power-network records."""
+    seen: dict[str, dict] = {}
+    for f in findings:
+        if f.category not in ("associate", "relationship") or str(f.target) in doubtful or f.confidence < 0.4:
+            continue
+        raw = re.sub(r"\s*\(\d+x\)\s*$", "", f.value).strip()
+        if f.category == "relationship":
+            raw = raw.split(" - ")[0].strip()
+        key = raw.lstrip("@").lower()
+        if not key or len(key) > 80:
+            continue
+        platform = re.sub(r"^(frequently mentions on|tagged / mentioned on)\s+", "", f.title, flags=re.I)
+        d = seen.setdefault(key, {"display": raw, "platforms": set(), "targets": set(), "handle": raw.startswith("@"),
+                                  "conf": 0.0, "url": f.url})
+        d["platforms"].add(platform)
+        d["targets"].add(str(f.target))
+        d["conf"] = max(d["conf"], f.confidence)
+    out = []
+    ranked = sorted(seen.values(), key=lambda d: (-len(d["platforms"]), -d["conf"], d["display"]))
+    for d in ranked[:12]:
+        n = len(d["platforms"])
+        if n < 2:
+            continue
+        piv = [Entity("username", d["display"].lstrip("@"))] if d["handle"] else []
+        out.append(Finding(category="summary", title="Close associate", value=f"{d['display']} - on {', '.join(sorted(d['platforms']))}",
+                           source="correlation", target=primary, url=d["url"], confidence=min(0.9, 0.55 + 0.12 * n),
+                           sources=set(d["platforms"]), pivots=piv, data={"platforms": sorted(d["platforms"])}))
     return out

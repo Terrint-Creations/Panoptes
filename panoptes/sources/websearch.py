@@ -35,63 +35,14 @@ GOV_SITES = {
 
 
 async def web_search(ctx: Context, query: str) -> list[dict]:
-    """Best available engine: Brave / Google Programmable Search / SerpAPI with a key, else Bing's free RSS."""
-    cfg = ctx.config
-    try:
-        if cfg.get("brave_api_key"):
-            d = await ctx.get_json("https://api.search.brave.com/res/v1/web/search", params={"q": query, "count": 20},
-                                   headers={"X-Subscription-Token": cfg.get("brave_api_key"), "Accept": "application/json"})
-            return [{"title": x.get("title", ""), "url": x.get("url", ""), "engine": "brave",
-                     "snippet": re.sub(r"<[^>]+>", "", x.get("description", ""))} for x in (d.get("web") or {}).get("results", [])]
-        if cfg.get("google_cse_key") and cfg.get("google_cse_cx"):
-            d = await ctx.get_json("https://www.googleapis.com/customsearch/v1",
-                                   params={"key": cfg.get("google_cse_key"), "cx": cfg.get("google_cse_cx"), "q": query})
-            return [{"title": x.get("title", ""), "url": x.get("link", ""), "snippet": x.get("snippet", ""), "engine": "google"}
-                    for x in d.get("items", [])]
-        if cfg.get("serpapi_key"):
-            d = await ctx.get_json("https://serpapi.com/search.json",
-                                   params={"engine": "google", "q": query, "api_key": cfg.get("serpapi_key"), "num": 20})
-            return [{"title": x.get("title", ""), "url": x.get("link", ""), "snippet": x.get("snippet", ""), "engine": "google"}
-                    for x in d.get("organic_results", [])]
-    except (httpx.HTTPError, ValueError) as exc:
-        ctx.log(f"web-search: keyed engine failed ({exc.__class__.__name__}) - falling back to Bing", "warning")
-    results = await bing(ctx, query)
-    for r in results:
-        r["engine"] = "bing"
-    return results
+    """Best available engine (keyed, or the first keyless one that isn't blocking) - see panoptes.search."""
+    from panoptes.search import search
+    return await search(ctx, query)
 
 
 async def bing(ctx: Context, query: str, count: int = 30) -> list[dict]:
-    """Bing's RSS output - no key needed. Serialised and spaced to stay polite."""
-    lock = ctx.lock("bing")
-    while True:  # queueing behind other entities' searches isn't "idle"
-        try:
-            await asyncio.wait_for(lock.acquire(), 10)
-            break
-        except asyncio.TimeoutError:
-            ctx.touch()
-    try:
-        last = ctx.shared.get("bing-last", 0)
-        await asyncio.sleep(max(0, 1.2 - (time.monotonic() - last)))
-        try:
-            r = await ctx.get("https://www.bing.com/search", params={"q": query, "format": "rss", "count": count},
-                              timeout=20)
-        except httpx.HTTPError:
-            return []
-        finally:
-            ctx.shared["bing-last"] = time.monotonic()
-    finally:
-        lock.release()
-    try:
-        root = ET.fromstring(r.text)
-    except ET.ParseError:
-        return []
-    out = []
-    for item in root.iter("item"):
-        out.append({"title": (item.findtext("title") or "").strip(), "url": (item.findtext("link") or "").strip(),
-                    "snippet": htmlmod.unescape(re.sub(r"<[^>]+>", "", item.findtext("description") or "")).strip(),
-                    "date": item.findtext("pubDate")})
-    return out
+    """Kept for compatibility: any engine will do."""
+    return await web_search(ctx, query)
 
 
 COUNTRY_LANG = {"IS": "is", "NO": "no", "SE": "sv", "DK": "da", "FI": "fi", "DE": "de", "AT": "de", "FR": "fr",
@@ -138,22 +89,61 @@ class WebSearchSource(Source):
             out.append(("Web mention (no accents)", f'"{_ascii(v)}"'))
         return out
 
+    def deep_queries(self, entity: Entity, ctx: Context) -> list[tuple[str, str]]:
+        """Extra queries when search is cheap (an API key or the local browser): the target combined with what's
+        already established about the subject - a handle with the real name, a name with the home town - finds
+        pages about *this* person rather than namesakes, and pages that list their contact details."""
+        v, q = entity.value, f'"{entity.value}"'
+        out: list[tuple[str, str]] = []
+        if entity.kind == "username":
+            out += [("Handle mention", f'"@{v}"'),
+                    ("Gaming mention", f'{q} (site:steamcommunity.com OR site:faceit.com OR site:tracker.gg OR '
+                                       f'site:op.gg OR site:namemc.com OR site:speedrun.com OR site:chess.com OR site:roblox.com)'),
+                    ("Document mention", f'{q} (filetype:pdf OR filetype:txt OR filetype:csv OR filetype:xls)')]
+        elif entity.kind == "email":
+            local, domain = v.split("@", 1) if "@" in v else (v, "")
+            out += [("Social / forum mention", f'{q} (site:reddit.com OR site:x.com OR site:facebook.com OR '
+                                               f'site:linkedin.com OR site:github.com OR site:youtube.com)'),
+                    ("Code / paste mention", f'{q} (site:github.com OR site:gitlab.com OR site:pastebin.com)')]
+            if domain:
+                out.append(("Email written out", f'"{local} at {domain.split(".")[0]}"'))
+        elif entity.kind == "name":
+            out += [("CV / résumé", f'{q} (cv OR resume OR "curriculum vitae" OR portfolio)'),
+                    ("Contact details", f'{q} ("@gmail.com" OR "@outlook.com" OR "@hotmail.com" OR "@yahoo.com" OR '
+                                        f'"@icloud.com" OR phone OR contact)'),
+                    ("Gaming / community", f'{q} (site:steamcommunity.com OR site:discord.com OR site:twitch.tv OR '
+                                           f'site:reddit.com OR site:fandom.com)')]
+        return out
+
     async def search(self, entity: Entity, ctx: Context):
         if ctx.report and str(entity) in ctx.report.meta.get("speculative", []):
             return  # don't spend search-engine quota on guessed leads
+        import asyncio
+        from panoptes.search import capacity
         country = ctx.knowledge.country_code() if ctx.knowledge else None
         if not country and ctx.shared.get("likely-country"):
             country = ctx.shared["likely-country"]
         seen, empty = set(), 0
         queries = self.queries(entity, country)
-        for label, query in queries:
-            results = await web_search(ctx, query)
+        if capacity(ctx) in ("high", "local") or self.stage == "late":
+            queries += self.deep_queries(entity, ctx)
+
+        async def one(label, query):
+            return label, query, await web_search(ctx, query)
+
+        # every query starts at once; the search layer paces each engine and spreads queries across engines
+        tasks = [asyncio.ensure_future(one(label, query)) for label, query in queries]
+        for fut in asyncio.as_completed(tasks):
+            label, query, results = await fut
             ctx.touch()
             empty += not results
             if not results and label == "Web mention" and not ctx.shared.get("search-throttle-warned"):
                 ctx.shared["search-throttle-warned"] = True
-                ctx.log("web-search: the free search engine returned nothing (it may be throttling) - add a free "
-                        "brave_api_key in Settings for reliable search-engine results", "warning")
+                from panoptes.search import capacity
+                tip = ("search engines may be asking for captchas - keep captcha_help = ask in Settings > Local search"
+                       if capacity(ctx) == "local" else "install Chrome, Edge or Brave for local search, or add a "
+                       "brave_api_key in Settings")
+                ctx.log(f"web-search: no search engine returned results for '{entity.value}' ({tip})", "warning")
             for res in results:
                 url = res["url"]
                 if not url or url in seen:
@@ -172,6 +162,48 @@ class WebSearchSource(Source):
                               data={"page_title": res["title"], "snippet": res["snippet"][:400], "query": query,
                                     "site": urlparse(url).hostname, "date": res.get("date")},
                               pivots=piv if exact else [])
+
+
+class CorrelatedSearchSource(WebSearchSource):
+    """Runs after the accounts are in: the target searched *together with* what's now established about the
+    subject. A handle next to the real name, or a name next to the home town, finds pages about this person
+    instead of namesakes - often pages nobody would think to look for."""
+    name = "web-correlate"
+    kinds = ("username", "name", "email")
+    stage = "late"
+    description = ("Search-engine queries combining what's established: handle + real name, name + handle, "
+                   "name + home town, email + name")
+
+    def queries(self, entity: Entity, country: str | None) -> list[tuple[str, str]]:
+        return []
+
+    def deep_queries(self, entity: Entity, ctx: Context) -> list[tuple[str, str]]:
+        return self.combos(entity, ctx)
+
+    def combos(self, entity: Entity, ctx: Context) -> list[tuple[str, str]]:
+        v, q = entity.value, f'"{entity.value}"'
+        kb = ctx.knowledge
+        if kb is None:
+            return []
+        names = [n for n in kb.trusted_values("name") if n.lower() != v.lower() and len(n.split()) >= 2][:2]
+        users = [u for u in kb.trusted_values("username") if u.lower() != v.lower() and len(u) >= 4][:3]
+        places = list(dict.fromkeys(p.split(",")[0].strip() for p in kb.trusted_values("location")))[:2]
+        out: list[tuple[str, str]] = []
+        if entity.kind == "username":
+            out += [("Handle + real name", f'{q} "{n}"') for n in names]
+        elif entity.kind == "name":
+            out += [("Name + username", f'{q} "{u}"') for u in users]
+            out += [("Name + place", f'{q} "{p}"') for p in places if len(p) > 2 and p.lower() not in v.lower()]
+        elif entity.kind == "email":
+            out += [("Email + real name", f'{q} "{n}"') for n in names[:1]]
+        from panoptes.search import capacity
+        return out if capacity(ctx) in ("high", "local") else out[:2]
+
+    async def search(self, entity: Entity, ctx: Context):
+        if not self.combos(entity, ctx):
+            return
+        async for f in super().search(entity, ctx):
+            yield f
 
 
 class NewsSource(Source):

@@ -14,6 +14,30 @@ from panoptes.config import DATA_DIR
 
 FILE = DATA_DIR / "sessions.json"
 _cache: dict[str, str] | None = None
+_dedicated: tuple[float, dict[str, str]] | None = None
+
+
+def dedicated() -> dict[str, str]:
+    """Cookies from the dedicated login fields (Facebook, LinkedIn) as {site: cookie header}. Re-read only when
+    the config file changes."""
+    global _dedicated
+    import os
+    from panoptes.config import CONFIG_FILE, SITE_COOKIES, Config
+    try:
+        mtime = CONFIG_FILE.stat().st_mtime
+    except OSError:
+        mtime = 0.0
+    env = tuple(os.environ.get(f"PANOPTES_{k.upper()}", "") for pairs in SITE_COOKIES.values() for _, k in pairs)
+    stamp = hash((mtime, env))
+    if _dedicated is None or _dedicated[0] != stamp:
+        cfg = Config.load()
+        out = {}
+        for site, pairs in SITE_COOKIES.items():
+            values = [(name, cfg.get(key)) for name, key in pairs]
+            if all(v for _, v in values):
+                out[site] = "; ".join(f"{n}={v.strip()}" for n, v in values)
+        _dedicated = (stamp, out)
+    return _dedicated[1]
 
 
 def load() -> dict[str, str]:
@@ -38,7 +62,7 @@ def save(sessions: dict[str, str]) -> None:
 def cookie_for(url: str) -> str | None:
     """The saved cookie for this URL's site (exact host or a parent domain), if any."""
     host = (urlparse(url).hostname or "").lower().removeprefix("www.")
-    sessions = load()
+    sessions = {**load(), **dedicated()}
     while host:
         if host in sessions:
             return sessions[host]
