@@ -52,10 +52,25 @@ Only investigate people and organisations you have a legitimate reason and the l
 """
 
 
-def fetch(url: str) -> bytes:
-    print(f"  downloading {url}")
-    with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=300) as r:
-        return r.read()
+def fetch(url: str, tries: int = 4) -> bytes:
+    """Download, retrying transient failures. GitHub API calls use the workflow's token when there is one:
+    anonymous calls from shared CI runners hit the API rate limit."""
+    import time
+    headers = dict(UA)
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    if token and url.startswith("https://api.github.com/"):
+        headers["Authorization"] = f"Bearer {token}"
+    for attempt in range(tries):
+        print(f"  downloading {url}" + (f" (attempt {attempt + 1})" if attempt else ""))
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=300) as r:
+                return r.read()
+        except OSError as exc:            # URLError / HTTPError / timeouts
+            if attempt == tries - 1:
+                raise
+            print(f"  failed ({exc}) - retrying")
+            time.sleep(10 * (attempt + 1))
+    raise RuntimeError("unreachable")
 
 
 def pip_install(python: list[str], extra: list[str], site_of) -> None:
