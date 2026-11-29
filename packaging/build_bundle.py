@@ -7,6 +7,8 @@ Windows -> dist/Panoptes-windows-x64.zip
     Python from python.org in runtime\\. No installer, no Python needed on the user's PC.
 Linux   -> dist/Panoptes-linux-x64.tar.gz
     panoptes-gui and panoptes launchers plus a relocatable Python (python-build-standalone) in runtime/.
+macOS   -> dist/Panoptes-macos-arm64.dmg (Apple Silicon) or dist/Panoptes-macos-x64.dmg (Intel)
+    Panoptes.app with its own relocatable Python inside Contents/Resources/runtime; drag it to Applications.
 
 Both contain only what's needed to run Panoptes, not the project sources. The Windows build must run on the
 same Python version it bundles (it reads it from the interpreter running this script).
@@ -171,9 +173,9 @@ def build_windows() -> Path:
 
 # ----------------------------------------------------------------------------- Linux
 
-def standalone_python_url(minor: str = "3.12") -> str:
+def standalone_python_url(minor: str = "3.12", triple: str = "x86_64-unknown-linux-gnu") -> str:
     rel = json.loads(fetch("https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest"))
-    pat = re.compile(rf"cpython-{re.escape(minor)}\.\d+\+\d+-x86_64-unknown-linux-gnu-install_only_stripped\.tar\.gz$")
+    pat = re.compile(rf"cpython-{re.escape(minor)}\.\d+\+\d+-{re.escape(triple)}-install_only_stripped\.tar\.gz$")
     for a in rel["assets"]:
         if pat.search(a["name"]):
             return a["browser_download_url"]
@@ -226,6 +228,88 @@ def build_linux() -> Path:
     return archive
 
 
+# ----------------------------------------------------------------------------- macOS
+
+INFO_PLIST = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Panoptes</string>
+  <key>CFBundleDisplayName</key><string>Panoptes</string>
+  <key>CFBundleIdentifier</key><string>com.terrint.panoptes</string>
+  <key>CFBundleExecutable</key><string>Panoptes</string>
+  <key>CFBundleIconFile</key><string>panoptes</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{version}</string>
+  <key>CFBundleVersion</key><string>{version}</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSRequiresAquaSystemAppearance</key><false/>
+  <key>NSHumanReadableCopyright</key><string>Free software under the GNU GPL v3.0 or later</string>
+</dict></plist>
+"""
+
+
+def build_macos() -> Path:
+    arch = "arm64" if platform.machine() in ("arm64", "aarch64") else "x64"
+    triple = "aarch64-apple-darwin" if arch == "arm64" else "x86_64-apple-darwin"
+    app = DIST / "Panoptes.app"
+    shutil.rmtree(app, ignore_errors=True)
+    contents = app / "Contents"
+    macos, res = contents / "MacOS", contents / "Resources"
+    macos.mkdir(parents=True)
+    res.mkdir(parents=True)
+
+    print(f"[1/4] Relocatable Python ({triple})")
+    with tarfile.open(fileobj=io.BytesIO(fetch(standalone_python_url(triple=triple))), mode="r:gz") as t:
+        t.extractall(res, filter="data")
+    (res / "python").rename(res / "runtime")
+    py = res / "runtime" / "bin" / "python3"
+
+    print("[2/4] Panoptes and its dependencies")
+    site_of = lambda: next((res / "runtime" / "lib").glob("python3.*")) / "site-packages"
+    pip_install([str(py)], [], site_of)
+    trim(site_of())
+    for p in (res / "runtime" / "bin").iterdir():
+        if p.name.startswith("panoptes"):
+            p.unlink()
+
+    print("[3/4] App bundle")
+    (contents / "Info.plist").write_text(INFO_PLIST.format(version=VERSION), encoding="utf-8")
+    eye_png(1024).save(res / "panoptes.icns")
+    # The executables resolve their own location, so the app works from Applications, Downloads or a USB stick.
+    for name, module in (("Panoptes", "panoptes.gui"), ("panoptes-cli", "panoptes")):
+        f = macos / name
+        f.write_text('#!/bin/sh\nHERE="$(cd "$(dirname "$0")" && pwd)"\n'
+                     f'exec "$HERE/../Resources/runtime/bin/python3" -m {module} "$@"\n', encoding="utf-8")
+        f.chmod(0o755)
+    # Apple Silicon refuses to run unsigned native code; an ad-hoc signature is enough for a downloaded app.
+    subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=False)
+
+    print("[4/4] Disk image")
+    stage = DIST / "dmg"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir()
+    subprocess.run(["ditto", str(app), str(stage / "Panoptes.app")], check=True)
+    (stage / "Applications").symlink_to("/Applications")
+    shutil.copy(ROOT / "LICENSE", stage / "LICENSE.txt")
+    (stage / "README.txt").write_text(README.format(version=VERSION, start=(
+        "Desktop app:  drag Panoptes into Applications, then open it.\n"
+        "Terminal:     /Applications/Panoptes.app/Contents/MacOS/panoptes-cli search <username | email | ...>\n"
+        "              (tip: ln -s /Applications/Panoptes.app/Contents/MacOS/panoptes-cli /usr/local/bin/panoptes)\n\n"
+        "Panoptes isn't notarized by Apple, so the first time macOS says it can't check it for malware:\n"
+        "Control-click Panoptes in Applications and choose Open, then Open again (or System Settings >\n"
+        "Privacy & Security > Open Anyway). If it still refuses, run once in Terminal:\n"
+        "    xattr -dr com.apple.quarantine /Applications/Panoptes.app\n"
+        "For the dark-web sources install Tor (brew install tor); for full file metadata, exiftool.")), encoding="utf-8")
+    archive = DIST / f"Panoptes-macos-{arch}.dmg"
+    archive.unlink(missing_ok=True)
+    subprocess.run(["hdiutil", "create", "-volname", "Panoptes", "-srcfolder", str(stage), "-ov", "-format", "UDZO",
+                    str(archive)], check=True)
+    shutil.rmtree(stage, ignore_errors=True)
+    return archive
+
+
 def main() -> None:
     os.chdir(ROOT)
     sys.path.insert(0, str(PKG))
@@ -234,8 +318,10 @@ def main() -> None:
         archive = build_windows()
     elif sys.platform.startswith("linux"):
         archive = build_linux()
+    elif sys.platform == "darwin":
+        archive = build_macos()
     else:
-        raise SystemExit("Ready-to-run bundles are built on Windows and Linux")
+        raise SystemExit("Ready-to-run bundles are built on Windows, macOS and Linux")
     print(f"Built {archive} ({archive.stat().st_size / 1e6:.0f} MB)")
 
 

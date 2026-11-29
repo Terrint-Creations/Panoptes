@@ -26,6 +26,46 @@ def _real_email(email: str | None) -> bool:
     return bool(email) and "noreply" not in email.lower() and "@" in email
 
 
+def _patch_time(patch: str):
+    """(UTC offset in minutes, local hour) from a git patch's Date: header - git keeps the author's own clock."""
+    from email.utils import parsedate_to_datetime
+    m = re.search(r"^Date: (.+)$", patch[:4000], re.M)
+    if not m:
+        return None
+    try:
+        t = parsedate_to_datetime(m.group(1).strip())
+    except (TypeError, ValueError):
+        return None
+    off = t.utcoffset()
+    return (int(off.total_seconds() // 60), t.hour) if off is not None else None
+
+
+def commit_time_findings(source: str, entity: Entity, login: str, times: list[tuple[int, int]]) -> list[Finding]:
+    """A person's commits carry their machine's time zone. The most common offset is where they live (or at
+    least work); the local hours show when they code."""
+    if not times:
+        return []
+    from collections import Counter
+    offsets = Counter(o for o, _ in times)
+    best, n = offsets.most_common(1)[0]
+    sign = "+" if best >= 0 else "-"
+    label = f"UTC{sign}{abs(best) // 60:02d}:{abs(best) % 60:02d}"
+    others = ", ".join(f"UTC{'+' if o >= 0 else '-'}{abs(o) // 60:02d}:{abs(o) % 60:02d} ×{c}"
+                       for o, c in offsets.most_common()[1:4])
+    conf = min(0.9, 0.5 + 0.08 * n) if best != 0 else 0.45     # UTC+0 is also what CI bots and servers use
+    out = [Finding(category="activity", title="Commit time zone", value=f"{label} ({n} of {len(times)} commits)"
+                   + (f"; also {others}" if others else ""), source=source, target=entity, confidence=conf,
+                   url=f"https://github.com/{login}", data={"utc_offset_minutes": best, "commits": len(times),
+                                                           "offsets": dict(offsets)})]
+    if len(times) >= 4:
+        hours = Counter(h for _, h in times)
+        busiest = ", ".join(f"{h:02d}:00" for h, _ in hours.most_common(3))
+        out.append(Finding(category="activity", title="Commit hours (local time)", value=f"most often around {busiest}",
+                           source=source, target=entity, confidence=0.6, url=f"https://github.com/{login}",
+                           data={"hours": dict(sorted(hours.items()))}))
+    return out
+
+
 async def _scrape_profile(user: str, ctx: Context) -> dict | None:
     """Profile fields from the public github.com page, shaped like the API response."""
     try:
@@ -125,6 +165,7 @@ class GitHubProfileSource(Source):
         except httpx.HTTPError:
             return
         seen: dict[str, set[str]] = {}
+        times: list[tuple[int, int]] = []
         for repo in repos:
             try:
                 feed = await ctx.get(f"https://github.com/{login}/{repo}/commits.atom")
@@ -149,6 +190,9 @@ class GitHubProfileSource(Source):
                 if pr.status_code != 200:
                     continue
                 got += 1
+                stamp = _patch_time(pr.text)
+                if stamp:
+                    times.append(stamp)
                 m = re.search(r"^From: (.*?) <([^>]+)>", pr.text[:4000], re.M)
                 # The patch author must be this person (their name or login) - maintainers commit others' patches.
                 ident = {login.lower()} | ({display.lower()} if display else set())
@@ -160,6 +204,8 @@ class GitHubProfileSource(Source):
                           target=entity, confidence=0.9, url=f"https://github.com/{login}",
                           data={"author_names": sorted(n for n in names if n), "via": "public commit patches"},
                           pivots=[Entity("email", email)])
+        for f in commit_time_findings(self.name, entity, login, times):
+            yield f
 
     async def _commit_emails(self, login: str, entity: Entity, ctx: Context):
         """Emails in commit author metadata of the user's own recent repositories."""
@@ -179,17 +225,31 @@ class GitHubProfileSource(Source):
                 return []
 
         seen: dict[str, set[str]] = {}
-        for batch in await asyncio.gather(*(commits(r) for r in repos)):
+        shas: list[tuple[str, str]] = []
+        for repo, batch in zip(repos, await asyncio.gather(*(commits(r) for r in repos))):
             for c in batch if isinstance(batch, list) else []:
                 author = (c.get("commit") or {}).get("author") or {}
                 email = author.get("email")
                 if _real_email(email):
                     seen.setdefault(email.lower(), set()).add(author.get("name") or "")
+                if c.get("sha") and len([x for x in shas if x[0] == repo["name"]]) < 3:
+                    shas.append((repo["name"], c["sha"]))
         for email, names in seen.items():
             yield Finding(category="email", title="Commit author email", value=email, source=self.name,
                           target=entity, confidence=0.9, url=f"https://github.com/{login}",
                           data={"author_names": sorted(n for n in names if n)},
                           pivots=[Entity("email", email)])
+
+        # The API reports commit times in UTC; the .patch keeps the author's own offset.
+        async def stamp(repo, sha):
+            try:
+                pr = await ctx.get(f"https://github.com/{login}/{repo}/commit/{sha}.patch")
+                return _patch_time(pr.text) if pr.status_code == 200 else None
+            except httpx.HTTPError:
+                return None
+        times = [t for t in await asyncio.gather(*(stamp(r, s) for r, s in shas[:10])) if t]
+        for f in commit_time_findings(self.name, entity, login, times):
+            yield f
 
 
 class GitHubEmailSource(Source):

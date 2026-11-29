@@ -3,7 +3,7 @@
 <h1 align="center">Panoptes</h1>
 
 <p align="center"><b>One search. Every source. Merged, verified, followed.</b><br>
-A free and open source OSINT tool for Windows and Linux.</p>
+A free and open source OSINT tool for Windows, macOS and Linux.</p>
 
 <p align="center">
 <a href="https://panoptes.terrint.com">Website</a> ·
@@ -24,7 +24,8 @@ Panoptes combines original code with the ideas and data behind well known open s
 doesn't just run them side by side. It re-implements and merges what they do so they cover each
 other's blind spots: one search fans out to every relevant capability, duplicate results are merged,
 findings are cross-checked, each one gets a confidence score, and new leads are followed
-automatically. Everything ends up in one case you can explore, graph and export.
+automatically. Everything ends up in one case you can explore, graph and export, and in one **profile** of the
+subject that builds itself live while the search runs.
 
 Use it as a desktop app or from the terminal.
 
@@ -45,19 +46,22 @@ open for everyone who comes after.
 | | Download | Run |
 |---|---|---|
 | **Windows 10/11** (64-bit) | `Panoptes-windows-x64.zip` | Unzip, open `Panoptes.exe` (desktop) or `panoptes-cli.exe` (terminal). `Add shortcuts.cmd` adds Desktop and Start Menu shortcuts. |
+| **macOS 11+** (Apple Silicon / Intel) | `Panoptes-macos-arm64.dmg` / `Panoptes-macos-x64.dmg` | Drag Panoptes into Applications. Terminal: `Panoptes.app/Contents/MacOS/panoptes-cli`. |
 | **Linux** (x86-64) | `Panoptes-linux-x64.tar.gz` | Unpack, run `./panoptes/panoptes-gui` or `./panoptes/panoptes`. `./panoptes/install.sh` adds a menu entry and puts both on your PATH. |
 
 Each download contains only the app and a private Python runtime. Windows may show a SmartScreen
 warning the first time because Panoptes isn't code-signed: choose *More info*, then *Run anyway*.
-For the dark-web sources on Linux, install Tor (`sudo apt install tor`).
-Apple (macOS) support is coming soon.
+Panoptes isn't notarized by Apple yet: the first time, Control-click it in Applications and choose *Open*.
+For the dark-web sources on Linux or macOS, install Tor (`sudo apt install tor`, `brew install tor`) or keep Tor
+Browser running.
 
 **From source.** Needs Python 3.11 or newer. Clone this repository, then:
 
 - Windows: double-click `install.bat`. It installs Panoptes into your Python, builds a small
   `Panoptes.exe` launcher and adds Desktop and Start Menu shortcuts.
-- Linux: run `./install.sh` (or `./install.sh --minimal` for the terminal only). It uses its own
-  virtual environment in `~/.local/share/panoptes` and adds an applications-menu entry.
+- Linux and macOS: run `./install.sh` (or `./install.sh --minimal` for the terminal only). It uses its own
+  virtual environment in `~/.local/share/panoptes` and adds an applications-menu entry (on macOS, a
+  `Panoptes.app` in `~/Applications`).
 
 **Any platform, by hand**
 
@@ -93,7 +97,24 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **Dark web** | OnionScan-style .onion audits through Tor (status pages, open dirs, clearnet leaks, tracking IDs, wallets) + Ahmia index search |
 | **Namechk** | Registered domains named after the username |
 | **Crypto** | Bitcoin & Ethereum wallet activity |
-| **Correlation** | SpiderFoot-style rules: identity summary, severity-rated insights, exposure score |
+| **Facebook, LinkedIn, Instagram without login** (original) | Public profile pages read like a browser would: real name, Facebook user ID, LinkedIn city / job / employer / school / About, Instagram name and counts. Full names are tried as the usual vanity URLs and kept only on an exact name match |
+| **Steam & gaming** (original) | Steam community search by persona or real name (real name, location); FACEIT (country, time zone, linked Steam), speedrun.com, Epic Games via Fortnite-API key |
+| **Local search** (original) | Searches the web through the Chrome / Edge / Brave already on your computer: no API key, no monthly limit, several engines in parallel tabs. Uses some CPU and memory instead of quota |
+| **Social discovery** (original) | Search engines restricted to social networks find the profiles that show a name, handle or email: one query per platform with local search or a key, three grouped queries otherwise |
+| **People search with a burner login** | Facebook and LinkedIn people search (in the local browser) and Instagram user search find a person by name, with city, employer, school and headline |
+| **Through bot walls** (original) | Account checks and profile pages behind Cloudflare-style walls are opened in the hidden local browser instead of being given up |
+| **Fediverse & Proton** | The handle on 18 big Mastodon servers; whether an email is a Proton Mail account and when it was made |
+| **Leaked records** | Breaches, pastes and infostealer logs, other addresses that use the same handle, and (with a key) DeHashed / Snusbase / LeakCheck Pro / Intelligence X records. Passwords are never shown or stored |
+| **Correlated search** (original) | After the accounts are in, searches the handle with the real name and the name with the home town, which finds pages about this person rather than namesakes |
+| **Email → identity** | Duolingo resolves an email to its username, name and join date |
+| **Name → accounts** (original) | Searches the user directories that can be searched by *display name* (GitHub, Bluesky, Mastodon) for exact name matches. Low-trust leads until something else ties them to the subject |
+| **Wikidata** (original) | Birth date and place, citizenship, occupation, employers, education, family, official website and the verified handles a notable person or organisation uses |
+| **Profile history** (original) | The Wayback Machine's oldest snapshot of every found account: when it existed by, and former names, bios and emails since removed |
+| **Commit time zone** (original) | Git keeps the author's own clock: the UTC offset and local hours of a person's commits |
+| **Developer registries** | crates.io, Codeberg and Gitea profiles (name, location, website, bio, public email, creation date) |
+| **Reverse IP** | Other domains on the same server (HackerTarget), skipped for shared hosting |
+| **Correlation** | SpiderFoot-style rules: identity summary, severity-rated insights, exposure score; time-zone fusion of every clock signal (commits, calendar, posting hours, phone, places); associates seen on 2+ platforms |
+| **Profile** (original) | Every finding across every searched entity merged into one sorted dossier: identity, contact, places, accounts, associates, work, photos, exposure, habits and a timeline. Each item shows how many sources confirm it |
 | **Cases & export** | Recon-ng-style saved cases; HTML (with relationship graph), JSON, CSV, STIX 2.1 for OpenCTI/MISP |
 
 Not included: **Snoop's** site database is deliberately encrypted, so its coverage comes from the
@@ -123,13 +144,22 @@ Turn it off with `--no-coop` or in **Capabilities ▾**.
 
 ## Desktop app
 
+- **Profile**: the first branch of the results list. Every finding across everything searched, merged into one
+  sorted profile (identity, contact, places, accounts, associates, work, photos, exposure, habits, timeline,
+  unverified leads). It builds live while the search runs, then re-checks itself when the search finishes:
+  re-ranks, and moves anything that turned out to be a different person into *Unverified leads*. Click it for
+  the dossier view; click an item to see every finding behind it.
+- **Graph**: grows live as results arrive. Nodes already on screen stay where they are, and your zoom and
+  pan are kept. *Re-layout* starts fresh.
+- **Resources**: Feather (lighter than light, idle priority), Light, Balanced, Heavy, Ultra (heavier than
+  heavy, raised priority, for the fastest results). Every level runs the same checks and finds the same things.
 - **Full investigation…**: fill in everything you know (name, usernames, emails, phones, domains,
   IPs, companies, places, wallets, .onion sites, files and notes), choose capabilities, and launch.
 - **Capabilities ▾**: toggle cooperative mode, face recognition, reverse image search, the alt finder,
   site learning and the dark web for quick searches.
 - **Overview / Details / Graph**: identity summary and insights, per-finding evidence (incl. what
   corroborated it), and a relationship graph.
-- **Tools ▸ Settings** has three tabs: API keys, **Logins & sessions** (Instagram, X, Reddit + a cookie for any other site) and Network (proxy, Tor).
+- **Tools ▸ Settings** has three scrollable tabs: API keys, **Logins & sessions** (Instagram, X, Reddit + a cookie for any other site) and Network (proxy, Tor). Type in the search box to find a setting; each one shows whether it's set.
 
 ## Terminal
 
@@ -143,7 +173,9 @@ panoptes investigate                            # interactive full-investigation
 panoptes investigate --name "Jane Doe" -u jdoe -e jane@x.com --company "Acme Ltd" --location "Oslo" -f photo.jpg
 panoptes config show / set instagram_sessionid XXXX
 panoptes login add linkedin.com "li_at=…"     # any site that needs a login
-panoptes search jdoe --profile light            # background-friendly
+panoptes search jdoe --profile feather          # barely noticeable (feather | light | balanced | heavy | ultra)
+panoptes search jdoe --profile ultra            # as fast as possible
+panoptes cases profile 3                        # the merged profile of a saved case (--all, --json)
 panoptes cases list | show 3 | export 3 case.stix.json
 ```
 

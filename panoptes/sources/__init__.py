@@ -1,7 +1,7 @@
 """Source registry. Add a new source by appending an instance to SOURCES."""
 from __future__ import annotations
 
-from panoptes.sources.accounts import AccountsSource
+from panoptes.sources.accounts import AccountsSource, WalledAccountsSource
 from panoptes.sources.base import Context, SearchOptions, Source
 from panoptes.sources.breaches import (CombSource, HIBPSource, InfostealerSource, LeakCheckSource, XposedOrNotSource)
 from panoptes.sources.company import (CompaniesHouseSource, EDGARSource, GLEIFSource, LittleSisSource,
@@ -31,24 +31,35 @@ from panoptes.sources.urls import HistoricalURLSource
 from panoptes.sources.emailfind import EmailDiscoverySource
 from panoptes.sources.imageanalysis import (AIVisionSource, ImageLocationVerdictSource, ImageTextSource,
                                            VisualGeolocationSource)
+from panoptes.sources.people import (DevRegistriesSource, NameDirectorySource, ProfileHistorySource, ReverseIPSource,
+                                     WikidataSource)
 from panoptes.sources.profiles import PlatformIntelSource
+from panoptes.sources.social_direct import (EmailIdentitySource, FacebookSource, GamingSource, LinkedInSource,
+                                            SocialDiscoverySource, SteamSource)
 from panoptes.sources.synthesis import AliasSource, LocationSynthesisSource
-from panoptes.sources.websearch import NewsSource, PublicRecordsSource, WebSearchSource
+from panoptes.sources.more import FediverseSource, ProtonSource
+from panoptes.sources.leakdb import (CombUsernameSource, DeHashedSource, IntelXSource, LeakCheckProSource,
+                                     SnusbaseSource)
+from panoptes.sources.social_login import FacebookSearchSource, InstagramSearchSource, LinkedInSearchSource
+from panoptes.sources.websearch import CorrelatedSearchSource, NewsSource, PublicRecordsSource, WebSearchSource
 
 SOURCES: list[Source] = [
     # username
-    AccountsSource(), GitHubProfileSource(), PlatformProfilesSource(), XSource(), InstagramSource(), TikTokSource(),
+    AccountsSource(), WalledAccountsSource(), FediverseSource(), GitHubProfileSource(), PlatformProfilesSource(), XSource(), InstagramSource(), TikTokSource(),
     TelegramSource(), RedditSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(),
     InfostealerSource(), ProfileMetadataSource(), LinkPagesSource(), SiteDiscoverySource(), AltAccountSource(),
-    EmailDiscoverySource(), AliasSource(),
+    EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
+    LinkedInSource(), SteamSource(), GamingSource(), SocialDiscoverySource(), FacebookSearchSource(),
+    LinkedInSearchSource(), InstagramSearchSource(),
     # search engines, news, public records
-    WebSearchSource(), NewsSource(), PublicRecordsSource(),
+    WebSearchSource(), CorrelatedSearchSource(), NewsSource(), PublicRecordsSource(),
     # email
-    EmailBasicsSource(), RegistrationSource(), EmailSitesSource(), GravatarSource(), GoogleAccountSource(),
-    GitHubEmailSource(), PGPKeySource(), XposedOrNotSource(), HIBPSource(), CombSource(),
+    EmailBasicsSource(), EmailIdentitySource(), RegistrationSource(), EmailSitesSource(), GravatarSource(), GoogleAccountSource(),
+    GitHubEmailSource(), PGPKeySource(), XposedOrNotSource(), HIBPSource(), CombSource(), CombUsernameSource(), ProtonSource(),
+    DeHashedSource(), SnusbaseSource(), LeakCheckProSource(), IntelXSource(),
     # phone / name
     PhoneInfoSource(), PhoneRegistrationSource(), NumverifySource(), PhoneLeadsSource(), NameUsernamesSource(),
-    NameLeadsSource(),
+    NameLeadsSource(), NameDirectorySource(), WikidataSource(),
     # companies & people networks
     SexOffenderRegistrySource(), USRecordsSource(), OffshoreLeaksSource(), USASpendingSource(),
     GLEIFSource(), OpenCorporatesSource(), CompaniesHouseSource(), EDGARSource(), LittleSisSource(), OpenSanctionsSource(),
@@ -56,7 +67,7 @@ SOURCES: list[Source] = [
     DNSSource(), RDAPDomainSource(), SubdomainSource(), DNSBruteSource(), TLSCertificateSource(), WebsiteSource(),
     HarvesterSource(), HistoricalURLSource(), LookalikeSource(), DomainReputationSource(), WaybackSource(),
     # ip
-    GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), ReverseDNSSource(),
+    GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), ReverseDNSSource(), ReverseIPSource(),
     # geo / wifi
     LocationSource(), WigleSource(),
     # dark web

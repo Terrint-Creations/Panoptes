@@ -188,6 +188,8 @@ class PlatformProfilesSource(Source):
             yield self._f(entity, "Chess.com country", u["country"].rsplit("/", 1)[-1], url, 0.8, "location")
 
 
+DEFAULT_IMAGE = re.compile(r"default|placeholder|apple-touch|favicon|logo|/icons?/|/i/facebook\.png|share[-_]?image|"
+                           r"og[-_]?image|social[-_]?(card|share)|blank|no[-_]?avatar", re.I)
 META_RE = {
     "og:title": re.compile(r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']{1,300})', re.I),
     "og:description": re.compile(r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']{1,800})', re.I),
@@ -214,11 +216,17 @@ class ProfileMetadataSource(Source):
         done = 0
 
         async def fetch(f: Finding):
+            from panoptes import browser
             try:
                 r = await ctx.get(f.url, timeout=ctx.options.timeout)
-                return f, r.text[:600_000] if r.status_code == 200 else ""
+                status, text = r.status_code, r.text[:600_000]
             except httpx.HTTPError:
                 return f, ""
+            if browser.walled(status, text):
+                got = await browser.through_wall(ctx, f.url)      # a real browser usually gets past the wall
+                if got:
+                    status, _, text = got
+            return f, text[:600_000] if status == 200 else ""
 
         for fut in asyncio.as_completed([fetch(f) for f in accounts]):
             acct, page = await fut
@@ -235,13 +243,25 @@ class ProfileMetadataSource(Source):
             out_links = {h for h in re.findall(r'href=["\'](https?://[^"\'\s]+)', page)
                          if u in h.lower() and host not in h.lower()}
             ctx.shared.setdefault("outlinks", {}).setdefault(str(entity), set()).update(list(out_links)[:40])
+            from panoptes.sources.deep import is_template, profile_template
+            tpl = await profile_template(ctx, acct.url, entity.value) or {}
+            site_name = f"{acct.title} {host}"
+            title_tpl = is_template(title, tpl.get("title"), entity.value, site_name)
+            desc_tpl = is_template(desc, tpl.get("desc"), entity.value, site_name)
+            image = meta.get("og:image", "")
+            if image and (image == tpl.get("image") or DEFAULT_IMAGE.search(image)):
+                meta.pop("og:image", None)      # the site's stock picture, not the person's
+            site_words = {w for w in re.split(r"[^a-z0-9]+", (acct.title + " " + host).lower()) if len(w) > 2}
             # Annotate the account itself so cross-checks and image matching can use the page's identity.
             if u in (title + desc).lower() or meta.get("og:image"):
                 acct.data.setdefault("page_title", title[:200])
                 acct.data.setdefault("page_desc", desc[:300])
                 disp = re.split(r"\s[|\-–·•(]\s?|\s\(@", title)[0].strip() if title else ""
                 # Only short titles that aren't templates around the handle ("x's profile on Site") are names.
-                if disp and u not in disp.lower() and len(disp) <= 40 and len(disp.split()) <= 4:
+                # ...and not the site's own name ("Twitch") or its template title.
+                disp_words = set(re.split(r"[^a-z0-9]+", disp.lower())) - {""}
+                if (disp and u not in disp.lower() and len(disp) <= 40 and len(disp.split()) <= 4 and not title_tpl
+                        and not (disp_words and disp_words <= site_words | {"profile", "user", "home", "www"})):
                     acct.data.setdefault("display_name", disp)
                 if meta.get("og:image", "").startswith("http"):
                     from panoptes.sources.deep import site_default_image
@@ -252,10 +272,10 @@ class ProfileMetadataSource(Source):
                 continue
             base = dict(source=self.name, target=entity, url=acct.url)
             residue = re.sub(re.escape(u), "", desc.lower()).strip(" .,'|-")
-            if title and u in title.lower() and title.lower().strip() != u:
+            if title and u in title.lower() and title.lower().strip() != u and not title_tpl:
                 yield Finding(category="profile", title=f"{acct.title} display title", value=title[:300],
                               confidence=0.6, **base)
-            if desc and u in desc.lower() and len(residue) >= 25:
+            if desc and u in desc.lower() and len(residue) >= 25 and not desc_tpl:
                 yield Finding(category="profile", title=f"{acct.title} bio", value=desc[:600], confidence=0.6,
                               pivots=_link_pivots(desc, entity.value), **base)
             if meta.get("og:image", "").startswith("http"):

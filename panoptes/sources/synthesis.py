@@ -71,6 +71,10 @@ class AliasSource(Source):
             if not disp:
                 continue
             disp = re.split(r"\s[|\-–·•(]\s?|\s\(@", str(disp))[0].strip()
+            host = (re.sub(r"^https?://", "", f.url or "").split("/")[0]).lower()
+            site_words = set(re.split(r"[^a-z0-9]+", f"{f.title} {host}".lower())) - {""}
+            if (set(re.split(r"[^a-z0-9]+", disp.lower())) - {""}) <= site_words | {"profile", "user", "home"}:
+                continue  # the site's own name ("Twitch" on twitch.tv) is not the person's alias
             key = norm_text(disp)
             if (not key or key in GENERIC_DISPLAY or key.replace(" ", "") == entity.value.lower()
                     or len(key) < 2 or len(key) > 50):

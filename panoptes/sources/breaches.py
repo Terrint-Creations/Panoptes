@@ -47,6 +47,17 @@ class HIBPSource(Source):
         for b in r.json():
             yield _breach(entity, b.get("Name", ""), self.name, 0.97, date=b.get("BreachDate"), domain=b.get("Domain"),
                           exposed=b.get("DataClasses"), accounts=b.get("PwnCount"))
+        try:      # pastes (Pastebin and similar) that published this address
+            r = await ctx.get(f"https://haveibeenpwned.com/api/v3/pasteaccount/{quote(entity.value)}", headers=headers)
+            pastes = r.json() if r.status_code == 200 else []
+        except (httpx.HTTPError, ValueError):
+            pastes = []
+        for p in pastes or []:
+            pid, site = p.get("Id"), p.get("Source") or "paste"
+            url = f"https://pastebin.com/{pid}" if site.lower() == "pastebin" and pid else None
+            yield Finding(category="breach", title="Published in a paste", value=f"{site}: {p.get('Title') or pid}",
+                          source=self.name, target=entity, confidence=0.95, url=url,
+                          data={"date": (p.get("Date") or "")[:10], "emails_in_paste": p.get("EmailCount")})
 
 
 class XposedOrNotSource(Source):
@@ -77,10 +88,15 @@ class XposedOrNotSource(Source):
 
 class InfostealerSource(Source):
     name = "hudsonrock"
-    kinds = ("email", "username")
-    description = "Hudson Rock Cavalier: computers infected by info-stealer malware that held this email/username"
+    kinds = ("email", "username", "domain")
+    description = ("Hudson Rock Cavalier: computers infected by info-stealer malware that held this email/username, "
+                   "and how many of a domain's employees and users were infected")
 
     async def search(self, entity: Entity, ctx: Context):
+        if entity.kind == "domain":
+            async for f in self._domain(entity, ctx):
+                yield f
+            return
         kind = "email" if entity.kind == "email" else "username"
         try:
             r = await ctx.get(f"https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-{kind}",
@@ -99,6 +115,24 @@ class InfostealerSource(Source):
                           data={k: s.get(k) for k in ("computer_name", "malware_path", "antiviruses", "top_logins",
                                                        "total_user_services", "total_corporate_services") if s.get(k)}
                                | {"severity": "high"})
+
+
+async def _hudson_domain(self, entity: Entity, ctx: Context):
+    try:
+        r = await ctx.get("https://cavalier.hudsonrock.com/api/json/v2/osint-tools/search-by-domain",
+                          params={"domain": entity.value}, headers=API_HEADERS)
+        d = r.json() if r.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        return
+    emp, users = d.get("employees") or 0, d.get("users") or 0
+    if emp or users:
+        yield Finding(category="breach", title="Infostealer exposure (domain)",
+                      value=f"{emp} employee and {users} user computer(s) infected with info-stealer malware held "
+                            f"{entity.value} logins", source=self.name, target=entity, confidence=0.85,
+                      url="https://www.hudsonrock.com/free-tools",
+                      data={"third_parties": d.get("third_parties"), "severity": "high" if emp else "medium"})
+
+InfostealerSource._domain = _hudson_domain
 
 
 class CombSource(Source):

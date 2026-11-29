@@ -32,6 +32,12 @@ ALL_CATS = sorted(set(COLORS) - {"username", "domain", "ip", "name", "crypto", "
 def build_graph(report: Report, categories: set[str], max_nodes: int) -> tuple[list[dict], list[tuple[str, str, str]]]:
     nodes: dict[str, dict] = {}
     edges: list[tuple[str, str, str]] = []
+    roots = [e for e, d, _ in report.entities.values() if d == 0]
+    if len(roots) >= 2:
+        # Several starting points describe one subject: tie them to a single hub so the picture reads as one person.
+        nodes["subject"] = {"id": "subject", "label": report.meta.get("case") or "subject", "group": "summary",
+                            "entity": None, "finding": None, "hub": True, "subject": True}
+        edges += [("subject", str(e), "") for e in roots]
     for ent, depth, via in report.entities.values():
         nodes[str(ent)] = {"id": str(ent), "label": ent.value if ent.kind != "file" else ent.value.replace("\\", "/").split("/")[-1],
                            "group": ent.kind, "entity": ent, "finding": None}
@@ -70,11 +76,13 @@ def build_graph(report: Report, categories: set[str], max_nodes: int) -> tuple[l
 
 
 def layout(n: int, edges: list[tuple[int, int]], entity_mask: list[bool], iterations: int = 220,
-           hub_mask: list[bool] | None = None):
-    """Vectorised force-directed layout (fast enough for several hundred nodes)."""
+           hub_mask: list[bool] | None = None, init=None, temp: float = 40.0, mobility=None):
+    """Vectorised force-directed layout (fast enough for several hundred nodes).
+
+    `init` warm-starts from previous positions (a live graph that grows instead of re-shuffling)."""
     import numpy as np
     rng = np.random.default_rng(7)
-    pos = rng.normal(0, 200, (n, 2))
+    pos = rng.normal(0, 200, (n, 2)) if init is None else np.array(init, dtype=float).reshape(n, 2)
     if n == 1:
         return pos
     ei = np.array(edges, dtype=int).reshape(-1, 2)
@@ -84,7 +92,7 @@ def layout(n: int, edges: list[tuple[int, int]], entity_mask: list[bool], iterat
                if len(ei) else np.array([]))
     leaf = ~(ent | hub)
     charge = np.where(leaf, 0.35, 1.0)
-    temp = 40.0
+    mob = np.ones(n) if mobility is None else np.array(mobility, dtype=float)
     for _ in range(iterations):
         delta = pos[:, None, :] - pos[None, :, :]
         d2 = (delta ** 2).sum(-1) + 0.01
@@ -98,7 +106,7 @@ def layout(n: int, edges: list[tuple[int, int]], entity_mask: list[bool], iterat
             np.add.at(disp, ei[:, 1], -force)
         disp -= pos * 0.004
         length = np.sqrt((disp ** 2).sum(1)) + 1e-9
-        pos += disp / length[:, None] * np.minimum(length, temp)[:, None]
+        pos += disp / length[:, None] * (np.minimum(length, temp) * mob)[:, None]
         temp = max(2.0, temp * 0.985)
     return pos
 
@@ -121,13 +129,13 @@ class Edge(QGraphicsLineItem):
 
 class Node(QGraphicsEllipseItem):
     def __init__(self, data: dict, x: float, y: float):
-        r = 16 if data["entity"] else 11 if data.get("hub") else 7
+        r = 20 if data.get("subject") else 16 if data["entity"] else 11 if data.get("hub") else 7
         super().__init__(-r, -r, 2 * r, 2 * r)
         self.data_ = data
         self.edges: list[Edge] = []
         self.setPos(x, y)
         self.setBrush(QBrush(QColor(COLORS.get(data["group"], "#8b949e"))))
-        self.setPen(QPen(QColor(ACCENT), 2.5) if data["entity"] else QPen(Qt.NoPen))
+        self.setPen(QPen(QColor(ACCENT), 2.5) if data["entity"] or data.get("subject") else QPen(Qt.NoPen))
         self.setFlags(QGraphicsItem.ItemIsSelectable | QGraphicsItem.ItemIgnoresTransformations)  # fixed size, not draggable
         self.setAcceptHoverEvents(True)
         self.setCursor(Qt.PointingHandCursor)
@@ -165,6 +173,8 @@ class GraphPanel(QWidget):
         self.report: Report | None = None
         self.categories = set(DEFAULT_CATS)
         self.nodes: list[Node] = []
+        self._pos: dict[str, tuple[float, float]] = {}    # node id -> last position (live graphs grow in place)
+        self._user_view = False                           # the user zoomed/panned: stop auto-fitting
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         bar = QHBoxLayout()
@@ -190,13 +200,17 @@ class GraphPanel(QWidget):
         self.find.setPlaceholderText("highlight…")
         self.find.textChanged.connect(self._highlight)
         bar.addWidget(self.find, 1)
-        for text, fn in (("Re-layout", self.refresh), ("Fit", self.fit)):
+        for text, fn in (("Re-layout", self.relayout), ("Fit", self.fit)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             bar.addWidget(b)
         lay.addLayout(bar)
         self.view = QGraphicsView()
         self.view.setScene(QGraphicsScene(self))
+        self.view.horizontalScrollBar().sliderPressed.connect(self._touched)
+        self.view.verticalScrollBar().sliderPressed.connect(self._touched)
+        self._press = self.view.mousePressEvent
+        self.view.mousePressEvent = lambda ev: (self._touched(), self._press(ev))
         self.view.setRenderHint(QPainter.Antialiasing)
         self.view.setDragMode(QGraphicsView.ScrollHandDrag)
         self.view.setBackgroundBrush(QColor("#0d1117"))
@@ -206,28 +220,81 @@ class GraphPanel(QWidget):
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self._menu)
         self.view.scene().selectionChanged.connect(self._selected)
-        self.hint = QLabel("Scroll to zoom · drag the background to pan · click to inspect · double-click to open/search · right-click for transforms")
+        # An open canvas: no scroll-bar walls, the view pans freely at any zoom level.
+        self.view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.view.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.view.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
+        self.hint = QLabel("Scroll to zoom · drag the background to pan · click a dot to see what it is · double-click to "
+                           "open/search · right-click for transforms")
         self.hint.setStyleSheet("color:#8b949e;font-size:11px")
+        # What the clicked dot is: a card over the graph's corner.
+        from PySide6.QtWidgets import QTextBrowser
+        self.info = QTextBrowser(self.view)
+        self.info.setOpenExternalLinks(True)
+        self.info.setStyleSheet("QTextBrowser{background:rgba(22,27,34,235);border:1px solid #30363d;border-radius:8px;"
+                                "padding:8px;color:#e6edf3;font-size:12px}")
+        self.info.setFixedWidth(340)
+        self.info.hide()
         lay.addWidget(self.view, 1)
         lay.addWidget(self.hint)
 
     # ---- rendering
-    def render_report(self, report: Report | None):
+    def _touched(self):
+        self._user_view = True
+
+    def render_report(self, report: Report | None, keep_layout: bool = True):
+        """Draw `report`. With keep_layout, nodes already on screen stay put and new ones grow out of their
+        neighbours - so a graph redrawn every few seconds during a search doesn't jump around."""
+        if not keep_layout or report is None:
+            self._pos.clear()
+            self._user_view = False
         self.report = report
+        self.refresh()
+
+    def relayout(self):
+        self._pos.clear()
+        self._user_view = False
         self.refresh()
 
     def refresh(self):
         scene = self.view.scene()
+        selected = {n.data_["id"] for n in self.nodes if n.isSelected()} if self.nodes else set()
+        scene.blockSignals(True)
         scene.clear()
+        scene.blockSignals(False)
         self.nodes = []
         if not self.report:
             return
         data, edges = build_graph(self.report, self.categories, self.max_nodes.value())
         if not data:
             return
+        import random
         idx = {n["id"]: i for i, n in enumerate(data)}
         e_idx = [(idx[a], idx[b]) for a, b, _ in edges]
-        pos = layout(len(data), e_idx, [n["entity"] is not None for n in data], hub_mask=[bool(n.get("hub")) for n in data])
+        known = sum(1 for n in data if n["id"] in self._pos)
+        if known:
+            nbrs: dict[int, list[int]] = {}
+            for a, b in e_idx:
+                nbrs.setdefault(a, []).append(b)
+                nbrs.setdefault(b, []).append(a)
+            init = []
+            rnd = random.Random(len(data))
+            for i, n in enumerate(data):
+                if n["id"] in self._pos:
+                    init.append(self._pos[n["id"]])
+                    continue
+                anchor = next((self._pos[data[j]["id"]] for j in nbrs.get(i, []) if data[j]["id"] in self._pos), None)
+                ax, ay = anchor if anchor else (0.0, 0.0)
+                spread = 60 if anchor else 300
+                init.append((ax + rnd.uniform(-spread, spread), ay + rnd.uniform(-spread, spread)))
+            # Nodes already on screen barely move; new ones find their place around them.
+            mobility = [0.06 if n["id"] in self._pos else 1.0 for n in data]
+            pos = layout(len(data), e_idx, [n["entity"] is not None for n in data],
+                         hub_mask=[bool(n.get("hub")) for n in data], init=init, iterations=90, temp=25.0,
+                         mobility=mobility)
+        else:
+            pos = layout(len(data), e_idx, [n["entity"] is not None for n in data], hub_mask=[bool(n.get("hub")) for n in data])
+        self._pos = {n["id"]: (float(pos[i][0]), float(pos[i][1])) for i, n in enumerate(data)}
         self.nodes = [Node(n, float(pos[i][0]), float(pos[i][1])) for i, n in enumerate(data)]
         for nd in self.nodes:
             scene.addItem(nd)
@@ -235,7 +302,21 @@ class GraphPanel(QWidget):
             scene.addItem(Edge(self.nodes[a], self.nodes[b], label))
         self.hint.setText(f"{len(self.nodes)} nodes · {len(edges)} links · scroll to zoom · drag background to pan · "
                           f"click to inspect · double-click to open/search · right-click for transforms")
-        self.fit()
+        if selected:
+            for n in self.nodes:
+                if n.data_["id"] in selected:
+                    n.setSelected(True)
+        self._open_canvas()
+        if self._user_view:
+            self._labels()
+        else:
+            self.fit()
+
+    def _open_canvas(self):
+        """A scene far larger than the graph, so dragging is never stopped by an edge, whatever the zoom."""
+        r = self.view.scene().itemsBoundingRect()
+        pad = max(r.width(), r.height(), 1500.0) * 6
+        self.view.scene().setSceneRect(r.adjusted(-pad, -pad, pad, pad))
 
     def fit(self):
         r = self.view.scene().itemsBoundingRect()
@@ -245,6 +326,7 @@ class GraphPanel(QWidget):
 
     # ---- interaction
     def _wheel(self, event):
+        self._user_view = True
         f = 1.18 if event.angleDelta().y() > 0 else 1 / 1.18
         self.view.scale(f, f)
         self._labels()
@@ -270,7 +352,51 @@ class GraphPanel(QWidget):
             n.setOpacity(1.0 if not sel or n in near else 0.25)
         if sel:
             d = sel[0].data_
-            self.node_selected.emit(d["finding"] if d["finding"] is not None else d["entity"])
+            self._show_info(sel[0])
+            obj = d["finding"] if d["finding"] is not None else d["entity"]
+            if obj is not None:
+                self.node_selected.emit(obj)
+        else:
+            self.info.hide()
+
+    def _show_info(self, node: "Node"):
+        import html as h
+        d = node.data_
+        f, e = d["finding"], d["entity"]
+        rows: list[str] = []
+        if f is not None:
+            link = f.url or (f.value if f.value.startswith("http") else None)
+            value = h.escape(f.value[:400])
+            rows.append(f"<div style='color:#8b949e'>{h.escape(f.category)}</div><b>{h.escape(f.title)}</b>")
+            rows.append(f"<a href='{h.escape(link)}' style='color:#58a6ff'>{value}</a>" if link else value)
+            rows.append(f"confidence <b>{int(f.confidence * 100)}%</b> · found about <i>{h.escape(str(f.target))}</i>")
+            rows.append("sources: " + h.escape(", ".join(sorted(f.sources))))
+            shown = 0
+            for k, v in f.data.items():
+                if shown >= 8 or k in ("trust_adjusted",) or v in (None, "", [], {}):
+                    continue
+                text = ", ".join(map(str, v)) if isinstance(v, (list, tuple, set)) else str(v)
+                rows.append(f"<span style='color:#8b949e'>{h.escape(k.replace('_', ' '))}:</span> {h.escape(text[:160])}")
+                shown += 1
+        elif e is not None:
+            n = sum(1 for x in (self.report.findings.values() if self.report else []) if x.target.key() == e.key())
+            info = self.report.entities.get(e.key()) if self.report else None
+            rows.append(f"<div style='color:#8b949e'>{h.escape(e.kind)}</div><b>{h.escape(e.value)}</b>")
+            rows.append(f"{n} findings about it")
+            if info:
+                rows.append("searched as one of the targets" if info[1] == 0 else
+                            f"found {info[1]} hop(s) away, via {h.escape(str(info[2]))}")
+            rows.append("<span style='color:#8b949e'>double-click to search it again · right-click for transforms</span>")
+        else:
+            rows.append(f"<div style='color:#8b949e'>{h.escape(d['group'])}</div><b>{h.escape(d['label'])}</b>")
+            rows.append(f"groups {len(node.neighbours())} connected item(s)")
+        self.info.setHtml("<br>".join(rows))
+        self.info.document().setTextWidth(320)
+        height = min(int(self.info.document().size().height()) + 24, max(120, self.view.height() - 20))
+        self.info.setFixedHeight(height)
+        self.info.move(10, 10)
+        self.info.show()
+        self.info.raise_()
 
     def _highlight(self, text: str):
         t = text.strip().lower()

@@ -165,8 +165,14 @@ class InstagramSource(Source):
         except httpx.HTTPError:
             return
         if r.status_code in (401, 429) or (r.status_code == 200 and not r.text.strip()):
-            ctx.log("instagram: rate-limited without login - add instagram_sessionid in Settings for reliable results",
-                    "warning")
+            # The API is throttled - the public profile page still shows name, counts and picture.
+            found = False
+            async for f in self._page(user, entity, ctx):
+                found = True
+                yield f
+            if not found:
+                ctx.log("instagram: rate-limited without login - add instagram_sessionid in Settings for full results",
+                        "warning")
             return
         try:
             u = r.json()["data"]["user"]
@@ -264,6 +270,37 @@ class InstagramSource(Source):
 
 
 # ----------------------------------------------------------------------------- TikTok / Telegram
+
+async def _instagram_page(self, user: str, entity: Entity, ctx: Context):
+    from panoptes.sources.social_direct import NAV, _meta
+    try:
+        r = await ctx.get(f"https://www.instagram.com/{user}/", headers=NAV, timeout=20)
+    except httpx.HTTPError:
+        return
+    if r.status_code != 200:
+        return
+    title, desc = _meta(r.text, "og:title") or "", _meta(r.text, "og:description") or ""
+    m = re.match(r"(.*?)\s*\(@([\w.]+)\)", title)
+    if not m or m.group(2).lower() != user:
+        return
+    url = f"https://www.instagram.com/{user}/"
+    counts = re.match(r"([\d.,KMB]+) Followers, ([\d.,KMB]+) Following, ([\d.,KMB]+) Posts", desc)
+    yield _f(self.name, entity, "account", "Instagram", url, url, 0.97,
+             followers=counts.group(1) if counts else None, following=counts.group(2) if counts else None,
+             posts=counts.group(3) if counts else None, via="public profile page")
+    if m.group(1).strip():
+        yield _f(self.name, entity, "profile", "Instagram name", m.group(1).strip(), url, 0.85,
+                 display_name=m.group(1).strip())
+    bio = desc.split(" - See Instagram photos and videos from")[0] if counts is None else ""
+    if bio and len(bio) > 3:
+        yield _f(self.name, entity, "profile", "Instagram bio", bio, url, 0.75, pivots=_link_pivots(bio, user))
+    pic = _meta(r.text, "og:image")
+    if pic and pic.startswith("http"):
+        yield _f(self.name, entity, "image", "Instagram avatar", pic, pic, 0.85, profile=url)
+
+
+InstagramSource._page = _instagram_page
+
 
 class TikTokSource(Source):
     name = "tiktok"

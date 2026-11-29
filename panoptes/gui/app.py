@@ -12,7 +12,7 @@ from PySide6.QtCore import QObject, QPointF, QRectF, Qt, QThread, QTimer, QUrl, 
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QPainter,
                            QPalette, QPen, QPixmap, QRadialGradient)
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-                               QFileDialog, QFormLayout, QGraphicsEllipseItem, QGraphicsScene, QGraphicsSimpleTextItem,
+                               QFileDialog, QFormLayout, QFrame, QScrollArea, QGraphicsEllipseItem, QGraphicsScene, QGraphicsSimpleTextItem,
                                QGraphicsView, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSlider,
                                QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser,
@@ -30,6 +30,7 @@ from panoptes.sources import sitedb
 from panoptes import storage
 
 ACCENT = "#d4a017"
+FONTS = "-apple-system, 'Segoe UI', 'Helvetica Neue', Ubuntu, 'Noto Sans', Arial, sans-serif"
 CATEGORY_COLORS = {"account": "#3fb950", "profile": "#58a6ff", "email": "#d2a8ff", "breach": "#f85149",
                    "exposure": "#f85149", "registration": "#79c0ff", "dns": "#79c0ff", "geolocation": "#e3b341",
                    "network": "#e3b341", "subdomain": "#8b949e", "lead": "#8b949e", "web": "#58a6ff",
@@ -40,7 +41,11 @@ CATEGORY_COLORS = {"account": "#3fb950", "profile": "#58a6ff", "email": "#d2a8ff
                    "alt-account": "#56d364", "face": "#ffa657", "face-match": "#ff7b72", "image-link": "#ffa657",
                    "image-match": "#a5d6ff", "darkweb": "#bc8cff", "onion": "#bc8cff", "associate": "#79c0ff",
                    "activity": "#8b949e", "relationship": "#d2a8ff", "company": "#79c0ff", "geo": "#e3b341",
-                   "sun": "#e3b341", "weather": "#e3b341"}
+                   "sun": "#e3b341", "weather": "#e3b341", "history": "#d2a8ff", "alias": "#ffa657",
+                   "record": "#d2a8ff", "news": "#8b949e", "code": "#79c0ff"}
+STATUS_COLORS = {"given": ACCENT, "confirmed": "#3fb950", "likely": "#e3b341", "possible": "#f0883e",
+                 "unverified": "#6e7681"}
+EXPANDED_SECTIONS = {"identity", "insights", "contact", "places", "social", "gaming", "dev"}
 SEV_COLORS = {"high": "#f85149", "medium": "#d29922", "low": "#58a6ff", "info": "#8b949e"}
 NODE_COLORS = {"username": "#3fb950", "email": "#d2a8ff", "domain": "#79c0ff", "ip": "#e3b341", "phone": "#58a6ff",
                "name": "#ffa657", "crypto": "#f778ba", "file": "#a5d6ff", "account": "#2ea043", "breach": "#f85149",
@@ -108,7 +113,19 @@ class Bridge(QObject, Events):
     source_start = Signal(str, object)
     source_done = Signal(str, object, int, object)
     log = Signal(str, str)
+    snapshot = Signal(object)
+    captcha = Signal(str, object)
+    wants_snapshots = True
 
+    def ask_captcha(self, engine, timeout):
+        """Worker thread: ask in the app's status bar, wait for the click (or the timeout = skip)."""
+        import threading
+        box = {"event": threading.Event(), "answer": False}
+        self.captcha.emit(engine, box)
+        box["event"].wait(timeout)
+        return bool(box["answer"])
+
+    def on_snapshot(self, snap): self.snapshot.emit(snap)
     def on_entity(self, entity, depth, via): self.entity.emit(entity, depth, via)
     def on_finding(self, finding, is_new): self.finding.emit(finding, is_new)
     def on_progress(self, source, entity, done, total): self.progress.emit(source, entity, done, total)
@@ -192,78 +209,201 @@ CAPABILITIES = [
 ]
 
 
+def scrollable(widget: QWidget) -> QScrollArea:
+    """Wrap a tall page so it scrolls instead of growing past the screen."""
+    area = QScrollArea()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    area.setWidget(widget)
+    return area
+
+
+def fit_to_screen(dialog: QDialog, width: int, height: int) -> None:
+    """Open at a comfortable size that never exceeds the available screen."""
+    parent = dialog.parentWidget()
+    screen = (parent.screen() if parent else None) or QGuiApplication.primaryScreen()
+    if screen is not None:
+        avail = screen.availableGeometry()
+        width, height = min(width, int(avail.width() * 0.92)), min(height, int(avail.height() * 0.88))
+    dialog.resize(width, height)
+
+
+BADGE = "<span style='color:#d29922;font-weight:600'>&#9888; use a burner account</span>"
+
+
+def _browser_status() -> str:
+    from panoptes import browser
+    exe = browser.find_executable(Config.load().get("browser_path"))
+    if exe:
+        return f"<br><span style='color:#3fb950'>● Browser found:</span> <code>{html.escape(exe)}</code>"
+    return ("<br><span style='color:#d29922'>○ No Chrome, Edge, Brave, Chromium or Vivaldi found - install one, or "
+            "set browser_path.</span>")
+
+
 class SettingsDialog(QDialog):
-    """API keys, account logins/sessions and network settings - grouped, each with how to get it."""
+    """API keys, account logins/sessions and network settings - grouped, each with how to get it.
+
+    Every tab scrolls, a filter box finds a key by name or purpose, and each field shows whether it's set."""
 
     def __init__(self, parent=None):
-        from panoptes.config import KEY_GROUPS, SECRET_KEYS
+        from panoptes.config import BURNER_KEYS, CHOICES, KEY_GROUPS, SECRET_KEYS
 
         super().__init__(parent)
         self.setWindowTitle("Settings - keys, logins & network")
-        self.setMinimumWidth(760)
+        self.setMinimumSize(560, 360)
+        fit_to_screen(self, 860, 820)
         self.cfg = Config.load()
         self.fields: dict[str, QLineEdit] = {}
-        tabs = QTabWidget()
+        self.rows: dict[str, tuple[QWidget, str, int]] = {}
+        self.marks: dict[str, QLabel] = {}
+        self.site_sessions: QPlainTextEdit | None = None
+        lay = QVBoxLayout(self)
+        top = QHBoxLayout()
+        self.find = QLineEdit()
+        self.find.setPlaceholderText("Find a setting… (e.g. github, breach, proxy)")
+        self.find.setClearButtonEnabled(True)
+        top.addWidget(self.find, 1)
+        self.count = QLabel()
+        self.count.setObjectName("muted")
+        top.addWidget(self.count)
+        lay.addLayout(top)
+        self.tabs = QTabWidget()
         notes = {
             "API keys": "All optional. Sources that need a missing key are skipped automatically.",
             "Logins & sessions": "Session cookies let Panoptes see what a logged-in user sees (like Toutatis / Instaloader). "
-                                 "Use a separate burner account - automated lookups can get an account rate-limited. "
-                                 "Stored only on this computer in ~/.panoptes/config.toml.",
+                                 "Fields marked " + BADGE + " should get a separate throwaway account, never your own: "
+                                 "automated lookups can get an account rate-limited or banned, and the site sees which "
+                                 "account looked. Stored only on this computer in ~/.panoptes/.",
+            "Local search": "Panoptes can search the web through a Chrome, Edge or Brave browser on this computer - "
+                            "no API key and no monthly limit, in exchange for some CPU and memory while a search "
+                            "runs. It uses its own browser profile, never your personal one. " + _browser_status(),
             "Network": "Tor lets Panoptes scan .onion services. Leave empty if you don't use it.",
         }
-        for group, keys in KEY_GROUPS.items():
+        for tab_index, (group, keys) in enumerate(KEY_GROUPS.items()):
             page = QWidget()
-            lay = QVBoxLayout(page)
+            page_lay = QVBoxLayout(page)
+            page_lay.setContentsMargins(12, 10, 18, 10)
             note = QLabel(notes.get(group, ""))
             note.setWordWrap(True)
             note.setObjectName("muted")
-            lay.addWidget(note)
-            form = QFormLayout()
+            page_lay.addWidget(note)
             for key, (desc, how) in keys.items():
-                edit = QLineEdit(self.cfg.items().get(key, ""))
-                edit.setPlaceholderText(desc)
-                edit.setToolTip(f"{desc}\nHow to get it: {how}")
-                if key in SECRET_KEYS:
-                    edit.setEchoMode(QLineEdit.PasswordEchoOnEdit)
+                row = QWidget()
+                rl = QVBoxLayout(row)
+                rl.setContentsMargins(0, 6, 0, 6)
+                rl.setSpacing(2)
+                head = QHBoxLayout()
+                head.addWidget(QLabel(f"<b>{html.escape(key)}</b>"))
+                mark = QLabel()
+                self.marks[key] = mark
+                head.addWidget(mark)
+                if key in BURNER_KEYS:
+                    head.addWidget(QLabel(BADGE))
+                head.addStretch(1)
+                rl.addLayout(head)
+                if key in CHOICES:
+                    edit = QComboBox()
+                    edit.addItems(list(CHOICES[key]))
+                    current = self.cfg.items().get(key, CHOICES[key][0])
+                    edit.setCurrentIndex(max(0, edit.findText(current)))
+                    edit.setToolTip(f"{desc}\n{how}")
+                    edit.currentTextChanged.connect(lambda _t, k=key: self._mark(k))
+                else:
+                    edit = QLineEdit(self.cfg.items().get(key, ""))
+                    edit.setPlaceholderText(desc)
+                    edit.setToolTip(f"{desc}\nHow to get it: {how}")
+                    if key in SECRET_KEYS:
+                        edit.setEchoMode(QLineEdit.PasswordEchoOnEdit)
+                    edit.textChanged.connect(lambda _t, k=key: self._mark(k))
                 self.fields[key] = edit
+                rl.addWidget(edit)
                 hint = QLabel(f"<span style='color:#8b949e;font-size:11px'>{html.escape(desc)} · {html.escape(how)}</span>")
                 hint.setWordWrap(True)
-                box = QVBoxLayout()
-                box.setSpacing(1)
-                box.addWidget(edit)
-                box.addWidget(hint)
-                form.addRow(key, box)
-            lay.addLayout(form)
+                hint.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                rl.addWidget(hint)
+                page_lay.addWidget(row)
+                self.rows[key] = (row, f"{key} {desc} {how} {group}".lower(), tab_index)
             if group == "Logins & sessions":
                 from panoptes import sessions
-                lbl = QLabel("<b>Any other site</b> that blocks anonymous checks (Facebook, LinkedIn, Pinterest…): log in "
-                             "with a burner account in your browser, open DevTools → Network, click any request to the "
-                             "site and copy its <i>Cookie</i> request header. One site per line: "
-                             "<code>facebook.com = c_user=…; xs=…</code>. Each cookie is only ever sent to its own site.")
+                box = QWidget()
+                bl = QVBoxLayout(box)
+                bl.setContentsMargins(0, 10, 0, 0)
+                lbl = QLabel("<b>Any other site</b> that blocks anonymous checks (Pinterest, TikTok, Snapchat, Discord, "
+                             "Quora…) " + BADGE + "<br>Log in with the burner account in your browser, open DevTools "
+                             "(F12) → Network, click any request to the site and copy its <i>Cookie</i> request header. "
+                             "One site per line: <code>pinterest.com = _pinterest_sess=…</code>. Each cookie is only "
+                             "ever sent to its own site. Facebook, LinkedIn, Instagram and X have their own fields above.")
                 lbl.setWordWrap(True)
-                lay.addWidget(lbl)
+                bl.addWidget(lbl)
                 self.site_sessions = QPlainTextEdit(sessions.to_text(sessions.load()))
-                self.site_sessions.setPlaceholderText("facebook.com = c_user=…; xs=…" + chr(10) + "linkedin.com = li_at=…")
-                self.site_sessions.setFixedHeight(110)
-                lay.addWidget(self.site_sessions)
-            lay.addStretch(1)
-            tabs.addTab(page, group.replace("&", "&&"))
-        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.save)
-        buttons.rejected.connect(self.reject)
-        lay = QVBoxLayout(self)
-        lay.addWidget(tabs)
+                self.site_sessions.setPlaceholderText("pinterest.com = _pinterest_sess=…" + chr(10) + "tiktok.com = sessionid=…")
+                self.site_sessions.setMinimumHeight(110)
+                bl.addWidget(self.site_sessions)
+                page_lay.addWidget(box)
+                self.rows["__sessions__"] = (box, "cookie session login burner pinterest tiktok snapchat discord other site",
+                                             tab_index)
+            page_lay.addStretch(1)
+            self.tabs.addTab(scrollable(page), group.replace("&", "&&"))
+        lay.addWidget(self.tabs, 1)
         env = QLabel("Environment variables named PANOPTES_<KEY> override these values.")
         env.setObjectName("muted")
         lay.addWidget(env)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(self.save)
+        buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
+        self.labels = [self.tabs.tabText(i) for i in range(self.tabs.count())]
+        for key in self.fields:
+            self._mark(key)
+        self.find.textChanged.connect(self._filter)
+
+    @staticmethod
+    def _value(edit) -> str:
+        return (edit.currentText() if isinstance(edit, QComboBox) else edit.text()).strip()
+
+    def _mark(self, key: str):
+        import os
+        from panoptes.config import CHOICES
+        edit, mark = self.fields[key], self.marks[key]
+        if os.environ.get(f"PANOPTES_{key.upper()}"):
+            mark.setText("<span style='color:#58a6ff'>● from environment</span>")
+        elif isinstance(edit, QComboBox):
+            default = self._value(edit) == CHOICES[key][0]
+            mark.setText("<span style='color:#6e7681'>○ default</span>" if default
+                         else "<span style='color:#3fb950'>● set</span>")
+        elif edit.text().strip():
+            mark.setText("<span style='color:#3fb950'>● set</span>")
+        else:
+            mark.setText("<span style='color:#6e7681'>○ not set</span>")
+        n = sum(1 for e in self.fields.values() if isinstance(e, QLineEdit) and e.text().strip())
+        self.count.setText(f"{n} of {sum(isinstance(e, QLineEdit) for e in self.fields.values())} set")
+
+    def _filter(self, text: str):
+        words = text.strip().lower().split()
+        visible = [0] * self.tabs.count()
+        for row, hay, tab in self.rows.values():
+            show = all(w in hay for w in words)
+            row.setVisible(show)
+            visible[tab] += show
+        for i, label in enumerate(self.labels):
+            self.tabs.setTabText(i, f"{label}  ({visible[i]})" if words else label)
+        if words and not visible[self.tabs.currentIndex()]:
+            first = next((i for i, v in enumerate(visible) if v), None)
+            if first is not None:
+                self.tabs.setCurrentIndex(first)
 
     def save(self):
+        from panoptes.config import CHOICES
         for key, edit in self.fields.items():
-            self.cfg.set(key, edit.text().strip() or None)
+            value = self._value(edit)
+            if key in CHOICES and value == CHOICES[key][0]:
+                value = ""                  # the default isn't written to the config file
+            self.cfg.set(key, value or None)
         self.cfg.save()
         from panoptes import sessions
-        sessions.save(sessions.from_text(self.site_sessions.toPlainText()))
+        if self.site_sessions is not None:
+            sessions.save(sessions.from_text(self.site_sessions.toPlainText()))
         self.accept()
 
 
@@ -291,6 +431,10 @@ class InvestigationDialog(QDialog):
                        "</span>")
         intro.setWordWrap(True)
         lay.addWidget(intro)
+        fit_to_screen(self, 760, 900)
+        body = QWidget()
+        body_lay = QVBoxLayout(body)
+        body_lay.setContentsMargins(0, 0, 10, 0)
         form = QFormLayout()
         self.case = QLineEdit("Investigation")
         form.addRow("Case name", self.case)
@@ -312,7 +456,7 @@ class InvestigationDialog(QDialog):
         self.notes.setPlaceholderText("Context, what you're looking for, known facts…")
         self.notes.setFixedHeight(60)
         form.addRow("Notes", self.notes)
-        lay.addLayout(form)
+        body_lay.addLayout(form)
 
         box = QGroupBox("Options")
         grid = QGridLayout(box)
@@ -341,7 +485,8 @@ class InvestigationDialog(QDialog):
             cb.setToolTip(tip)
             self.caps[key] = cb
             grid.addWidget(cb, 3 + i // 2, (i % 2) * 2, 1, 2)
-        lay.addWidget(box)
+        body_lay.addWidget(box)
+        lay.addWidget(scrollable(body), 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Ok).setText("Launch investigation")
         buttons.button(QDialogButtonBox.Ok).setObjectName("primary")
@@ -442,6 +587,7 @@ class CasesDialog(QDialog):
 # ----------------------------------------------------------------------------- main window
 
 ROLE_FINDING = Qt.UserRole + 1
+ROLE_PROFILE = Qt.UserRole + 3
 
 
 def _dur(sec: float) -> str:
@@ -453,8 +599,12 @@ class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Panoptes")
-        self.setWindowIcon(eye_icon())
-        self.resize(1400, 880)
+        from panoptes.gui.osintegration import app_icon
+        self.setWindowIcon(app_icon())
+        scr = QGuiApplication.primaryScreen()
+        avail = scr.availableGeometry() if scr else None
+        self.resize(min(1400, int(avail.width() * 0.95)) if avail else 1400,
+                    min(880, int(avail.height() * 0.92)) if avail else 880)
         self.worker: SearchWorker | None = None
         self.update_worker: UpdateWorker | None = None
         self.report: Report | None = None
@@ -466,6 +616,12 @@ class MainWindow(QMainWindow):
         self.pending: list[tuple[list[Entity], set[str] | None]] = []
         self.running: dict[tuple, tuple[float, str]] = {}
         self.source_actions: dict[str, QAction] = {}
+        self.profile_root: QTreeWidgetItem | None = None
+        self.profile_sections: dict[str, QTreeWidgetItem] = {}
+        self.profile_qitems: dict[str, dict[str, QTreeWidgetItem]] = {}
+        self.last_profile = None
+        self._graph_dirty: object = None        # a report waiting to be drawn when the Graph tab is shown
+        self._dossier_live = True               # the Overview follows the live profile until the user picks something
 
         self._build_menu()
         central = QWidget()
@@ -501,6 +657,7 @@ class MainWindow(QMainWindow):
         self.right_tabs.addTab(self.overview, "Overview")
         self.right_tabs.addTab(self.details, "Details")
         self.right_tabs.addTab(self.graph, "Graph")
+        self.right_tabs.currentChanged.connect(self._tab_changed)
         hsplit.addWidget(self.right_tabs)
         hsplit.setSizes([900, 520])
         self.meta: dict = {}
@@ -512,6 +669,21 @@ class MainWindow(QMainWindow):
 
         self.status_label = QLabel("Ready")
         self.statusBar().addWidget(self.status_label, 1)
+        # "a search engine wants a captcha" - asked here, never by throwing a window in the person's face
+        self.captcha_bar = QWidget()
+        cb = QHBoxLayout(self.captcha_bar)
+        cb.setContentsMargins(0, 0, 0, 0)
+        self.captcha_text = QLabel()
+        self.captcha_text.setStyleSheet(f"color:{ACCENT}")
+        cb.addWidget(self.captcha_text)
+        self.captcha_yes, self.captcha_no = QPushButton("Solve now"), QPushButton("Skip")
+        cb.addWidget(self.captcha_yes)
+        cb.addWidget(self.captcha_no)
+        self.captcha_yes.clicked.connect(lambda: self._answer_captcha(True))
+        self.captcha_no.clicked.connect(lambda: self._answer_captcha(False))
+        self.captcha_bar.hide()
+        self._captcha_box = None
+        self.statusBar().addPermanentWidget(self.captcha_bar)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
 
@@ -637,11 +809,15 @@ class MainWindow(QMainWindow):
         row.addWidget(self.caps_btn)
         row.addSpacing(10)
         row.addWidget(QLabel("Resources"))
+        from panoptes.sources.base import PROFILE_HELP, PROFILES
         self.profile = QComboBox()
-        self.profile.addItems(["light", "balanced", "heavy"])
+        for i, name in enumerate(PROFILES):
+            self.profile.addItem(name)
+            self.profile.setItemData(i, PROFILE_HELP.get(name, ""), Qt.ToolTipRole)
         self.profile.setCurrentText("balanced")
-        self.profile.setToolTip("Light: runs in the background at low priority with fewer parallel jobs - keep working "
-                                "while it scans. Same checks and results as Heavy, only slower.")
+        self.profile.setToolTip("How hard Panoptes works your computer and network. Every profile runs the same checks "
+                                "and finds the same things - only the speed differs.\n\n"
+                                + "\n".join(f"{k}: {v}" for k, v in PROFILE_HELP.items()))
         row.addWidget(self.profile)
         self._refresh_sources()
         row.addStretch(1)
@@ -703,7 +879,8 @@ class MainWindow(QMainWindow):
         tabs.addTab(self.entities, "Entities")
         self.log_view = QPlainTextEdit()
         self.log_view.setReadOnly(True)
-        self.log_view.setFont(QFont("Consolas", 10))
+        from panoptes.gui.osintegration import mono_font
+        self.log_view.setFont(mono_font(10))
         tabs.addTab(self.log_view, "Log")
         return tabs
 
@@ -758,9 +935,11 @@ class MainWindow(QMainWindow):
         self.meta = meta
         self._reset()
         self.right_tabs.setCurrentWidget(self.overview)
+        self._dossier_live = True
         self.overview.setHtml(f"<h3 style='color:{ACCENT}'>Searching…</h3><p style='color:#8b949e'>"
-                              f"{html.escape(', '.join(map(str, targets)))}</p><p style='color:#8b949e'>The identity "
-                              "summary, insights and graph appear here when the search completes.</p>")
+                              f"{html.escape(', '.join(map(str, targets)))}</p><p style='color:#8b949e'>The profile "
+                              "builds itself here as results come in, and the graph grows with it. When the search "
+                              "finishes, both are re-checked and settle into their final form.</p>")
         self.bridge = Bridge()
         self.bridge.entity.connect(self._on_entity)
         self.bridge.finding.connect(self._on_finding)
@@ -768,6 +947,8 @@ class MainWindow(QMainWindow):
         self.bridge.source_start.connect(self._on_source_start)
         self.bridge.source_done.connect(self._on_source_done)
         self.bridge.log.connect(self._on_log)
+        self.bridge.snapshot.connect(self._on_snapshot)
+        self.bridge.captcha.connect(self._ask_captcha)
         self.worker = SearchWorker(targets, options, self.bridge)
         self.worker.done.connect(self._on_done)
         self.search_btn.setEnabled(False)
@@ -784,6 +965,11 @@ class MainWindow(QMainWindow):
 
     def _reset(self):
         self.tree.clear()
+        self.profile_root = None
+        self.profile_sections.clear()
+        self.profile_qitems.clear()
+        self.last_profile = None
+        self._graph_dirty = None
         self.entity_items.clear()
         self.category_items.clear()
         self.finding_items.clear()
@@ -793,7 +979,8 @@ class MainWindow(QMainWindow):
         self.entities.setRowCount(0)
         self.log_view.clear()
         self.report = None
-        self.graph.render_report(None)
+        self.graph.render_report(None, keep_layout=False)
+        self._profile_root_item()
 
     def _on_done(self, report: Report | None):
         self.report = report
@@ -818,8 +1005,13 @@ class MainWindow(QMainWindow):
                     self._on_log("error", f"Could not save case: {exc}")
             self.status_label.setText(f"Done · {len(report.findings)} findings across {len(report.entities)} "
                                       f"entities in {elapsed:.1f}s{case_note} · File ▸ Export to save a report")
-            self._render_overview(report)
-            self.graph.render_report(report)
+            # The worker has finished, so the report is safe to read here: settle the profile and graph.
+            from panoptes.profile import build_profile
+            profile = build_profile(report, final=True)
+            self._render_profile(profile)
+            if self._dossier_live or self.right_tabs.currentWidget() is self.overview:
+                self._render_dossier(profile)
+            self._show_graph(report, final=True)
         if self.pending:
             ents, only = self.pending.pop(0)
             QTimer.singleShot(200, lambda: self.extend_case(ents, only))
@@ -827,26 +1019,270 @@ class MainWindow(QMainWindow):
             self.tree.topLevelItem(i).setExpanded(True)
 
     def _render_overview(self, report: Report):
+        from panoptes.profile import build_profile
+        self._render_dossier(build_profile(report, final=bool(report.finished)))
+
+    def _render_dossier(self, profile):
+        """The Overview tab: the merged profile as a readable dossier."""
         e = html.escape
-        summary = sorted((f for f in report.findings.values() if f.category == "summary"),
-                         key=lambda f: (f.title, -f.confidence))
-        insights = sorted((f for f in report.findings.values() if f.category == "insight"),
-                          key=lambda f: SEV_ORDER.get(f.data.get("severity", "info"), 9))
-        rows = "".join(f"<tr><td style='color:#8b949e;padding-right:12px'>{e(f.title)}</td><td>{e(f.value)}"
-                       f"{'' if f.sources == {'correlation'} else '<br><small style=color:#8b949e>' + e(', '.join(sorted(f.sources))) + '</small>'}"
-                       f"</td></tr>" for f in summary)
-        ins = "".join(f"<p style='margin:6px 0'><span style='color:{SEV_COLORS.get(f.data.get('severity', 'info'))};"
-                      f"font-weight:700'>{e(f.data.get('severity', 'info').upper())}</span> <b>{e(f.title)}</b><br>"
-                      f"<span style='color:#c9d1d9'>{e(f.value)}</span> <small style='color:#8b949e'>· {e(str(f.target))}</small></p>"
-                      for f in insights)
-        case = report.meta.get("case")
-        notes = report.meta.get("notes")
-        self.overview.setHtml(f"""<div style="font-family:Segoe UI;color:#e6edf3">
-        <h2 style="color:{ACCENT};margin-bottom:2px">{e(case or 'Overview')}</h2>
-        <p style="color:#8b949e;margin-top:0">{len(report.findings)} findings · {len(report.entities)} entities</p>
-        {f'<p style="color:#c9d1d9">{e(notes)}</p>' if notes else ''}
-        <h3>Identity summary</h3><table cellpadding="3">{rows or '<tr><td>-</td></tr>'}</table>
-        <h3>Insights</h3>{ins or '<p style="color:#8b949e">No notable insights.</p>'}</div>""")
+        self.last_profile = profile
+        h = profile.headline
+        case = (self.meta or {}).get("case")
+        notes = (self.meta or {}).get("notes")
+        badge = ("<span style='color:#3fb950'>● final</span>" if profile.final else
+                 f"<span style='color:{ACCENT}'>● live - updating as results arrive</span>")
+        facts = [x for x in (h.get("place"), h.get("time_zone")) if x]
+        chips = [f"{h.get('accounts', 0)} accounts", f"{h.get('emails', 0)} emails", f"{h.get('phones', 0)} phones",
+                 f"{h.get('confirmed', 0)} confirmed facts"]
+        if h.get("exposure"):
+            chips.append(f"exposure {h['exposure']}")
+        parts = [f"""<div style="font-family:{FONTS};color:#e6edf3">
+        <div style="color:#8b949e;font-size:11px;letter-spacing:1px">PROFILE · {badge}</div>
+        <h1 style="color:{ACCENT};margin:4px 0 2px 0">{e(h.get('name') or case or 'Unknown subject')}</h1>
+        {f'<div style="font-size:14px;color:#c9d1d9">{e(" · ".join(facts))}</div>' if facts else ''}
+        <p style="color:#8b949e;margin-top:6px">{' · '.join(e(c) for c in chips)}<br>
+        {profile.findings} findings · {profile.entities} entities searched</p>
+        {f'<p style="color:#c9d1d9">{e(notes)}</p>' if notes else ''}"""]
+        limits = {"identity": 12, "insights": 10, "contact": 12, "places": 8, "social": 15, "gaming": 12, "dev": 12,
+                  "accounts": 10, "timeline": 15}
+        for sec in profile.sections:
+            if sec.key in ("leads",):
+                continue
+            n = limits.get(sec.key, 6)
+            items = sec.items[-n:] if sec.key == "timeline" else sec.items[:n]
+            rows = []
+            for it in items:
+                if sec.key == "insights":
+                    color = SEV_COLORS.get(it.severity or "info", "#8b949e")
+                    rows.append(f"<tr><td style='color:{color};font-weight:700;padding-right:10px'>{e((it.severity or 'info').upper())}"
+                                f"</td><td><b>{e(it.label)}</b> - {e(it.value[:300])}</td></tr>")
+                    continue
+                val = e(it.value[:240])
+                if it.url:
+                    val = f'<a href="{e(it.url)}" style="color:#58a6ff">{val}</a>'
+                dot = STATUS_COLORS.get(it.status, "#8b949e")
+                src = ", ".join(sorted(it.sources - {"correlation"}))[:90]
+                rows.append(f"<tr><td style='color:#8b949e;padding-right:10px;white-space:nowrap'>"
+                            f"<span style='color:{dot}'>●</span> {e(it.label[:48])}</td><td>{val}"
+                            f"{f' <small style=color:#6e7681>· {e(src)}</small>' if src else ''}</td></tr>")
+            more = (f"<tr><td></td><td style='color:#6e7681'>… {sec.total - len(items)} more in the Profile list"
+                    "</td></tr>") if sec.total > len(items) else ""
+            parts.append(f"<h3 style='margin-bottom:4px'>{e(sec.title)} <small style='color:#8b949e;font-weight:400'>"
+                         f"{sec.total}</small></h3><table cellpadding='2'>{''.join(rows)}{more}</table>")
+        if not profile.sections:
+            parts.append("<p style='color:#8b949e'>Nothing found yet.</p>")
+        parts.append("<p style='color:#6e7681;font-size:11px'>● given · <span style='color:#3fb950'>● confirmed</span> · "
+                     "<span style='color:#e3b341'>● likely</span> · <span style='color:#f0883e'>● possible</span> · "
+                     "<span style='color:#6e7681'>● unverified</span></p></div>")
+        bar = self.overview.verticalScrollBar()
+        pos = bar.value()
+        self.overview.setHtml("".join(parts))
+        bar.setValue(pos)
+
+    # ---- live profile
+    def _on_snapshot(self, snap):
+        self.last_profile = snap.profile
+        self._render_profile(snap.profile)
+        if self._dossier_live and self.right_tabs.currentWidget() is self.overview:
+            self._render_dossier(snap.profile)
+        self._show_graph(snap.report, final=snap.final)
+
+    def _show_graph(self, report, final: bool):
+        """Draw now if the Graph tab is visible, otherwise when it's opened."""
+        if self.right_tabs.currentWidget() is self.graph:
+            self.graph.render_report(report, keep_layout=True)
+            self._graph_dirty = None
+        else:
+            self._graph_dirty = report
+
+    def _tab_changed(self, _i):
+        w = self.right_tabs.currentWidget()
+        if w is self.graph and self._graph_dirty is not None:
+            self.graph.render_report(self._graph_dirty, keep_layout=True)
+            self._graph_dirty = None
+        elif w is self.overview and self.last_profile is not None:
+            self._render_dossier(self.last_profile)
+
+    def _profile_root_item(self) -> QTreeWidgetItem:
+        if self.profile_root is None:
+            item = QTreeWidgetItem(["◉ PROFILE", "builds as results arrive", "", ""])
+            f = item.font(0)
+            f.setBold(True)
+            f.setPointSize(f.pointSize() + 2)
+            item.setFont(0, f)
+            item.setForeground(0, QColor(ACCENT))
+            item.setForeground(1, QColor("#c9d1d9"))
+            item.setData(0, ROLE_PROFILE, "root")
+            item.setToolTip(0, "Every finding across every searched entity, merged and sorted into one profile")
+            self.tree.insertTopLevelItem(0, item)
+            item.setExpanded(True)
+            self.profile_root = item
+        return self.profile_root
+
+    def _render_profile(self, profile):
+        """Update the Profile branch in place (no flicker, selection and expansion kept)."""
+        from panoptes.profile import SECTIONS
+        root = self._profile_root_item()
+        h = profile.headline
+        head = " · ".join(x for x in (h.get("name"), h.get("place")) if x) or "subject"
+        root.setText(1, head)
+        root.setText(2, f"{profile.item_count} items")
+        root.setText(3, "final" if profile.final else "live")
+        root.setForeground(3, QColor("#3fb950" if profile.final else ACCENT))
+        order = [k for k, _ in SECTIONS]
+        wanted = {sec.key for sec in profile.sections}
+        for key in list(self.profile_sections):
+            if key not in wanted:
+                root.removeChild(self.profile_sections.pop(key))
+                self.profile_qitems.pop(key, None)
+        selected = self.tree.currentItem()
+        self.tree.setUpdatesEnabled(False)
+        self.tree.blockSignals(True)
+        try:
+            for sec in profile.sections:
+                sitem = self.profile_sections.get(sec.key)
+                if sitem is None:
+                    sitem = QTreeWidgetItem([sec.title, "", "", ""])
+                    f = sitem.font(0)
+                    f.setBold(True)
+                    sitem.setFont(0, f)
+                    sitem.setForeground(0, QColor("#e6edf3"))
+                    sitem.setData(0, ROLE_PROFILE, "section")
+                    idx = sum(1 for k in self.profile_sections if order.index(k) < order.index(sec.key))
+                    root.insertChild(idx, sitem)
+                    sitem.setExpanded(sec.key in EXPANDED_SECTIONS)
+                    self.profile_sections[sec.key] = sitem
+                sitem.setText(1, str(sec.total))
+                sitem.setForeground(1, QColor("#8b949e"))
+                qitems = self.profile_qitems.setdefault(sec.key, {})
+                keys = []
+                for it in sec.items:
+                    q = qitems.get(it.key)
+                    if q is None:
+                        q = qitems[it.key] = QTreeWidgetItem()
+                    self._fill_profile_item(q, it)
+                    keys.append(it.key)
+                more_key = "__more__"
+                if sec.total > len(sec.items):
+                    q = qitems.get(more_key) or QTreeWidgetItem()
+                    q.setText(0, f"… {sec.total - len(sec.items)} more")
+                    q.setText(1, "see the entity branches below or export the report")
+                    q.setForeground(0, QColor("#6e7681"))
+                    q.setForeground(1, QColor("#6e7681"))
+                    qitems[more_key] = q
+                    keys.append(more_key)
+                for k in [k for k in qitems if k not in keys]:
+                    qitems.pop(k)
+                current = [sitem.child(i) for i in range(sitem.childCount())]
+                target = [qitems[k] for k in keys]
+                if current != target:
+                    sitem.takeChildren()
+                    sitem.addChildren(target)
+                for q in target:
+                    self._filter_profile_item(q)
+            # Re-ordering children drops the selection: put it back quietly (no details re-render).
+            if selected is not None and selected.treeWidget() is self.tree and self.tree.currentItem() is not selected:
+                self.tree.setCurrentItem(selected)
+        finally:
+            self.tree.blockSignals(False)
+            self.tree.setUpdatesEnabled(True)
+
+    def _fill_profile_item(self, q: QTreeWidgetItem, it):
+        q.setData(0, ROLE_PROFILE, it)
+        q.setText(0, it.label[:80])
+        q.setText(1, it.value[:500])
+        q.setText(2, ", ".join(sorted(it.sources - {"correlation"}) or ["correlation"]))
+        q.setForeground(2, QColor("#8b949e"))
+        if it.section == "insights":
+            sev = it.severity or "info"
+            q.setText(3, sev.upper())
+            q.setForeground(0, QColor(SEV_COLORS.get(sev, "#8b949e")))
+            q.setForeground(3, QColor(SEV_COLORS.get(sev, "#8b949e")))
+        else:
+            q.setText(3, f"{int(it.confidence * 100)}%")
+            q.setForeground(3, QColor(STATUS_COLORS.get(it.status, "#8b949e")))
+            q.setForeground(0, QColor("#c9d1d9"))
+        q.setForeground(1, QColor("#58a6ff" if it.url else "#e6edf3"))
+        q.setToolTip(0, f"{it.status} · found via {', '.join(sorted(it.targets))}")
+        q.setToolTip(1, it.url or it.value[:1000])
+        # an account's own facts (name, ID, place, bio, picture, joined...) as rows beneath it
+        facts = getattr(it, "facts", None) or []
+        have = [(q.child(i).text(0), q.child(i).text(1)) for i in range(q.childCount())]
+        want = [(a[:80], b[:500]) for a, b in facts]
+        if have != want:
+            q.takeChildren()
+            for a, b in want:
+                c = QTreeWidgetItem([a, b])
+                c.setData(0, ROLE_PROFILE, it)
+                c.setForeground(0, QColor("#8b949e"))
+                c.setForeground(1, QColor("#58a6ff" if b.startswith("http") else "#c9d1d9"))
+                c.setToolTip(1, b)
+                q.addChild(c)
+
+    def _filter_profile_item(self, q: QTreeWidgetItem):
+        it = q.data(0, ROLE_PROFILE)
+        if not hasattr(it, "value"):
+            return
+        text = self.filter.text().strip().lower()
+        hide = (it.section != "insights" and it.confidence * 100 < self.min_conf.value()) or (
+            text and text not in it.label.lower() and text not in it.value.lower()
+            and not any(text in s.lower() for s in it.sources))
+        q.setHidden(bool(hide))
+
+    def _render_profile_item(self, it, switch: bool = True):
+        """Details for a merged profile item: every finding behind it, where each came from, and pivots."""
+        from panoptes.profile import SECTION_TITLES
+        self._detail_obj = it
+        if switch:
+            self.right_tabs.setCurrentWidget(self.details)
+        e = html.escape
+        urls = []
+        for f in it.findings[:8]:
+            urls += self._images_for(f)
+        images = self._image_html(list(dict.fromkeys(urls))[:6])
+        value = f'<a href="{e(it.url)}">{e(it.value)}</a>' if it.url else e(it.value)
+        pivots, seen = [], set()
+        for f in it.findings:
+            for p in f.pivots:
+                if p.key() not in seen:
+                    seen.add(p.key())
+                    pivots.append(f'<li><a href="panoptes://search?kind={quote(p.kind)}&value={quote(p.value)}">Search '
+                                  f'{e(p.kind)}: <b>{e(p.value)}</b></a></li>')
+        rows = "".join(
+            f"<tr><td style='color:{CATEGORY_COLORS.get(f.category, '#8b949e')}'>{e(f.category)}</td>"
+            f"<td>{e(f.title)}</td><td>{e(f.value[:160])}</td><td style='color:#8b949e'>{e(str(f.target))}</td>"
+            f"<td style='color:#8b949e'>{e(', '.join(sorted(f.sources)))}</td><td>{int(f.confidence * 100)}%</td></tr>"
+            for f in sorted(it.findings, key=lambda f: -f.confidence)[:60])
+        notes = [f.data.get("note") for f in it.findings if isinstance(f.data.get("note"), str)]
+        evidence = sorted({str(x) for f in it.findings for x in (f.data.get("corroborated_by") or [])})
+        conflicts = sorted({str(f.data["conflicts_with"]) for f in it.findings if f.data.get("conflicts_with")})
+        fact_rows = "".join(
+            f"<tr><td style='color:#8b949e'>{e(a)}</td><td>"
+            + (f"<a href='{e(b)}'>{e(b[:120])}</a>" if b.startswith("http") else e(b[:400])) + "</td></tr>"
+            for a, b in (getattr(it, "facts", None) or []))
+        facts = (f'<h4 style="color:{ACCENT}">What this profile says</h4><table cellpadding="3">{fact_rows}</table>'
+                 if fact_rows else "")
+        self.details.setHtml(f"""
+        <div style="font-family:{FONTS};color:#e6edf3">
+        <div style="color:{ACCENT};text-transform:uppercase;font-size:11px">Profile · {e(SECTION_TITLES.get(it.section, it.section))}</div>
+        <h2 style="margin:4px 0">{e(it.label)}</h2>
+        <p style="font-size:14px">{value}</p>
+        {f'<p>{images}</p>' if images else ''}
+        <table cellpadding="4">
+        <tr><td style="color:#8b949e">Status</td><td style="color:{STATUS_COLORS.get(it.status, '#e6edf3')}">{e(it.status)}</td></tr>
+        <tr><td style="color:#8b949e">Confidence</td><td>{int(it.confidence * 100)}%</td></tr>
+        <tr><td style="color:#8b949e">Sources</td><td>{e(', '.join(sorted(it.sources)))}</td></tr>
+        <tr><td style="color:#8b949e">Found via</td><td>{e(', '.join(sorted(it.targets)))}</td></tr>
+        {f'<tr><td style="color:#8b949e">Note</td><td>{e(it.note)}</td></tr>' if it.note else ''}
+        {f'<tr><td style="color:#8b949e">Corroborated by</td><td>{e("; ".join(evidence))}</td></tr>' if evidence else ''}
+        {f'<tr><td style="color:#f85149">Conflicts</td><td>{e("; ".join(conflicts))}</td></tr>' if conflicts else ''}
+        {f'<tr><td style="color:#8b949e">Notes</td><td>{e("; ".join(dict.fromkeys(notes)))}</td></tr>' if notes else ''}
+        </table>
+        {facts}
+        {f'<h4 style="color:{ACCENT}">Pivot from here</h4><ul>{"".join(pivots[:12])}</ul>' if pivots else ''}
+        <h4 style="color:#8b949e">{len(it.findings)} finding(s) behind this</h4>
+        <table cellpadding="3" style="font-size:12px">{rows}</table>
+        </div>""")
 
     def open_case(self):
         if self.worker and self.worker.isRunning():
@@ -865,8 +1301,11 @@ class MainWindow(QMainWindow):
             self.report = report
             self.meta = report.meta
             self.case_id, self.case_report = dlg.selected, report
-            self._render_overview(report)
-            self.graph.render_report(report)
+            from panoptes.profile import build_profile
+            profile = build_profile(report, final=True)
+            self._render_profile(profile)
+            self._render_dossier(profile)
+            self._show_graph(report, final=True)
             self.target.setText(" ; ".join(t.value for t in report.targets))
             self.status_label.setText(f"Opened case #{dlg.selected} · {len(report.findings)} findings")
 
@@ -914,7 +1353,7 @@ class MainWindow(QMainWindow):
             item.setFont(0, f)
             item.setForeground(0, QColor(ACCENT))
             item.setFirstColumnSpanned(False)
-            self.tree.addTopLevelItem(item)
+            self.tree.addTopLevelItem(item)      # after the Profile branch, which stays on top
             item.setExpanded(True)
             self.entity_items[key] = item
         return item
@@ -1013,6 +1452,22 @@ class MainWindow(QMainWindow):
         status.setText(f"error: {error}" if error else f"{count} findings")
         status.setForeground(QColor("#f85149" if error else "#3fb950" if count else "#8b949e"))
 
+    def _ask_captcha(self, engine: str, box: dict):
+        self._captcha_box = box
+        self.captcha_text.setText(f"{engine} wants a captcha to keep searching (skipped in 60 s) ")
+        self.captcha_bar.show()
+        QTimer.singleShot(60_000, lambda b=box: self._answer_captcha(False, b))
+
+    def _answer_captcha(self, yes: bool, box: dict | None = None):
+        box = box or self._captcha_box
+        if box is None or box["event"].is_set():
+            return
+        box["answer"] = yes
+        box["event"].set()
+        if box is self._captcha_box:
+            self.captcha_bar.hide()
+            self._captcha_box = None
+
     def _on_log(self, level: str, message: str):
         if level == "debug":
             return
@@ -1021,6 +1476,9 @@ class MainWindow(QMainWindow):
 
     # ---- results interaction
     def _apply_filter(self):
+        for items in self.profile_qitems.values():
+            for q in items.values():
+                self._filter_profile_item(q)
         for item in self.finding_items.values():
             self._filter_item(item)
         for cat in self.category_items.values():
@@ -1028,6 +1486,8 @@ class MainWindow(QMainWindow):
 
     def _filter_item(self, item: QTreeWidgetItem):
         f: Finding = item.data(0, ROLE_FINDING)
+        if f is None:
+            return
         text = self.filter.text().strip().lower()
         hide = f.confidence * 100 < self.min_conf.value() or (
             text and text not in f.title.lower() and text not in f.value.lower()
@@ -1036,10 +1496,12 @@ class MainWindow(QMainWindow):
 
     def _selected_finding(self) -> Finding | None:
         items = self.tree.selectedItems()
-        return items[0].data(0, ROLE_FINDING) if items else None
+        f = items[0].data(0, ROLE_FINDING) if items else None
+        return f if isinstance(f, Finding) else None
 
     def _graph_selected(self, obj):
         if isinstance(obj, Finding):
+            self._dossier_live = False
             item = self.finding_items.get(obj.key())
             if item:
                 self.tree.blockSignals(True)
@@ -1099,15 +1561,29 @@ class MainWindow(QMainWindow):
         reply.deleteLater()
         if isinstance(self._detail_obj, Finding) and u in self._images_for(self._detail_obj):
             self._render_details(self._detail_obj, switch=False)
+        elif hasattr(self._detail_obj, "findings") and any(u in self._images_for(f) for f in self._detail_obj.findings[:8]):
+            self._render_profile_item(self._detail_obj, switch=False)
 
     def _show_details(self):
+        items = self.tree.selectedItems()
+        pitem = items[0].data(0, ROLE_PROFILE) if items else None
+        if pitem is not None:
+            if hasattr(pitem, "value"):
+                self._dossier_live = False
+                self._render_profile_item(pitem)
+            elif self.last_profile is not None:          # the Profile root or a section: show the dossier
+                self._dossier_live = True
+                self._render_dossier(self.last_profile)
+                self.right_tabs.setCurrentWidget(self.overview)
+            return
         f = self._selected_finding()
         if not f:
-            items = self.tree.selectedItems()
             if items and items[0].parent() is None and self.report:
+                self._dossier_live = True
                 self._render_overview(self.report)
                 self.right_tabs.setCurrentWidget(self.overview)
             return
+        self._dossier_live = False
         self._render_details(f)
 
     def _render_details(self, f: Finding, switch: bool = True):
@@ -1122,7 +1598,7 @@ class MainWindow(QMainWindow):
             f'<b>{e(p.value)}</b></a></li>' for p in f.pivots)
         data = json.dumps(f.data, indent=2, ensure_ascii=False, default=str) if f.data else ""
         self.details.setHtml(f"""
-        <div style="font-family:Segoe UI;color:#e6edf3">
+        <div style="font-family:{FONTS};color:#e6edf3">
         <div style="color:{CATEGORY_COLORS.get(f.category, ACCENT)};text-transform:uppercase;font-size:11px">{e(f.category)}</div>
         <h2 style="margin:4px 0">{e(f.title)}</h2>
         <p style="font-size:14px;word-wrap:break-word">{value}</p>
@@ -1138,31 +1614,57 @@ class MainWindow(QMainWindow):
 
     def _welcome_html(self) -> str:
         cats = "".join(f"<li><b>{k}</b> - {', '.join(s.name for s in SOURCES if k in s.kinds)}</li>" for k in KINDS)
-        return f"""<div style="font-family:Segoe UI;color:#e6edf3">
+        return f"""<div style="font-family:{FONTS};color:#e6edf3">
         <h2 style="color:{ACCENT}">◉ The all-seeing eye</h2>
         <p>Type anything - a username, email, phone, domain, IP, crypto wallet, profile URL, file path or a full name.
         For a deep dive, use <b>Full investigation…</b> and fill in everything you know.
         Panoptes detects what it is, runs every relevant source at once, merges duplicates, and follows
         what it discovers (emails → accounts → domains → IPs) up to the chosen depth.</p>
         <h4 style="color:#8b949e">Sources by target type</h4><ul>{cats}</ul>
+        {self._key_hint()}
         <p style="color:#8b949e">Double-click a result to open it · right-click to pivot or copy.</p></div>"""
 
+    def _key_hint(self) -> str:
+        from panoptes import browser
+        from panoptes.search import has_key
+        cfg = Config.load()
+        if has_key(cfg):
+            return ""
+        if browser.available(cfg):
+            return (f"<p style='border-left:3px solid {ACCENT};padding-left:8px'><b>Local search is on:</b> web and "
+                    "social-profile searches run through the browser on this computer - no API key or monthly limit. "
+                    "A burner Facebook / LinkedIn login (Tools ▸ Settings ▸ Logins &amp; sessions) adds people search "
+                    "by name.</p>")
+        return (f"<p style='border-left:3px solid {ACCENT};padding-left:8px'><b>Tip:</b> search engines block automated "
+                "queries. Install Chrome, Edge or Brave so Panoptes can search through a local browser (no key, no "
+                "monthly limit), or add a free <b>Brave Search</b> key (Tools ▸ Settings ▸ API keys).</p>")
+
     def _open_item(self, item: QTreeWidgetItem, _col: int):
-        f = item.data(0, ROLE_FINDING)
-        if f and f.url:
+        f = item.data(0, ROLE_FINDING) or item.data(0, ROLE_PROFILE)
+        if getattr(f, "url", None):
             QDesktopServices.openUrl(QUrl(f.url))
 
     def _tree_menu(self, pos):
         item = self.tree.itemAt(pos)
-        f: Finding | None = item.data(0, ROLE_FINDING) if item else None
-        if not f:
+        f = item.data(0, ROLE_FINDING) if item else None
+        pitem = item.data(0, ROLE_PROFILE) if item else None
+        if f is None and hasattr(pitem, "findings"):
+            f = pitem                         # a profile item acts like a finding with merged pivots
+        if f is None:
             return
         menu = QMenu(self)
         if f.url:
             menu.addAction("Open in browser", lambda: QDesktopServices.openUrl(QUrl(f.url)))
         menu.addAction("Copy value", lambda: QGuiApplication.clipboard().setText(f.value))
         from panoptes.sources import sources_for
-        targets = list(f.pivots) or [parse_target(f.value)]
+        if f is pitem:
+            pivs = list(dict.fromkeys(p for x in pitem.findings for p in x.pivots))
+        else:
+            pivs = list(f.pivots)
+        try:
+            targets = pivs or [parse_target(f.value)]
+        except ValueError:
+            targets = []
         for p in targets[:4]:
             menu.addAction(f"Search {p.kind}: {p.value[:40]} (add to this case)", lambda p=p: self.extend_case([p]))
             sub = menu.addMenu(f"Run transform on {p.value[:30]}")
@@ -1190,7 +1692,8 @@ class MainWindow(QMainWindow):
         self.bridge = Bridge()
         for sig, slot in ((self.bridge.entity, self._on_entity), (self.bridge.finding, self._on_finding),
                           (self.bridge.progress, self._on_progress), (self.bridge.source_start, self._on_source_start),
-                          (self.bridge.source_done, self._on_source_done), (self.bridge.log, self._on_log)):
+                          (self.bridge.source_done, self._on_source_done), (self.bridge.log, self._on_log),
+                          (self.bridge.snapshot, self._on_snapshot)):
             sig.connect(slot)
         label = f"transform {', '.join(only)}" if only else "manual pivot"
         self.worker = SearchWorker(entities, options, self.bridge, report=self.report, via=f"{label} → {label}")
@@ -1264,14 +1767,10 @@ class MainWindow(QMainWindow):
 def main(targets: list[str] | None = None):
     if targets is None:
         targets = sys.argv[1:]
-    if sys.platform == "win32":
-        try:
-            import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("panoptes.osint")
-        except Exception:
-            pass
+    from panoptes.gui import osintegration
+    osintegration.set_process_app_id()          # before any window: the taskbar groups by this id
     app = QApplication.instance() or QApplication(sys.argv)
-    app.setApplicationName("Panoptes")
+    osintegration.integrate(app)
     app.setStyle("Fusion")
     pal = QPalette()
     for role, color in ((QPalette.Window, "#0d1117"), (QPalette.Base, "#161b22"), (QPalette.Text, "#e6edf3"),
@@ -1281,8 +1780,8 @@ def main(targets: list[str] | None = None):
         pal.setColor(role, QColor(color))
     app.setPalette(pal)
     app.setStyleSheet(STYLE)
-    app.setWindowIcon(eye_icon())
     win = MainWindow()
+    osintegration.integrate_window(win)         # taskbar icon + identity before the button appears
     win.show()
     if targets:
         win.target.setText(" ; ".join(targets))

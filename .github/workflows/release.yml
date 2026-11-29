@@ -12,7 +12,7 @@ jobs:
   bundle:
     strategy:
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-15, macos-15-intel]   # Apple Silicon and Intel Macs
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -39,9 +39,15 @@ jobs:
           mkdir smoke && tar xzf dist/Panoptes-linux-x64.tar.gz -C smoke
           ./smoke/panoptes/panoptes version
           QT_QPA_PLATFORM=offscreen ./smoke/panoptes/runtime/bin/python3 -c "import PySide6.QtWidgets, panoptes.gui.app; print('gui imports ok')"
+      - name: Smoke test (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          ./dist/Panoptes.app/Contents/MacOS/panoptes-cli version
+          QT_QPA_PLATFORM=offscreen ./dist/Panoptes.app/Contents/Resources/runtime/bin/python3 -c "import PySide6.QtWidgets, panoptes.gui.app; print('gui imports ok')"
+          rm -rf dist/Panoptes.app
       - uses: actions/upload-artifact@v5
         with:
-          name: bundle-${{ runner.os }}
+          name: bundle-${{ matrix.os }}
           path: dist/Panoptes-*
           compression-level: 0
 

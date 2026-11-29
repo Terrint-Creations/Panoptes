@@ -32,7 +32,14 @@ def _tor_exe() -> str | None:
     bundled = TOR_DIR / "tor" / ("tor.exe" if sys.platform == "win32" else "tor")
     if bundled.exists():
         return str(bundled)
-    return shutil.which("tor")
+    found = shutil.which("tor")
+    if found or sys.platform != "darwin":
+        return found
+    # Apps started from Finder don't get Homebrew's PATH.
+    for cand in ("/opt/homebrew/bin/tor", "/usr/local/bin/tor", "/opt/local/bin/tor"):
+        if __import__("os").path.exists(cand):
+            return cand
+    return None
 
 
 def _port_open(port: int) -> bool:
@@ -45,8 +52,9 @@ async def _install(client: httpx.AsyncClient, log) -> bool:
     if _tor_exe():
         return True
     if sys.platform != "win32":
-        log("tor: install Tor with your package manager (e.g. sudo apt install tor, sudo dnf install tor, "
-            "sudo pacman -S tor) to enable dark-web lookups", "warning")
+        how = ("brew install tor" if sys.platform == "darwin" else
+               "sudo apt install tor, sudo dnf install tor or sudo pacman -S tor")
+        log(f"tor: install Tor ({how}) or run Tor Browser to enable dark-web lookups", "warning")
         return False
     base = "https://dist.torproject.org/torbrowser/"
     try:
