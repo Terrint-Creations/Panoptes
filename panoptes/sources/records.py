@@ -71,6 +71,7 @@ def _place_boost(ctx: Context, *places) -> float:
 
 
 class SexOffenderRegistrySource(Source):
+    country = "US"           # only covers this country's records
     name = "sex-offender-registries"
     kinds = ("name",)
     description = "US National Sex Offender Public Website (all states) + state registries; name matches with locations"
@@ -109,6 +110,7 @@ class SexOffenderRegistrySource(Source):
 
 
 class USRecordsSource(Source):
+    country = "US"           # only covers this country's records
     name = "us-records"
     kinds = ("name",)
     description = ("US federal records: Bureau of Prisons inmates, NPI healthcare providers (addresses), FINRA/SEC "
@@ -226,6 +228,7 @@ class OffshoreLeaksSource(Source):
 
 
 class USASpendingSource(Source):
+    country = "US"           # only covers this country's records
     name = "usaspending"
     kinds = ("company",)
     description = "USAspending.gov: US federal contract and grant recipients"

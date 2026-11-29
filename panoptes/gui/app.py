@@ -117,10 +117,10 @@ class Bridge(QObject, Events):
     captcha = Signal(str, object)
     wants_snapshots = True
 
-    def ask_captcha(self, engine, timeout):
+    def ask_captcha(self, engine, timeout, ws_url=None, target=None):
         """Worker thread: ask in the app's status bar, wait for the click (or the timeout = skip)."""
         import threading
-        box = {"event": threading.Event(), "answer": False}
+        box = {"event": threading.Event(), "answer": False, "target": target}
         self.captcha.emit(engine, box)
         box["event"].wait(timeout)
         return bool(box["answer"])
@@ -241,6 +241,134 @@ def _browser_status() -> str:
             "set browser_path.</span>")
 
 
+class ComponentWorker(QThread):
+    progress = Signal(object, str)
+    done = Signal(str)                      # "" on success, else the error
+
+    def __init__(self, key: str):
+        super().__init__()
+        import threading
+        self.key = key
+        self.cancel = threading.Event()
+
+    def run(self):
+        from panoptes import components
+        try:
+            components.get(self.key).install(lambda f, m: self.progress.emit(f, m), self.cancel)
+            self.done.emit("")
+        except components.Cancelled:
+            self.done.emit("cancelled")
+        except Exception as exc:
+            self.done.emit(f"{exc.__class__.__name__}: {exc}"[:400])
+
+
+class ComponentsPage(QWidget):
+    """Download, compress and remove the large optional parts of Panoptes."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QProgressBar
+        from panoptes import components
+        self.rows: dict[str, dict] = {}
+        self.worker: ComponentWorker | None = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 18, 10)
+        note = QLabel("Large add-ons are downloaded only if you want them. Their files are kept compressed by the "
+                      "operating system and read straight from the compressed copy when Panoptes needs them - "
+                      "nothing is unpacked, and nothing runs until it's used. Remove them at any time.")
+        note.setWordWrap(True)
+        note.setObjectName("muted")
+        lay.addWidget(note)
+        for key, comp in components.COMPONENTS.items():
+            box = QWidget()
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(0, 12, 0, 6)
+            head = QHBoxLayout()
+            head.addWidget(QLabel(f"<b>{html.escape(comp.title)}</b>"))
+            head.addStretch(1)
+            install, remove = QPushButton("Install"), QPushButton("Remove")
+            head.addWidget(install)
+            head.addWidget(remove)
+            bl.addLayout(head)
+            state = QLabel()
+            state.setWordWrap(True)
+            bl.addWidget(state)
+            desc = QLabel(f"<span style='color:#8b949e'>{html.escape(comp.description)} "
+                          f"({html.escape(comp.size_hint)})</span>")
+            desc.setWordWrap(True)
+            bl.addWidget(desc)
+            bar = QProgressBar()
+            bar.hide()
+            msg = QLabel()
+            msg.setObjectName("muted")
+            msg.setWordWrap(True)
+            bl.addWidget(bar)
+            bl.addWidget(msg)
+            lay.addWidget(box)
+            install.clicked.connect(lambda _c=False, k=key: self.install(k))
+            remove.clicked.connect(lambda _c=False, k=key: self.remove(k))
+            self.rows[key] = {"state": state, "install": install, "remove": remove, "bar": bar, "msg": msg}
+            self.refresh(key)
+        lay.addStretch(1)
+
+    def refresh(self, key: str):
+        from panoptes import components
+        r, st = self.rows[key], components.get(key).status()
+        if st.installed:
+            saved = f", compressed from {components.human(st.size)}" if st.compressed else ""
+            r["state"].setText(f"<span style='color:#3fb950'>● installed {html.escape(st.version)} · "
+                               f"{components.human(st.on_disk)} on disk{saved}</span>")
+            r["install"].setText("Update")
+        else:
+            r["state"].setText("<span style='color:#6e7681'>○ not installed</span>")
+            r["install"].setText("Install")
+        r["remove"].setEnabled(st.installed)
+
+    def install(self, key: str):
+        r = self.rows[key]
+        if self.worker is not None:                     # the button doubles as "Cancel" while running
+            if self.worker.key == key:
+                self.worker.cancel.set()
+            return
+        self.worker = ComponentWorker(key)
+        r["bar"].show()
+        r["bar"].setRange(0, 0)
+        r["install"].setText("Cancel")
+        r["remove"].setEnabled(False)
+
+        def progress(frac, text):
+            if frac is None:
+                r["bar"].setRange(0, 0)
+            else:
+                r["bar"].setRange(0, 1000)
+                r["bar"].setValue(int(frac * 1000))
+            r["msg"].setText(text)
+
+        def done(err):
+            r["bar"].hide()
+            r["msg"].setText("Done." if not err else ("Cancelled." if err == "cancelled" else f"Failed: {err}"))
+            self.worker = None
+            self.refresh(key)
+
+        self.worker.progress.connect(progress)
+        self.worker.done.connect(done)
+        self.worker.start()
+
+    def remove(self, key: str):
+        from panoptes import components
+        comp = components.get(key)
+        if QMessageBox.question(self, "Panoptes", f"Remove {comp.title} from this computer?") != QMessageBox.Yes:
+            return
+        if key == "browser":
+            win = self.window().parent()
+            if hasattr(win, "browser_tab"):
+                win.browser_tab.shutdown()          # it can't be deleted while it runs
+        comp.remove()
+        self.rows[key]["msg"].setText("Removed." if not comp.installed() else "Couldn't remove everything - "
+                                      "close anything still using it and try again.")
+        self.refresh(key)
+
+
 class SettingsDialog(QDialog):
     """API keys, account logins/sessions and network settings - grouped, each with how to get it.
 
@@ -345,6 +473,7 @@ class SettingsDialog(QDialog):
                                              tab_index)
             page_lay.addStretch(1)
             self.tabs.addTab(scrollable(page), group.replace("&", "&&"))
+        self.tabs.addTab(scrollable(ComponentsPage(self)), "Components")
         lay.addWidget(self.tabs, 1)
         env = QLabel("Environment variables named PANOPTES_<KEY> override these values.")
         env.setObjectName("muted")
@@ -598,6 +727,7 @@ def _dur(sec: float) -> str:
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
+        self._started_at = time.time()      # to notice when Panoptes is updated while this window is open
         self.setWindowTitle("Panoptes")
         from panoptes.gui.osintegration import app_icon
         self.setWindowIcon(app_icon())
@@ -657,6 +787,14 @@ class MainWindow(QMainWindow):
         self.right_tabs.addTab(self.overview, "Overview")
         self.right_tabs.addTab(self.details, "Details")
         self.right_tabs.addTab(self.graph, "Graph")
+        from panoptes.gui.browser_tab import BrowserTab
+        self.browser_tab = BrowserTab()
+        self.browser_tab.want_components.connect(lambda: self.open_settings("Components"))
+        self.right_tabs.addTab(self.browser_tab, "Browser")
+        self.browser_tab.title_changed.connect(
+            lambda t: self.right_tabs.setTabText(self.right_tabs.indexOf(self.browser_tab),
+                                                 f"Browser · {t[:28]}" if t else "Browser"))
+        self.graph.open_url.connect(self.open_url)
         self.right_tabs.currentChanged.connect(self._tab_changed)
         hsplit.addWidget(self.right_tabs)
         hsplit.setSizes([900, 520])
@@ -702,7 +840,8 @@ class MainWindow(QMainWindow):
         m.addAction("Quit", self.close)
         t = mb.addMenu("&Tools")
         t.addAction("Update site databases", self.update_databases)
-        t.addAction("Settings - keys, logins & network…", lambda: SettingsDialog(self).exec() and self._refresh_sources())
+        t.addAction("Settings - keys, logins & network…", lambda: self.open_settings())
+        t.addAction("Components - Panoptes browser, GeoCLIP…", lambda: self.open_settings("Components"))
         t.addSeparator()
         t.addAction("Open log folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(LOG_FILE.parent))))
         h = mb.addMenu("&Help")
@@ -894,9 +1033,32 @@ class MainWindow(QMainWindow):
                 act.setText(s.name if ok else f"{s.name}  ({why})")
 
     # ---- search lifecycle
+    def _code_changed(self) -> bool:
+        """Panoptes' files changed after this window opened (an update, an edit): the running app is older."""
+        from pathlib import Path
+        import panoptes
+        started = getattr(self, "_started_at", None)
+        if started is None:
+            return False
+        root = Path(panoptes.__file__).parent
+        try:
+            return any(p.stat().st_mtime > started for p in root.rglob("*.py"))
+        except OSError:
+            return False
+
     def start_search(self):
         if self.worker and self.worker.isRunning():
             return
+        if self._code_changed() and not getattr(self, "_told_stale", False):
+            self._told_stale = True
+            if QMessageBox.question(self, "Panoptes was updated",
+                                    "Panoptes was updated after this window was opened, so this window is still "
+                                    "running the older version.\n\nRestart Panoptes now to use the new one?") \
+                    == QMessageBox.Yes:
+                import subprocess
+                subprocess.Popen([sys.executable, "-m", "panoptes.gui", *[t for t in [self.target.text()] if t]])
+                self.close()
+                return
         raw = [t.strip() for t in self.target.text().split(";") if t.strip()]
         if not raw:
             self.target.setFocus()
@@ -906,13 +1068,30 @@ class MainWindow(QMainWindow):
             kind = self.kind.currentText()
             targets = [e for t in raw for e in (parse_all(t) if kind == "all" else [parse_target(t, kind)])]
         except ValueError as exc:
-            QMessageBox.warning(self, "Panoptes", str(exc))
+            fix = self._input_problem(exc)
+            if fix:
+                bad = str(exc).split("'")[1] if "'" in str(exc) else ""
+                self.target.setText(self.target.text().replace(bad, fix) if bad else fix)
+                self.start_search()
             return
         options = SearchOptions(depth=self.depth.value(), scope=self.scope.currentText(), nsfw=self.nsfw.isChecked(),
                                 verify=self.verify.isChecked(), include_disputed=self.disputed.isChecked())
         for key, act in self.cap_actions.items():
             setattr(options, key, act.isChecked())
         self.launch(targets, options, {})
+
+    def _input_problem(self, exc: Exception) -> str | None:
+        """Say what's wrong with the input - never search something broken as if it were a username - and offer
+        what was probably meant. Returns the chosen correction, if any."""
+        ideas = getattr(exc, "suggestions", None) or []
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Warning)
+        box.setWindowTitle("Panoptes - check the input")
+        box.setText(str(exc) + ("\n\nDid you mean one of these?" if ideas else ""))
+        buttons = {box.addButton(idea, QMessageBox.AcceptRole): idea for idea in ideas[:3]}
+        box.addButton("Cancel", QMessageBox.RejectRole)
+        box.exec()
+        return buttons.get(box.clickedButton())
 
     def open_investigation(self):
         if self.worker and self.worker.isRunning():
@@ -1097,6 +1276,7 @@ class MainWindow(QMainWindow):
 
     def _tab_changed(self, _i):
         w = self.right_tabs.currentWidget()
+        self.browser_tab.visibility(w is self.browser_tab)
         if w is self.graph and self._graph_dirty is not None:
             self.graph.render_report(self._graph_dirty, keep_layout=True)
             self._graph_dirty = None
@@ -1462,6 +1642,9 @@ class MainWindow(QMainWindow):
         box = box or self._captcha_box
         if box is None or box["event"].is_set():
             return
+        if yes and box.get("target"):
+            self.right_tabs.setCurrentWidget(self.browser_tab)       # solve it right here, no window pops up
+            self.browser_tab.show_target(box["target"])
         box["answer"] = yes
         box["event"].set()
         if box is self._captcha_box:
@@ -1636,13 +1819,38 @@ class MainWindow(QMainWindow):
                     "A burner Facebook / LinkedIn login (Tools ▸ Settings ▸ Logins &amp; sessions) adds people search "
                     "by name.</p>")
         return (f"<p style='border-left:3px solid {ACCENT};padding-left:8px'><b>Tip:</b> search engines block automated "
-                "queries. Install Chrome, Edge or Brave so Panoptes can search through a local browser (no key, no "
-                "monthly limit), or add a free <b>Brave Search</b> key (Tools ▸ Settings ▸ API keys).</p>")
+                "queries. Get the <b>Panoptes browser</b> (Tools ▸ Components, about 200 MB) so Panoptes can search "
+                "the web itself - no key, no monthly limit - or add a free <b>Brave Search</b> key "
+                "(Tools ▸ Settings ▸ API keys).</p>")
 
     def _open_item(self, item: QTreeWidgetItem, _col: int):
         f = item.data(0, ROLE_FINDING) or item.data(0, ROLE_PROFILE)
-        if getattr(f, "url", None):
-            QDesktopServices.openUrl(QUrl(f.url))
+        url = getattr(f, "url", None)
+        # an account card's fact row (avatar, website...) opens its own link
+        is_fact = item.parent() is not None and item.parent().data(0, ROLE_PROFILE) is f
+        if is_fact and item.text(1).startswith("http"):
+            url = item.text(1)
+        if url:
+            self.open_url(url)
+
+    def open_url(self, url: str, where: str = ""):
+        """Open a link: in Panoptes' Browser tab or the default browser, as Settings says (or as asked)."""
+        from panoptes.config import Config
+        where = where or (Config.load().get("open_links") or "panoptes")
+        if where == "panoptes" and url.startswith(("http://", "https://")):
+            self.right_tabs.setCurrentWidget(self.browser_tab)
+            self.browser_tab.open(url)
+        else:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def open_settings(self, tab: str | None = None):
+        dlg = SettingsDialog(self)
+        if tab:
+            for i in range(dlg.tabs.count()):
+                if dlg.tabs.tabText(i).replace("&&", "&") == tab:
+                    dlg.tabs.setCurrentIndex(i)
+        if dlg.exec():
+            self._refresh_sources()
 
     def _tree_menu(self, pos):
         item = self.tree.itemAt(pos)
@@ -1654,7 +1862,9 @@ class MainWindow(QMainWindow):
             return
         menu = QMenu(self)
         if f.url:
-            menu.addAction("Open in browser", lambda: QDesktopServices.openUrl(QUrl(f.url)))
+            menu.addAction("Open in Panoptes browser", lambda: self.open_url(f.url, "panoptes"))
+            menu.addAction("Open in your default browser", lambda: self.open_url(f.url, "system"))
+            menu.addAction("Copy link", lambda: QGuiApplication.clipboard().setText(f.url))
         menu.addAction("Copy value", lambda: QGuiApplication.clipboard().setText(f.value))
         from panoptes.sources import sources_for
         if f is pitem:
@@ -1710,7 +1920,7 @@ class MainWindow(QMainWindow):
             q = parse_qs(urlparse(url.toString()).query)
             self.extend_case([Entity(q["kind"][0], q["value"][0])])
         else:
-            QDesktopServices.openUrl(url)
+            self.open_url(url.toString())
 
     def _search_entity(self, entity: Entity):
         if self.worker and self.worker.isRunning():
@@ -1761,6 +1971,7 @@ class MainWindow(QMainWindow):
         if self.worker and self.worker.isRunning():
             self.worker.stop()
             self.worker.wait(5000)
+        self.browser_tab.shutdown()
         super().closeEvent(event)
 
 

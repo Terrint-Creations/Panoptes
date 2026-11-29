@@ -34,10 +34,15 @@ from panoptes.sources.imageanalysis import (AIVisionSource, ImageLocationVerdict
 from panoptes.sources.people import (DevRegistriesSource, NameDirectorySource, ProfileHistorySource, ReverseIPSource,
                                      WikidataSource)
 from panoptes.sources.profiles import PlatformIntelSource
-from panoptes.sources.social_direct import (EmailIdentitySource, FacebookSource, GamingSource, LinkedInSource,
+from panoptes.sources.social_direct import (SocialPageReaderSource, EmailIdentitySource, FacebookSource, GamingSource, LinkedInSource,
                                             SocialDiscoverySource, SteamSource)
 from panoptes.sources.synthesis import AliasSource, LocationSynthesisSource
 from panoptes.sources.more import FediverseSource, ProtonSource
+from panoptes.sources.sitereader import SiteReaderSource
+from panoptes.sources.registries import (CodeSearchSource, DenmarkRegistrySource, FinlandRegistrySource,
+                                         FranceRegistrySource, IcelandRegistrySource, NorwayRegistrySource)
+from panoptes.sources.whitepages import WhitePagesSource
+from panoptes.sources.peoplesearch import USPeopleSource
 from panoptes.sources.leakdb import (CombUsernameSource, DeHashedSource, IntelXSource, LeakCheckProSource,
                                      SnusbaseSource)
 from panoptes.sources.social_login import FacebookSearchSource, InstagramSearchSource, LinkedInSearchSource
@@ -59,12 +64,15 @@ SOURCES: list[Source] = [
     DeHashedSource(), SnusbaseSource(), LeakCheckProSource(), IntelXSource(),
     # phone / name
     PhoneInfoSource(), PhoneRegistrationSource(), NumverifySource(), PhoneLeadsSource(), NameUsernamesSource(),
-    NameLeadsSource(), NameDirectorySource(), WikidataSource(),
+    NameLeadsSource(), NameDirectorySource(), WikidataSource(), WhitePagesSource(), USPeopleSource(), SocialPageReaderSource(),
     # companies & people networks
     SexOffenderRegistrySource(), USRecordsSource(), OffshoreLeaksSource(), USASpendingSource(),
     GLEIFSource(), OpenCorporatesSource(), CompaniesHouseSource(), EDGARSource(), LittleSisSource(), OpenSanctionsSource(),
+    IcelandRegistrySource(), NorwayRegistrySource(), DenmarkRegistrySource(), FinlandRegistrySource(),
+    FranceRegistrySource(), CodeSearchSource(),
     # domain
     DNSSource(), RDAPDomainSource(), SubdomainSource(), DNSBruteSource(), TLSCertificateSource(), WebsiteSource(),
+    SiteReaderSource(),
     HarvesterSource(), HistoricalURLSource(), LookalikeSource(), DomainReputationSource(), WaybackSource(),
     # ip
     GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), ReverseDNSSource(), ReverseIPSource(),

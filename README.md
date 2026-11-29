@@ -92,6 +92,10 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **File & image metadata** | ExifTool-style EXIF/GPS, PDF/Office authors, hashes; full `exiftool` dump if installed |
 | **GEOINT** | GEOINT toolkits / Geo-Sleuth / SunCalc: geocoding, nearby landmarks, time zone, elevation, sun position & shadows, historical weather at a photo's capture time, satellite/street-level links, WiGLE Wi-Fi geolocation |
 | **Companies & power networks** | OpenCorporates, GLEIF, SEC EDGAR, UK Companies House (officers + appointments), OpenSanctions, LittleSis (the data behind **Oligrapher**) |
+| **National company registers** (original) | Iceland, Norway, Denmark, Finland and France, free: address, founding date, website, board, managers and beneficial owners (birth month, share). The subject's own roles are picked out; France also lists every company a person runs |
+| **Phone directories** (original) | Iceland, Norway, Sweden, Denmark, Finland, Germany and Canada, by name or by number: listed numbers, street address, title, email |
+| **US people search** | Reverse email and phone lookups, and names of US subjects: aliases, birth month, addresses, relatives (ThatsThem, in the local browser) |
+| **Code search** | Where an email or uncommon handle appears in public code (grep.app); `Name <email>` lines become name leads |
 | **Domains** | Amass/Subfinder (8 passive datasets + brute force + AXFR + resolution), theHarvester/Photon/Metagoofil crawling + document metadata, gau historical URLs, dnstwist lookalikes, TLS, tracking IDs, Shodan favicon hash |
 | **IPs** | 3-provider geolocation vote, RDAP, Shodan InternetDB, reverse DNS, Tor / GreyNoise / DNSBL / RIPEstat |
 | **Dark web** | OnionScan-style .onion audits through Tor (status pages, open dirs, clearnet leaks, tracking IDs, wallets) + Ahmia index search |
@@ -99,6 +103,8 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **Crypto** | Bitcoin & Ethereum wallet activity |
 | **Facebook, LinkedIn, Instagram without login** (original) | Public profile pages read like a browser would: real name, Facebook user ID, LinkedIn city / job / employer / school / About, Instagram name and counts. Full names are tried as the usual vanity URLs and kept only on an exact name match |
 | **Steam & gaming** (original) | Steam community search by persona or real name (real name, location); FACEIT (country, time zone, linked Steam), speedrun.com, Epic Games via Fortnite-API key |
+| **Panoptes browser & Browser tab** (original) | An optional Chromium that only Panoptes uses: searches, bot walls and captchas, shown inside the app (clicks and typing pass through). Links open there, or right-click for your own browser |
+| **Components** (original) | Download, compress and remove large add-ons (the Panoptes browser, GeoCLIP offline photo geolocation) from Settings or `panoptes components` |
 | **Local search** (original) | Searches the web through the Chrome / Edge / Brave already on your computer: no API key, no monthly limit, several engines in parallel tabs. Uses some CPU and memory instead of quota |
 | **Social discovery** (original) | Search engines restricted to social networks find the profiles that show a name, handle or email: one query per platform with local search or a key, three grouped queries otherwise |
 | **People search with a burner login** | Facebook and LinkedIn people search (in the local browser) and Instagram user search find a person by name, with city, employer, school and headline |

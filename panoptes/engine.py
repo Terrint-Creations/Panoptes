@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import logging.handlers
 import time
 from dataclasses import dataclass
@@ -22,6 +23,7 @@ GUESS_SOURCES = ("Alias", "alt on", "Username candidate", "Likely email", "Domai
                  "Frequently mentions", "Tagged / mentioned", "Network:", "@handle in image", "name match",
                  "Co-hosted domain", "Close associate", "Leaked ", "using this handle")
 LOG_FILE = DATA_DIR / "logs" / "panoptes.log"
+EARLY_PIVOT = 0.85        # leads this strong are followed while their entity is still being searched
 
 
 def file_logger() -> logging.Logger:
@@ -56,10 +58,11 @@ class Events:
     def on_log(self, level: str, message: str) -> None: ...
     def on_snapshot(self, snapshot: Snapshot) -> None: ...
 
-    def ask_captcha(self, engine: str, timeout: float) -> bool | None:
-        """A search engine wants a captcha. True: show the browser so the person can solve it; False: skip it.
-        None (the default, e.g. the terminal): no way to ask - the browser window is shown straight away.
-        Called from a worker thread; may block up to `timeout` seconds."""
+    def ask_captcha(self, engine: str, timeout: float, ws_url: str | None = None,
+                    target: str | None = None) -> bool | None:
+        """A search engine wants a captcha. True: the app shows that browser tab (`target` on the browser at
+        `ws_url`) for the person to solve; False: skip it. None (the default, e.g. the terminal): no way to ask -
+        the browser window is shown straight away. Called from a worker thread; may block up to `timeout` s."""
         return None
 
 
@@ -74,8 +77,8 @@ class _Logged(Events):
     def on_snapshot(self, snapshot):
         self.inner.on_snapshot(snapshot)
 
-    def ask_captcha(self, engine, timeout):
-        return self.inner.ask_captcha(engine, timeout)
+    def ask_captcha(self, engine, timeout, ws_url=None, target=None):
+        return self.inner.ask_captcha(engine, timeout, ws_url, target)
 
     def on_entity(self, entity, depth, via):
         self.log.info("entity %s depth=%s via=%s", entity, depth, via)
@@ -274,6 +277,9 @@ class Engine:
         if used:
             via = "the local browser" if st.get("local") else "a search API" if st.get("keyed") else "free search engines"
             lines.append(f"Web search: {sum(used.values())} queries through {via} ({', '.join(sorted(used))}).")
+        if st.get("cached"):
+            lines.append(f"{st['cached']} search(es) answered from the last few days' results, without asking an "
+                         "engine again.")
         if st.get("blocked"):
             lines.append(f"Engines that asked for a captcha or blocked queries: {', '.join(st['blocked'])}.")
         walls = len(ctx.shared.get("walled-probes", ()))
@@ -370,27 +376,50 @@ class Engine:
             if t.key() not in seen:       # 'Jose Garcia' and 'José García' are one search, not two
                 seen.add(t.key())
                 launch(t, 0, via)
+        def early() -> None:
+            """Strong leads (85%+) of entities still being searched start right away: a slow source on the email
+            (a search engine waiting on a captcha) must not hold back the name, handle and domain it revealed."""
+            busy: dict[int, set] = {}
+            for e, d in running.values():
+                busy.setdefault(d, set()).add(e.key())
+            for depth, keys in busy.items():
+                room = self.options.max_entities_per_level - launched.get(depth + 1, 0)
+                if depth >= self.options.depth or room <= 0:
+                    continue
+                for ent, why in self._next_level(report, depth, only=keys, limit=room, min_conf=EARLY_PIVOT):
+                    self.knowledge.add_entity(ent, confidence=report.meta.get("trust", {}).get(str(ent), 0.7))
+                    launch(ent, depth + 1, why)
+
+        ticks = 0
         try:
             while running:
-                done, _ = await asyncio.wait(list(running), return_when=asyncio.FIRST_COMPLETED)
+                done, _ = await asyncio.wait(list(running), timeout=3, return_when=asyncio.FIRST_COMPLETED)
                 for fut in done:
                     ent, depth = running.pop(fut)
                     fut.result()
                     finished.setdefault(depth, set()).add(ent.key())
+                if not done:
+                    ticks += 1
+                    if ticks % 3 == 0:
+                        # cross-checks mid-search too: a fuller name on the subject's account becomes a lead now,
+                        # not when the (long) handle search ends
+                        self._crosscheck(report)
+                    early()
+                    continue
                 self._crosscheck(report)
                 for depth in sorted(finished):
                     room = self.options.max_entities_per_level - launched.get(depth + 1, 0)
                     if depth >= self.options.depth or room <= 0:
                         continue
                     for ent, why in self._next_level(report, depth, only=finished[depth], limit=room):
-                        self.knowledge.add_entity(ent)
+                        self.knowledge.add_entity(ent, confidence=report.meta.get("trust", {}).get(str(ent), 0.7))
                         launch(ent, depth + 1, why)
         finally:
             for fut in running:
                 fut.cancel()
 
     def _next_level(self, report: Report, depth: int, only: set | None = None,
-                    limit: int | None = None) -> list[tuple[Entity, str | None]]:
+                    limit: int | None = None, min_conf: float | None = None) -> list[tuple[Entity, str | None]]:
         current = {k for k, (_, d, _) in report.entities.items() if d == depth}
         if only is not None:
             current &= only
@@ -401,13 +430,32 @@ class Engine:
             from panoptes.knowledge import ambiguous_handles, doubtful_entities, owned
             doubtful = doubtful_entities(report)
             ambiguous = ambiguous_handles(report)
+            told = report.meta.setdefault("told", [])     # each note once, however often this runs
             for key in sorted(doubtful):
+                if f"doubt:{key}" in told:
+                    continue
+                told.append(f"doubt:{key}")
                 self.events.on_log("info", f"not following leads from {key}: its profiles name a different person")
             for key in sorted(ambiguous - doubtful):
+                if f"amb:{key}" in told:
+                    continue
+                told.append(f"amb:{key}")
                 self.events.on_log("info", f"{key} is shared by several different people - only following leads "
                                            f"from accounts corroborated as the subject's")
+        name_leads = {p.value for f in report.findings.values() for p in f.pivots if p.kind == "name"}
+        tied_names = {p.value for f in report.findings.values() for p in f.pivots if p.kind == "name"
+                      and any("fuller name of" in str(x) for x in f.data.get("corroborated_by", []))}
+        name_leads |= {e.value for e, _d, _v in report.entities.values() if e.kind == "name"}
+        # display names already seen ('Jane Doe Smith (@jd) on Flipboard') show what a cut-short name stands for
+        name_leads |= {re.split(r"\s\(@", f.value)[0] for f in report.findings.values()
+                       if f.category in ("alias", "profile") and "name" in f.title.lower() + " display title"}
+        from panoptes.sources.registries import registered_in
         for f in report.findings.values():
-            if f.target.key() not in current or f.confidence < self.options.pivot_min_confidence:
+            floor = max(self.options.pivot_min_confidence, min_conf or 0)
+            if f.target.key() not in current or f.confidence < floor and not (
+                    # a company with a register we can ask: the register checks it against the subject's name
+                    min_conf is None and f.confidence >= 0.45
+                    and any(p.kind == "company" and registered_in(p.value) for p in f.pivots)):
                 continue
             if str(f.target) in doubtful:
                 continue
@@ -418,6 +466,12 @@ class Engine:
             for p in f.pivots:
                 if p.kind not in self.options.pivot_kinds or p.key() in report.entities:
                     continue
+                if f.confidence < floor and not (p.kind == "company" and registered_in(p.value)):
+                    continue
+                if p.kind == "name":
+                    from panoptes.knowledge import looks_like_name
+                    if not looks_like_name(p.value) or _truncated(p.value, name_leads):
+                        continue          # 'Jane Doe Photographer' / 'Jane Doe Smi' aren't people to search
                 if p.kind == "name" and f.confidence < 0.9 and not f.data.get("corroborated_by"):
                     continue  # only follow a real name once it's well established
                 prev = candidates.get(p.key())
@@ -434,6 +488,9 @@ class Engine:
             t = conf * trust.get(parent, 1.0)
             if any(k in via for k in GUESS_SOURCES):
                 t = min(t, 0.6)
+            if e.kind == "name" and e.value in tied_names:
+                t = max(t, min(0.95, trust.get(parent, 1.0)))   # tied to the subject's known name: as trusted as
+                                                                # the account it came from
             trust[str(e)] = round(t, 3)
             if t < 0.8 and str(e) not in spec:
                 spec.append(str(e))
@@ -463,10 +520,21 @@ class Engine:
         start = time.monotonic()
         ctx.activity[key] = start
 
+        from panoptes.sources.base import elsewhere
+        foreign = bool(source.country) and entity.kind in ("name", "company") and elsewhere(ctx, source.country)
+
         async def consume():
             nonlocal count
             async for finding in source.search(entity, ctx):
                 ctx.activity[key] = time.monotonic()
+                if entity.kind == "company" and finding.category in ("news", "web", "record") and \
+                        finding.title != "Company + place" and not _local(ctx, finding):
+                    finding.confidence = round(min(finding.confidence, 0.35), 3)
+                    finding.data.setdefault("note", "doesn't mention the subject's place - possibly a namesake company")
+                if foreign:     # a name match in another country's registry is most likely a namesake
+                    finding.confidence = round(finding.confidence * 0.4, 3)
+                    finding.data.setdefault("note", f"a {source.country} registry, but the subject appears to be "
+                                                    f"in {ctx.knowledge.country_code()} - probably a namesake")
                 count += self._add(report, finding)
 
         token = current_run.set(key)
@@ -506,6 +574,33 @@ class Engine:
             if error and error != "cancelled":
                 self._failed[source.name] = error
             self.events.on_source_done(source.name, entity, count, error)
+
+
+def _truncated(name: str, others: set[str]) -> bool:
+    """'Jane Doe Smi' when 'Jane Doe Smith' is also known: a platform cut the name short."""
+    from panoptes.knowledge import norm_text
+    d = norm_text(name).split()
+    for other in others:
+        o = norm_text(other).split()
+        if len(o) == len(d) and o[:-1] == d[:-1] and o[-1] != d[-1] and o[-1].startswith(d[-1]):
+            return True
+    return False
+
+
+def _local(ctx: Context, f: Finding) -> bool:
+    """Does a finding about a company mention the subject's place (or sit on that country's domain)? True when the
+    place isn't known - then there is nothing to check against."""
+    from urllib.parse import urlparse
+    from panoptes.knowledge import COUNTRIES
+    kb = ctx.knowledge
+    cc = (kb.country_code() or "").lower() if kb else ""
+    places = [p.split(",")[0].strip().lower() for p in (kb.trusted_values("location") if kb else [])]
+    places += [n for n, c in COUNTRIES.items() if c.lower() == cc]
+    if not places and not cc:
+        return True
+    text = f"{f.title} {f.value} {f.data.get('snippet', '')} {f.data.get('page_title', '')}".lower()
+    host = (urlparse(f.url or "").hostname or "").lower()
+    return (bool(cc) and host.endswith("." + cc)) or any(p and p in text for p in places)
 
 
 def investigation_options(depth: int = 2, scope: str = "full", nsfw: bool = False, passive: bool = False,

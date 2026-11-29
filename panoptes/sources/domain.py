@@ -77,7 +77,9 @@ class RDAPDomainSource(Source):
         ns = [n.get("ldhName", "").lower() for n in d.get("nameservers", [])]
         if ns:
             yield Finding(category="registration", title="Nameservers", value=", ".join(ns), **base)
-        for f in _rdap_entities(d.get("entities", []), entity, self.name, base["url"]):
+        from panoptes.models import _base_domain
+        infra = {_base_domain(n) for n in ns if n}
+        for f in _rdap_entities(d.get("entities", []), entity, self.name, base["url"], infra):
             yield f
 
 
@@ -98,11 +100,36 @@ def _vcard(entity: dict) -> dict:
 REDACTED = re.compile(r"redact|privacy|withheld|not disclosed|data protected|gdpr", re.I)
 
 
-def _rdap_entities(entities: list, target: Entity, source: str, url: str | None):
+PROXY_ORG = re.compile(r"\b(hosting|host|domains?|registrar|dns|isp|telecom|networks?|cloud|web ?services|"
+                       r"proxy|privacy|whois)\b", re.I)
+
+
+def _proxy_contact(card: dict, target: Entity, infra: set[str]) -> bool:
+    """A registration contact that is the registrar, the host or a privacy service rather than the owner: its email
+    is on the domain's own nameserver domain, or its organisation is a hosting/domain business."""
+    from panoptes.models import _base_domain
+    email = card.get("email", "").removeprefix("mailto:").lower()
+    mail_domain = _base_domain(email.split("@")[-1]) if "@" in email else ""
+    if mail_domain and mail_domain != _base_domain(target.value.lower()) and mail_domain in infra:
+        return True
+    return bool(PROXY_ORG.search(card.get("org", "") + " " + card.get("fn", "")))
+
+
+def _rdap_entities(entities: list, target: Entity, source: str, url: str | None, infra: set[str] | None = None):
+    infra = infra or set()
     for ent in entities:
         roles = ent.get("roles", [])
         card = _vcard(ent)
         role = "/".join(roles) or "contact"
+        if _proxy_contact(card, target, infra) and "registrar" not in roles:
+            # the host's or registrar's details stand in for the owner's: worth knowing, not worth following
+            yield Finding(category="registration", title=f"{role.capitalize()} (registrar/host proxy)",
+                          value=card.get("org") or card.get("fn") or card.get("email", ""), source=source,
+                          target=target, confidence=0.9, url=url,
+                          data={"note": "contact details of the registrar, host or a privacy service - not the owner",
+                                **{k: v for k, v in card.items() if v}})
+            yield from _rdap_entities(ent.get("entities", []), target, source, url, infra)
+            continue
         for field, label in (("fn", "name"), ("org", "organisation"), ("email", "email"), ("tel", "phone"), ("adr", "address")):
             val = card.get(field)
             if not val or REDACTED.search(val):
@@ -117,7 +144,7 @@ def _rdap_entities(entities: list, target: Entity, source: str, url: str | None)
             yield Finding(category="registration", title=f"{role.capitalize()} {label}", value=val,
                           source=source, target=target, confidence=0.9 if "registrar" not in roles else 0.97,
                           url=url, pivots=pivots if "registrar" not in roles and "abuse" not in roles else [])
-        yield from _rdap_entities(ent.get("entities", []), target, source, url)
+        yield from _rdap_entities(ent.get("entities", []), target, source, url, infra)
 
 
 class SubdomainSource(Source):
@@ -266,9 +293,11 @@ class WebsiteSource(Source):
     async def search(self, entity: Entity, ctx: Context):
         domain = entity.value
         r = None
-        for scheme in ("https", "http"):
-            try:
-                r = await ctx.get(f"{scheme}://{domain}/", timeout=ctx.options.timeout)
+        for url in (f"https://{domain}/", f"https://www.{domain}/", f"http://{domain}/", f"http://www.{domain}/"):
+            if domain.startswith("www.") and "www.www." in url:
+                continue
+            try:                         # the bare domain often has no web server while www does
+                r = await ctx.get(url, timeout=min(ctx.options.timeout, 12))
                 break
             except httpx.HTTPError:
                 continue

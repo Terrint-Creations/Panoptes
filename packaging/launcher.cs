@@ -10,7 +10,7 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Panoptes")]
 [assembly: System.Reflection.AssemblyProduct("Panoptes OSINT")]
 [assembly: System.Reflection.AssemblyDescription("Panoptes desktop app launcher")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 
 static class Launcher
 {

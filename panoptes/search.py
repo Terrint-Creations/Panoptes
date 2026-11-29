@@ -41,9 +41,16 @@ BROWSER_ENGINES = [
     ("duckduckgo", "https://duckduckgo.com/?q={q}&ia=web&kl=wt-wt", "duckduckgo.com", 1.5),
     ("startpage", "https://www.startpage.com/sp/search?query={q}&cat=web", "startpage.com", 3.0),
     ("bing", "https://www.bing.com/search?q={q}&setlang=en&count=30", "bing.com", 1.5),
+    ("mojeek", "https://www.mojeek.com/search?q={q}", "mojeek.com", 2.0),
+    ("yahoo", "https://search.yahoo.com/search?p={q}&ei=UTF-8", "yahoo.com", 2.0),
+    ("qwant", "https://www.qwant.com/?q={q}&t=web", "qwant.com", 2.5),
     ("google", "https://www.google.com/search?q={q}&hl=en&num=20", "google.com", 4.0),
 ]
-RESULTS_READY = ("document.querySelectorAll('h3, h2 a, [data-testid=result-title-a], .result a, li.b_algo a').length > 3"
+# Per engine: how many times it has asked for a captcha lately (longer rests, slower pace) - calms down with success.
+_strikes: dict[str, int] = {}
+_warmed: set[str] = set()
+RESULTS_READY = ("document.querySelectorAll('h3, h2 a, [data-testid=result-title-a], .result a, li.b_algo a, "
+                 ".results-standard a, [data-testid=webResult] a, #web a').length > 3"
                  " || /captcha|unusual traffic|not a robot|no results/i.test(document.body ? document.body.innerText : '')")
 
 
@@ -244,6 +251,12 @@ async def _browser(ctx, query: str) -> list[dict] | None:
         name, url, host, spacing = min(healthy, key=lambda e: (max(0.0, _bnext.get(e[0], 0) - now),
                                                                BROWSER_ENGINES.index(e)))
         tried.add(name)
+        if name not in _warmed:
+            # arrive like a person: the engine's front page first (consent dialogs get accepted there), then search
+            _warmed.add(name)
+            home = "https://" + (urlparse(url.format(q="x")).hostname or host) + "/"
+            await b.open(home, settle=1.0, timeout=15)
+        spacing *= 2 ** min(_strikes.get(name, 0), 3)       # an engine that recently asked gets asked less often
         wait = _bnext.get(name, 0) - now
         if wait > QUEUE_LIMIT:
             if not st.get("queue-warned"):
@@ -265,6 +278,18 @@ async def _browser(ctx, query: str) -> list[dict] | None:
         found = [x for x in parse_links(page, host) if _key(x["url"]) not in chrome]
         # judged on what a person would see - page scripts mention "captcha" and "blocked" all the time
         if not found and (BROWSER_BLOCK.search(visible or "") or re.search(r"captcha|/sorry/|challenge", final)):
+            blocked_js = f"/{BROWSER_BLOCK.pattern}/i.test(document.body ? document.body.innerText : '')"
+            # first by itself: many checks pass on a real click on the "I'm human" box
+            passed = await b.auto_pass(url.format(q=quote_plus(query)), RESULTS_READY.split(" || ")[0], blocked_js)
+            if passed:
+                found = [x for x in parse_links(passed[1], host) if _key(x["url"]) not in chrome]
+                if found:
+                    ctx.log(f"local search: got past {name}'s human check automatically")
+                    for x in found:
+                        x["engine"] = f"{name} (local browser)"
+                    st["used"]["local " + name] = st["used"].get("local " + name, 0) + 1
+                    st["local"] = True
+                    return found
             asked = st.setdefault("captcha-asked", set())
             if b.can_ask and name not in asked and not st.get("captcha-unanswered"):
                 asked.add(name)                  # the person is asked once per engine per search
@@ -281,17 +306,22 @@ async def _browser(ctx, query: str) -> list[dict] | None:
                         st["used"]["local " + name] = st["used"].get("local " + name, 0) + 1
                         st["local"] = True
                         return found
-            _breaker["browser:" + name] = time.time() + REST / 3     # browser captchas are rate-based: shorter rest
+            _strikes[name] = _strikes.get(name, 0) + 1
+            # browser captchas are rate-based: 5 minutes the first time, then 15, then 45
+            _breaker["browser:" + name] = time.time() + (REST / 3) * 3 ** min(_strikes[name] - 1, 2)
             if "browser:" + name not in st["blocked"]:
                 st["blocked"].append("browser:" + name)
-                ctx.log(f"local search: {name} asked for a captcha - resting it for {int(REST / 180)} minutes "
-                        "and using the other engines", "warning")
+                rest = int((REST / 180) * 3 ** min(_strikes[name] - 1, 2))
+                ctx.log(f"local search: {name} asked for a captcha - resting it for {rest} minutes and using the "
+                        "other engines", "warning")
             continue
         if found:
             for x in found:
                 x["engine"] = f"{name} (local browser)"
             st["used"]["local " + name] = st["used"].get("local " + name, 0) + 1
             st["local"] = True
+            if _strikes.get(name):
+                _strikes[name] = max(0, _strikes[name] - 1)      # good answers calm the pacing back down
             return found
         return []                       # the engine answered: there simply are no results
 
@@ -306,6 +336,12 @@ async def search(ctx, query: str) -> list[dict]:
     key = _norm(query)
     if key in cache:
         return list(cache[key])
+    stored = _disk_get(key)
+    if stored is not None:          # asked in the last few days: no engine needs to see it again
+        status(ctx).setdefault("cached", 0)
+        status(ctx)["cached"] += 1
+        cache[key] = stored
+        return list(stored)
     inflight = ctx.shared.setdefault("search-inflight", {})
     if key not in inflight:
         inflight[key] = asyncio.ensure_future(_search(ctx, query, cache, key))
@@ -314,7 +350,42 @@ async def search(ctx, query: str) -> list[dict]:
         await asyncio.wait({fut}, timeout=5)
         ctx.touch()
     inflight.pop(key, None)
-    return list(fut.result())
+    results = list(fut.result())
+    if results:
+        _disk_put(key, results)
+    return results
+
+
+DISK_TTL = 3 * 24 * 3600        # search results are kept for three days
+
+
+def _disk_path(key: str):
+    import hashlib
+    from panoptes.config import CACHE_DIR
+    return CACHE_DIR / "search" / (hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".json")
+
+
+def _disk_get(key: str) -> list[dict] | None:
+    """Results of the same query from a recent search. Every query not sent is one fewer chance of a captcha."""
+    import json
+    p = _disk_path(key)
+    try:
+        if time.time() - p.stat().st_mtime > DISK_TTL:
+            return None
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d["results"] if d.get("query") == key else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _disk_put(key: str, results: list[dict]) -> None:
+    import json
+    p = _disk_path(key)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps({"query": key, "results": results[:40]}), encoding="utf-8")
+    except OSError:
+        pass
 
 
 async def _search(ctx, query: str, cache: dict, ckey: str) -> list[dict]:

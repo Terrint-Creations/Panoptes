@@ -9,7 +9,7 @@ using System.Text;
 [assembly: System.Reflection.AssemblyTitle("Panoptes CLI")]
 [assembly: System.Reflection.AssemblyProduct("Panoptes OSINT")]
 [assembly: System.Reflection.AssemblyDescription("Panoptes terminal launcher")]
-[assembly: System.Reflection.AssemblyVersion("1.1.0.0")]
+[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
 
 static class CliLauncher
 {

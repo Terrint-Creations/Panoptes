@@ -20,6 +20,7 @@ import contextlib
 import json
 import os
 import shutil
+import re
 import struct
 import subprocess
 import sys
@@ -33,11 +34,75 @@ from panoptes.config import DATA_DIR
 PROFILE_DIR = DATA_DIR / "browser"
 OFFSCREEN = -32000
 CAPTCHA_WAIT = 120.0      # seconds the person gets to solve a captcha before the engine is rested
+# Cookie/consent dialogs cover the content (and are often a cross-site iframe). This clicks the "accept" button in
+# any frame - words in the languages of the sites Panoptes reads.
+CONSENT_JS = r"""(() => {
+  const words = /^(accept( all)?( cookies)?|accept and (close|continue)|i accept|agree and (close|continue|proceed)|allow( all)?( cookies)?|godta og lukk|godta alle og lukk|allow all|i agree|agree|ok|got it|godta( alle)?|aksepter( alle)?|jeg godtar|acceptera( alla)?|godkänn( alla)?|jag godkänner|accepter( alle)?|tillad alle|ok, tillad|alle akzeptieren|akzeptieren|zustimmen|samþykkja( allt)?|samþykki|hyväksy( kaikki)?|tout accepter|j'accepte|aceptar( todo)?|accetta( tutto)?|accetto|alles accepteren|accepteren|zgadzam się|akceptuj)$/i;
+  const nodes = Array.from(document.querySelectorAll('button, [role=button], a, input[type=button], input[type=submit]'));
+  for (const n of nodes) {
+    const t = (n.innerText || n.value || n.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ');
+    if (t && t.length < 40 && words.test(t)) { n.click(); return t; }
+  }
+  return null;
+})()"""
+CMP_FRAME = re.compile(r"consent|cmp|sourcepoint|didomi|onetrust|cookiebot|quantcast|usercentrics|trustarc|privacy-?mgmt",
+                       re.I)
+CONSENT_HINT = re.compile(r"cookie|consent|samtykke|samtycke|einwilligung|privacy|personvern|integritet|evästeet|"
+                          r"vafrakök|datenschutz", re.I)
+# Where to click to tick a human-check widget: its iframe, or the host element of Cloudflare's closed shadow root.
+CHALLENGE_JS = r"""(() => {
+  const pick = [];
+  for (const f of document.querySelectorAll('iframe')) {
+    if (/challenges\.cloudflare\.com|turnstile|hcaptcha\.com|recaptcha\/(api2|enterprise)\/anchor/.test(f.src || '')) pick.push(f);
+  }
+  const resp = document.querySelector('input[name="cf-turnstile-response"], textarea[name="h-captcha-response"]');
+  if (resp && resp.parentElement) pick.push(resp.parentElement);
+  // ALTCHA (proof of work - ticking the box is all it takes) and plain "I'm not a robot" checkboxes
+  for (const w of document.querySelectorAll('altcha-widget, .altcha')) {
+    const box = (w.shadowRoot || w).querySelector('input[type=checkbox]') || w; pick.push(box);
+  }
+  for (const c of document.querySelectorAll('input[type=checkbox]')) {
+    const label = (c.closest('label') || c.parentElement || {}).innerText || '';
+    if (/not a robot|human|robot/i.test(label)) pick.push(c);
+  }
+  for (const s of ['.cf-turnstile', '.h-captcha', '.g-recaptcha', '[data-sitekey]']) {
+    const e = document.querySelector(s); if (e) pick.push(e);
+  }
+  for (const e of pick) {
+    const r = e.getBoundingClientRect();
+    if (r.width > 8 && r.height > 8 && r.bottom > 0 && r.top < innerHeight)
+      return {x: r.left + Math.min(30, r.width / 2), y: r.top + r.height / 2};
+  }
+  return null;
+})()"""
 ASK_WAIT = 60.0           # seconds the app's "solve it?" prompt waits for an answer
 TABS = {"feather": 1, "light": 1, "balanced": 3, "heavy": 5, "ultra": 8}
-BLOCKED = ["*.png", "*.jpg", "*.jpeg", "*.gif", "*.webp", "*.avif", "*.ico", "*.mp4", "*.webm", "*.m3u8", "*.mp3",
+# Video, audio, fonts and trackers are skipped to keep the browser light. Images load: a browser that never loads
+# an image is an easy bot signal for the very sites that ask for captchas.
+BLOCKED = ["*.mp4", "*.webm", "*.m3u8", "*.mp3",
            "*.woff", "*.woff2", "*.ttf", "*.otf", "*doubleclick.net*", "*googlesyndication*", "*google-analytics*",
            "*googletagmanager*", "*facebook.net/tr*", "*hotjar*", "*scorecardresearch*"]
+
+
+def engine_choice(config) -> str:
+    """'panoptes' (the Panoptes browser component) or 'system' (a browser already on this computer)."""
+    choice = (config.get("browser_engine") or "auto").strip().lower()
+    if choice in ("panoptes", "system"):
+        return choice
+    from panoptes.components import get as component
+    return "panoptes" if component("browser").installed() else "system"
+
+
+def executable_for(config) -> str | None:
+    """The browser Panoptes will drive, following Settings: the Panoptes browser, a configured path, or the first
+    Chromium-based browser on this computer (falling back to whichever exists)."""
+    from panoptes.components import get as component
+    own = component("browser").executable()
+    if config.get("browser_path"):
+        return find_executable(config.get("browser_path"))
+    if engine_choice(config) == "panoptes" and own:
+        return own
+    return find_executable() or own
 
 
 def find_executable(custom: str | None = None) -> str | None:
@@ -71,7 +136,7 @@ def mode(config) -> str:
 
 
 def available(config) -> bool:
-    return mode(config) != "off" and find_executable(config.get("browser_path")) is not None
+    return mode(config) != "off" and executable_for(config) is not None
 
 
 # ----------------------------------------------------------------------------- minimal WebSocket client (RFC 6455)
@@ -148,6 +213,7 @@ class _CDP:
         self._id = 0
         self._pending: dict[int, asyncio.Future] = {}
         self._waiters: list[tuple[str, str | None, asyncio.Future]] = []
+        self._listeners: dict[str, list] = {}
         self._reader = asyncio.ensure_future(self._read())
 
     async def _read(self):
@@ -165,6 +231,11 @@ class _CDP:
                         else:
                             fut.set_result(msg.get("result", {}))
                 else:
+                    for cb in list(self._listeners.get(msg.get("method"), ())):
+                        try:
+                            cb(msg.get("params", {}), msg.get("sessionId"))
+                        except Exception:
+                            pass
                     for w in list(self._waiters):
                         if w[0] == msg.get("method") and w[1] == msg.get("sessionId") and not w[2].done():
                             w[2].set_result(msg.get("params", {}))
@@ -193,6 +264,10 @@ class _CDP:
         finally:
             self._pending.pop(msg["id"], None)
 
+    def on(self, method: str, callback) -> None:
+        """Call callback(params, session_id) for every `method` event (screencast frames, navigations...)."""
+        self._listeners.setdefault(method, []).append(callback)
+
     def event(self, method: str, session: str | None) -> asyncio.Future:
         fut = asyncio.get_running_loop().create_future()
         self._waiters.append((method, session, fut))
@@ -213,14 +288,32 @@ class _Process:
         self.ws_url: str | None = None
         self.users = 0
         self.temp_profile: str | None = None
+        import threading
+        self.lock = threading.RLock()
 
     def start(self, exe: str, window: str, extensions: list[str]) -> str:
         """window: 'hidden' (a real browser window parked off-screen - sites treat it like any browser, and it can
         be brought on-screen for a captcha), 'headless' (no window at all; more captchas) or 'visible'."""
+        with self.lock:
+            return self._start(exe, window, extensions)
+
+    def acquire(self) -> None:
+        with self.lock:
+            self.users += 1
+
+    def release(self) -> bool:
+        """One user fewer; True if nobody uses the browser any more."""
+        with self.lock:
+            self.users = max(0, self.users - 1)
+            return self.users == 0
+
+    def _start(self, exe: str, window: str, extensions: list[str]) -> str:
         if self.proc and self.proc.poll() is None and self.ws_url:
             return self.ws_url
         for attempt in range(2):
-            profile = PROFILE_DIR if attempt == 0 else Path(tempfile.mkdtemp(prefix="panoptes-browser-"))
+            # each engine keeps its own profile: a newer Chromium upgrades a profile so an older one can't open it
+            own = PROFILE_DIR / ("panoptes" if "components" in Path(exe).parts else "system")
+            profile = own if attempt == 0 else Path(tempfile.mkdtemp(prefix="panoptes-browser-"))
             profile.mkdir(parents=True, exist_ok=True)
             port_file = profile / "DevToolsActivePort"
             port_file.unlink(missing_ok=True)
@@ -261,10 +354,16 @@ class _Process:
                             threading.Thread(target=_keep_off_taskbar, args=(self.proc.pid,), daemon=True).start()
                         return self.ws_url
                 time.sleep(0.1)
-            self.stop()          # the profile was busy (another Panoptes running) or the browser failed - retry
+            self._stop()         # the profile was busy (another Panoptes running) or the browser failed - retry
         raise RuntimeError("the browser did not start")
 
     def stop(self):
+        with self.lock:
+            if self.users:
+                return               # someone else (a search, the Browser tab) still uses it
+            self._stop()
+
+    def _stop(self):
         if self.proc and self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -293,12 +392,15 @@ def _mark_clean_exit(profile: Path) -> None:
 
 
 def _keep_off_taskbar(pid: int, seconds: float = 8.0) -> None:
-    """Windows: the off-screen browser window gets no taskbar button and no Alt-Tab entry (a tool window), so it
-    never gets in the way. A captcha window opened later is a normal window and does show up."""
+    """Windows: the browser window becomes a ghost - fully transparent, click-through, never focused, no taskbar
+    button or Alt-Tab entry - and then sits at ordinary screen coordinates. Pages see a normal on-screen window
+    (a window at -32000,-32000 is an easy bot signal); the person sees nothing. A captcha window opened later is a
+    normal window and does show up."""
     import ctypes
     from ctypes import wintypes
     user32 = ctypes.windll.user32
     GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = -20, 0x00000080, 0x00040000
+    WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_NOACTIVATE = 0x00080000, 0x00000020, 0x08000000
     proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     done: set[int] = set()
 
@@ -308,10 +410,16 @@ def _keep_off_taskbar(pid: int, seconds: float = 8.0) -> None:
         if owner.value == pid and hwnd not in done and user32.IsWindowVisible(hwnd):
             style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
             user32.ShowWindow(hwnd, 0)                                   # SW_HIDE so the taskbar notices
-            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW) & ~WS_EX_APPWINDOW)
-            # any of its windows that opened on screen (a browser notice bubble) goes off-screen too
-            user32.SetWindowPos(hwnd, 0, OFFSCREEN, OFFSCREEN, 0, 0, 0x0001 | 0x0004 | 0x0010)
-            user32.ShowWindow(hwnd, 4)                                   # SW_SHOWNOACTIVATE, still off-screen
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT
+                                                      | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW)
+            user32.SetLayeredWindowAttributes(hwnd, 0, 0, 2)             # LWA_ALPHA = 0: invisible
+            rect = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(rect))
+            if rect.right - rect.left > 600:                             # the browser window: ordinary position,
+                user32.SetWindowPos(hwnd, 1, 40, 40, 0, 0, 0x0001 | 0x0010)  # bottom of the z-order, no activation
+            else:                                                        # a notice bubble: away it goes
+                user32.SetWindowPos(hwnd, 0, OFFSCREEN, OFFSCREEN, 0, 0, 0x0001 | 0x0004 | 0x0010)
+            user32.ShowWindow(hwnd, 4)                                   # SW_SHOWNOACTIVATE
             done.add(hwnd)
         return True
 
@@ -327,7 +435,7 @@ def _keep_off_taskbar(pid: int, seconds: float = 8.0) -> None:
 
 _process = _Process()
 _process_lock = None
-atexit.register(_process.stop)
+atexit.register(_process._stop)
 
 
 class Browser:
@@ -376,8 +484,8 @@ class Browser:
                                ("Network.setBlockedURLs", {"urls": BLOCKED}),
                                *((("Network.setUserAgentOverride", await self._identity()),)
                                  if self.window == "headless" else ()),     # a real window already looks real
-                               ("Page.addScriptToEvaluateOnNewDocument",
-                                {"source": "Object.defineProperty(navigator,'webdriver',{get:()=>undefined})"})):
+                               ):     # navigator.webdriver is already false (AutomationControlled is disabled);
+                                      # overriding it again would itself be detectable
             try:
                 await self.cdp.send(method, params, session)
             except RuntimeError:
@@ -437,7 +545,7 @@ class Browser:
         finally:
             self.slots.release()
 
-    async def _visit(self, url, settle, timeout, wait_for, script, scroll=0):
+    async def _visit(self, url, settle, timeout, wait_for, script, scroll=0, consent=True):
         async with self._slot():
             session = None
             try:
@@ -452,6 +560,9 @@ class Browser:
                 self.ctx.touch()
                 end = time.monotonic() + (timeout / 2 if wait_for else 0)
                 await asyncio.sleep(settle)
+                if consent and not await self.dismiss_consent(session):
+                    await asyncio.sleep(1.5)               # some dialogs arrive a moment after the page
+                    await self.dismiss_consent(session)
                 while wait_for and time.monotonic() < end:
                     ok = await self._eval(session, f"!!({wait_for})")
                     if ok:
@@ -477,6 +588,52 @@ class Browser:
                     except Exception:
                         pass
 
+    async def click_challenge(self, session: str) -> bool:
+        """Tick an "I'm human" checkbox (Cloudflare Turnstile, hCaptcha, reCAPTCHA) the way a person would: a real
+        mouse move and click on the widget. Many checks pass on that alone in a normal browser profile."""
+        rect = await self._eval(session, CHALLENGE_JS)
+        if not rect:
+            return False
+        x, y = rect["x"], rect["y"]
+        for kind, extra in (("mouseMoved", {}), ("mousePressed", {"button": "left", "clickCount": 1}),
+                            ("mouseReleased", {"button": "left", "clickCount": 1})):
+            await self.cdp.send("Input.dispatchMouseEvent", {"type": kind, "x": x, "y": y, **extra}, session)
+            await asyncio.sleep(0.08 if kind == "mouseMoved" else 0.05)
+        return True
+
+    async def auto_pass(self, url: str, ready_js: str, blocked_js: str, wait: float = 15.0) -> tuple[str, str] | None:
+        """Open a page that showed a challenge, give it a moment, click any human-check widget and wait for the real
+        page. (final url, HTML) when it got through, else None."""
+        async with self._slot():
+            target = session = None
+            try:
+                target = (await self.cdp.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
+                session = (await self.cdp.send("Target.attachToTarget", {"targetId": target, "flatten": True}))["sessionId"]
+                await self.cdp.send("Page.enable", {}, session)
+                await self.cdp.send("Page.navigate", {"url": url}, session)
+                end, clicked = time.monotonic() + wait, 0
+                await asyncio.sleep(2.5)
+                while time.monotonic() < end:
+                    self.ctx.touch()
+                    if await self._eval(session, f"!!({ready_js}) && !({blocked_js})"):
+                        await asyncio.sleep(0.8)
+                        return (await self._eval(session, "location.href") or url,
+                                await self._eval(session, "document.documentElement.outerHTML") or "")
+                    if clicked < 2 and await self.click_challenge(session):
+                        clicked += 1
+                        await asyncio.sleep(3.0)
+                        continue
+                    await asyncio.sleep(1.0)
+                return None
+            except (RuntimeError, ConnectionError, OSError, asyncio.TimeoutError, KeyError):
+                return None
+            finally:
+                if target:
+                    try:
+                        await self.cdp.send("Target.closeTarget", {"targetId": target}, timeout=5)
+                    except Exception:
+                        pass
+
     @property
     def can_ask(self) -> bool:
         """Whether a captcha can be put in front of the person (there's a window to show)."""
@@ -497,22 +654,34 @@ class Browser:
         """Show the page that asked for a captcha and wait for the person to solve it. Returns (final url, HTML)
         once `ready_js` is true and `blocked_js` false, or None after CAPTCHA_WAIT seconds. The solved state is
         kept in the browser profile, so the site usually stops asking for a long while."""
-        async with self.captcha_lock:              # one captcha on screen at a time
+        async with self.captcha_lock:              # one captcha at a time
             target = session = None
-            ask = getattr(self.ctx.events, "ask_captcha", None)
-            answer = await asyncio.to_thread(ask, label, ASK_WAIT) if ask else None
-            if answer is False:
-                self.ctx.log(f"local search: skipped the {label} captcha - using the other engines")
-                return None
+            in_app = False
             try:
-                target = (await self.cdp.send("Target.createTarget", {"url": "about:blank", "newWindow": True}))["targetId"]
+                target = (await self.cdp.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
                 session = (await self.cdp.send("Target.attachToTarget", {"targetId": target, "flatten": True}))["sessionId"]
                 await self.cdp.send("Page.enable", {}, session)
                 await self.cdp.send("Page.navigate", {"url": url}, session)
-                await self._place(target, True)
-                await self.cdp.send("Page.bringToFront", {}, session)
-                self.ctx.log(f"local search: {label} wants a captcha - solve it in the Panoptes browser window that just "
-                             f"opened (waiting up to {int(CAPTCHA_WAIT)} seconds)", "warning")
+                # The app shows the page in its Browser tab (no window pops up); the terminal shows the window.
+                ask = getattr(getattr(self.ctx, "events", None), "ask_captcha", None)
+                answer = await asyncio.to_thread(ask, label, ASK_WAIT, _process.ws_url, target) if ask else None
+                if answer is None and not (sys.stdin and sys.stdin.isatty()):
+                    answer = False      # no app and no one at a terminal (a script, a scheduled run): don't wait
+                if answer is False:
+                    self.ctx.log(f"local search: skipped the {label} captcha - using the other engines")
+                    return None
+                in_app = answer is True
+                if not in_app:
+                    # The terminal: a normal window of its own (the browser's main window is an invisible ghost).
+                    await self.cdp.send("Target.closeTarget", {"targetId": target}, timeout=5)
+                    target = (await self.cdp.send("Target.createTarget", {"url": url, "newWindow": True}))["targetId"]
+                    session = (await self.cdp.send("Target.attachToTarget", {"targetId": target, "flatten": True}))[
+                        "sessionId"]
+                    await self._place(target, True)
+                    await self.cdp.send("Page.bringToFront", {}, session)
+                self.ctx.log(f"local search: {label} wants a captcha - solve it in "
+                             + ("Panoptes' Browser tab" if in_app else "the Panoptes browser window that just opened")
+                             + f" (waiting up to {int(CAPTCHA_WAIT)} seconds)", "warning")
                 end = time.monotonic() + CAPTCHA_WAIT
                 while time.monotonic() < end:
                     await asyncio.sleep(1.5)
@@ -533,11 +702,40 @@ class Browser:
                 return None
             finally:
                 if target:
-                    await self._place(target, False)
+                    if not in_app:
+                        await self._place(target, False)
                     try:
                         await self.cdp.send("Target.closeTarget", {"targetId": target}, timeout=5)
                     except Exception:
                         pass
+
+    async def dismiss_consent(self, session: str) -> str | None:
+        """Click 'accept' on a cookie/consent dialog, in the page or any of its frames (cross-site ones too, through
+        an isolated script world). Only when there's a sign of one: consent words on the page or a frame from a
+        consent provider. Returns the button text clicked, if any."""
+        try:
+            tree = await self.cdp.send("Page.getFrameTree", {}, session)
+            frames, stack = [], [tree.get("frameTree", {})]
+            while stack:
+                node = stack.pop()
+                if node.get("frame"):
+                    frames.append((node["frame"]["id"], node["frame"].get("url", "")))
+                stack += node.get("childFrames", []) or []
+            text = await self._eval(session, "(document.body ? document.body.innerText : '').slice(0, 5000)") or ""
+            if not CONSENT_HINT.search(text) and not any(CMP_FRAME.search(u) for _f, u in frames):
+                return None
+            for frame, _url in frames:
+                world = await self.cdp.send("Page.createIsolatedWorld", {"frameId": frame, "worldName": "panoptes"},
+                                            session)
+                r = await self.cdp.send("Runtime.evaluate", {"expression": CONSENT_JS, "returnByValue": True,
+                                                             "contextId": world["executionContextId"]}, session)
+                clicked = (r.get("result") or {}).get("value")
+                if clicked:
+                    await asyncio.sleep(1.2)
+                    return clicked
+        except (RuntimeError, KeyError, ConnectionError, asyncio.TimeoutError):
+            pass
+        return None
 
     async def _eval(self, session: str, expression: str):
         r = await self.cdp.send("Runtime.evaluate", {"expression": expression, "returnByValue": True}, session)
@@ -575,9 +773,10 @@ async def get(ctx) -> Browser | None:
             ctx.shared["browser"] = None
             return None
         ctx.shared["browser"] = None
-        exe = find_executable(ctx.config.get("browser_path"))
+        exe = executable_for(ctx.config)
         if not exe:
-            ctx.log("local search: no Chrome, Edge, Brave or Chromium found - install one, or set browser_path", "warning")
+            ctx.log("local search: no browser available - install the Panoptes browser (Settings > Components) or "
+                    "Chrome, Edge or Brave", "warning")
             return None
         window = (ctx.config.get("browser_window") or "hidden").lower()
         window = window if window in ("hidden", "visible", "headless") else "hidden"
@@ -589,10 +788,11 @@ async def get(ctx) -> Browser | None:
         except (RuntimeError, OSError, ConnectionError) as exc:
             ctx.log(f"local search: could not start {Path(exe).stem} ({exc})", "warning")
             return None
-        _process.users += 1
+        _process.acquire()
         tabs = TABS.get(ctx.options.profile, 3)
         ctx.shared["browser"] = Browser(cdp, tabs, ctx, window)
-        ctx.log(f"local search: using {Path(exe).stem} on this computer ({tabs} tab{'s' * (tabs > 1)})")
+        who = "the Panoptes browser" if "components" in Path(exe).parts else f"{Path(exe).stem} on this computer"
+        ctx.log(f"local search: using {who} ({tabs} tab{'s' * (tabs > 1)})")
         return ctx.shared["browser"]
 
 
@@ -601,8 +801,7 @@ async def release(ctx) -> None:
     b = ctx.shared.pop("browser", None)
     if b is None:
         return
-    _process.users = max(0, _process.users - 1)
-    last = _process.users == 0
+    last = _process.release()
     try:
         await asyncio.wait_for(b.close(quit_browser=last), 10)
     except Exception:
@@ -641,7 +840,12 @@ async def through_wall(ctx, url: str, *, budget_key: str = "wall-budget", budget
     final, page, status = got
     status = int(status or 200)
     if walled(status, page) or walled(403, page):
-        return None
+        passed = await b.auto_pass(url, "true", f"[{', '.join(repr(w) for w in WALL[:4])}].some(w => "
+                                   "document.documentElement.outerHTML.slice(0, 6000).toLowerCase().includes(w))")
+        if not passed:
+            return None
+        final, page = passed
+        status = 200
     return status, final, page
 
 

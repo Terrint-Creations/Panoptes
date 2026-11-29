@@ -265,7 +265,7 @@ def route(f: Finding, doubtful: set[str]) -> str:
         return SUMMARY_SECTION.get(title, "identity")
     if cat == "insight":
         return "insights"
-    if str(f.target) in doubtful:
+    if str(f.target) in doubtful or f.data.get("namesake"):
         return "unverified"
     if cat in ("account", "alt-account"):
         return account_kind(f)
@@ -478,6 +478,22 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
             ent.kind, f"{sec}:{_fold(label)}|{_fold(ent.value)}")
         f = Finding(category="summary", title=label, value=ent.value, source="user", target=ent, confidence=0.99)
         add(sec, key, label, ent.value, f, status="given")
+
+    # Names Panoptes worked out and trusts (from a personal domain, an address, a profile) are the subject's too.
+    trust = report.meta.get("trust", {})
+    from panoptes.engine import _truncated
+    from panoptes.knowledge import looks_like_name
+    all_names = {e.value for e, _d, _v in report.entities.values() if e.kind == "name"}
+    all_names |= {re.split(r"\s\(@", f.value)[0] for f in findings if f.category in ("alias", "profile")
+                  and "name" in f.title.lower() + " display title"}
+    for ent, depth, via in list(report.entities.values()):
+        if ent.kind != "name" or depth == 0 or str(ent) in doubtful or trust.get(str(ent), 0) < 0.8 \
+                or not looks_like_name(ent.value) or _truncated(ent.value, all_names):
+            continue
+        f = Finding(category="summary", title="Name", value=ent.value, source="pivot", target=ent,
+                    confidence=trust[str(ent)], data={"via": via})
+        item = add("identity", "name:" + _fold(ent.value), "Name", ent.value, f)
+        item.note = item.note or f"worked out from {str(via).split(' → ')[-1]}"
 
     for f in synthesized:
         sec = route(f, doubtful)

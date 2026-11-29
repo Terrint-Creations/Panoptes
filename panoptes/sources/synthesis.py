@@ -24,15 +24,26 @@ COUNTRY_TAGS = {"ru", "de", "fr", "pl", "nl", "ua", "cn", "gb", "us", "it", "tr"
                 "nz", "sk", "ar", "mx", "th", "at", "sg", "rs", "be", "tw", "is", "ie", "ca", "ee", "lv", "lt"}
 
 
+SWEDISH_SURNAMES = {"andersson", "johansson", "karlsson", "nilsson", "eriksson", "larsson", "olsson", "persson",
+                    "svensson", "gustafsson", "pettersson", "jonsson", "jansson", "hansson", "bengtsson", "jönsson",
+                    "carlsson", "petersson", "magnusson", "lindberg", "axelsson", "lindqvist", "olofsson", "mattsson",
+                    "jakobsson", "fredriksson", "danielsson", "henriksson", "lundberg", "håkansson", "nyström"}
+
+
 def _name_origin(name: str) -> tuple[str, float] | None:
     parts = name.split()
     if len(parts) < 2:
         return None
     last = parts[-1].lower()
     full = name.lower()
-    if re.search(r"(sson|sdóttir|sdottir|dóttir)$", last) or re.search(r"[þð]", full):
-        # Icelandic patronymics ("Jónsson", "Sigurðardóttir") and þ/ð - strong, they're rare outside Iceland.
-        return "IS", 0.7
+    if re.search(r"[þð]", full) or re.search(r"(dóttir|dottir)$", last):
+        return "IS", 0.75            # þ/ð and -dóttir patronymics: practically only Icelandic
+    if last.endswith("son") and re.search(r"[áéíóúýæö]", full):
+        return "IS", 0.75            # "Skúlason", "Kormákur Gunnarsson": a -son patronymic with Icelandic letters
+    if last in SWEDISH_SURNAMES:
+        return "SE", 0.5             # Andersson, Johansson... -sson is Swedish just as often
+    if last.endswith("sson"):
+        return "IS", 0.6             # Jónsson-style patronymic written without accents
     for pattern, cc, w in ((r"(sen)$", "DK", 0.25), (r"(ová|ský|ská)$", "CZ", 0.3), (r"(escu|eanu)$", "RO", 0.4),
                            (r"(oğlu|oglu)$", "TR", 0.4), (r"(inen|nen)$", "FI", 0.4), (r"(ishvili|dze)$", "GE", 0.5),
                            (r"(yan|ian)$", "AM", 0.3), (r"(ović|ovic|ević|evic)$", "RS", 0.25)):

@@ -723,3 +723,131 @@ class GamingSource(Source):
                 o.field("Epic account ID", a["id"], conf=0.95)
             out += o.items
         return out
+
+
+# ----------------------------------------------------------------------------- reading found social pages
+
+FB_STOP = re.compile(r"^(photos|see all( photos)?|posts|reels|friends|about|mentions|reviews|followers|following|"
+                     r"information about page insights data|privacy|log in|forgot account\?)$", re.I)
+PHONE_ONLY = re.compile(r"^\+?[\d][\d \-()]{5,18}\d$")
+EMAIL_ONLY = re.compile(r"^[\w.+\-]+@[\w\-]+(\.[\w\-]+)+$")
+SITE_ONLY = re.compile(r"^(https?://)?([\w\-]+\.)+[a-z]{2,24}(/\S*)?$", re.I)
+
+
+def facebook_intro(text: str) -> dict:
+    """What a Facebook profile or Page shows a logged-out visitor: name, the Intro block (description, category,
+    place, phone, email, website) and follower counts."""
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    out: dict = {"name": None, "phones": [], "emails": [], "sites": [], "place": None, "category": None,
+                 "about": None, "followers": None}
+    for line in lines[:6]:
+        if line.lower() not in ("log in", "forgot account?", "more") and not out["name"]:
+            out["name"] = line
+    m = re.search(r"([\d.,]+[KM]?)\s+followers", text)
+    out["followers"] = m.group(1) if m else None
+    start = next((i for i, x in enumerate(lines) if x.lower() == "intro"), None)
+    block = lines[start + 1:start + 16] if start is not None else []
+    for line in block:
+        if FB_STOP.match(line):
+            break
+        if PHONE_ONLY.match(line) and 7 <= len(re.sub(r"\D", "", line)) <= 15:
+            out["phones"].append(line)
+        elif EMAIL_ONLY.match(line):
+            out["emails"].append(line.lower())
+        elif SITE_ONLY.match(line) and "facebook" not in line.lower():
+            out["sites"].append(line)
+        elif line.startswith(("Page ·", "Page·")):
+            out["category"] = line.split("·", 1)[1].strip()
+        elif re.match(r"^(Lives in|From|Based in)\s+", line):
+            out["place"] = out["place"] or re.sub(r"^(Lives in|From|Based in)\s+", "", line)
+        elif re.match(r"^[A-ZÀ-Þ][\w'’\-. ]+,\s*[A-ZÀ-Þ][\w'’\-. ]+$", line) and len(line) <= 60 and not out["place"]:
+            out["place"] = line
+        elif not out["about"] and len(line.split()) >= 4:
+            out["about"] = line
+    return out
+
+
+class SocialPageReaderSource(Source):
+    """Opens the Facebook profiles and Pages a search turned up (in web results, social discovery, linked
+    profiles) and reads what a logged-out visitor sees - for a business Page that's often the phone, email,
+    website and city. Plain requests only get the page title; the local browser gets the page."""
+
+    name = "social-pages"
+    kinds = ("email", "name", "username", "domain", "company", "phone")
+    stage = "late"
+    description = ("Reads the Facebook profiles and Pages a search found (via the local browser): the Intro's "
+                   "phone, email, website, city, category and followers, as a logged-out visitor sees them")
+    max_pages = 4
+
+    async def search(self, entity: Entity, ctx: Context):
+        from panoptes import browser
+        from panoptes.sources.base import findings_for
+        if not browser.available(ctx.config):
+            return
+        urls: dict[str, None] = {}
+        for f in findings_for(ctx, entity):
+            for u in (f.url, f.value):
+                if isinstance(u, str) and re.match(r"https?://(www\.|m\.|[a-z]{2}-[a-z]{2}\.)?facebook\.com/", u):
+                    clean = self._clean(u)
+                    if clean:
+                        urls[clean] = None
+        done = ctx.shared.setdefault("social-pages-read", set())
+        todo = [u for u in urls if u not in done][: self.max_pages]
+        if not todo:
+            return
+        b = await browser.get(ctx)
+        if b is None:
+            return
+        for url in todo:
+            done.add(url)
+            got = await b.run(url, "document.body ? document.body.innerText.slice(0, 8000) : ''", settle=2.5,
+                              timeout=30)
+            if not got or not isinstance(got[1], str) or "/login" in got[0]:
+                continue
+            final, text = got
+            info = facebook_intro(text)
+            if not info["name"] or info["name"].lower().startswith(("facebook", "log in")):
+                continue
+            if not (info["phones"] or info["emails"] or info["sites"] or info["category"] or info["place"]):
+                continue            # nothing public on it: reading it adds no evidence either way
+            from panoptes.sources.whitepages import international
+            cc = ctx.knowledge.country_code() if ctx.knowledge else None
+            info["phones"] = [international(p, cc) for p in info["phones"]]
+            base = dict(source=self.name, target=entity, url=final.split("?")[0])
+            kind = "Facebook Page" if info["category"] else "Facebook"
+            yield Finding(category="account", title=f"{kind} (page read)", value=final.split("?")[0], confidence=0.6,
+                          data={k: v for k, v in {"display_name": info["name"], "category": info["category"],
+                                                  "followers": info["followers"], "about": info["about"]}.items() if v},
+                          **base)
+            for p in info["phones"]:
+                yield Finding(category="phone", title=f"Phone ({kind})", value=p, confidence=0.75,
+                              pivots=[Entity("phone", p)], **base)
+            for e in info["emails"]:
+                yield Finding(category="email", title=f"Email ({kind})", value=e, confidence=0.8,
+                              pivots=[Entity("email", e)], **base)
+            for site in info["sites"]:
+                host = re.sub(r"^https?://", "", site).split("/")[0].removeprefix("www.")
+                yield Finding(category="profile", title=f"Website ({kind})", value=site, confidence=0.8,
+                              pivots=[Entity("domain", host)], **base)
+            if info["place"]:
+                yield Finding(category="location", title=f"Place ({kind})", value=info["place"], confidence=0.7, **base)
+            if info["category"]:
+                yield Finding(category="profile", title=f"{kind} category", value=info["category"], confidence=0.8,
+                              **base)
+
+    @staticmethod
+    def _clean(url: str) -> str | None:
+        """A profile or Page address (not a post, photo, video or search)."""
+        from panoptes.sources.social_login import FB_RESERVED
+        u = urlparse(url)
+        parts = [p for p in u.path.split("/") if p]
+        if not parts or parts[0].lower() in FB_RESERVED or NOT_PROFILE.search(u.path):
+            return None
+        if parts[0] == "profile.php":
+            m = re.search(r"id=(\d+)", u.query)
+            return f"https://www.facebook.com/profile.php?id={m.group(1)}" if m else None
+        if parts[0] in ("p", "people") and len(parts) >= 2:
+            return "https://www.facebook.com/" + "/".join(parts[:3]) + "/"
+        if len(parts) <= 2 and parts[0] not in ("public", "pages", "groups", "events"):
+            return f"https://www.facebook.com/{parts[0]}/"
+        return None

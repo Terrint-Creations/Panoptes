@@ -45,7 +45,8 @@ class SearchOptions:
     image_workers: int = 6              # images downloaded/analysed in parallel
     include: set[str] | None = None     # only run these sources
     exclude: set[str] = field(default_factory=set)
-    pivot_kinds: set[str] = field(default_factory=lambda: {"username", "email", "domain", "ip", "phone", "name"})
+    pivot_kinds: set[str] = field(default_factory=lambda: {"username", "email", "domain", "ip", "phone", "name",
+                                                           "company"})
     pivot_min_confidence: float = 0.6
     max_entities_per_level: int = 25
     max_subdomains: int = 2000
@@ -246,6 +247,13 @@ class _Null:
 _NULL = _Null()
 
 
+def elsewhere(ctx: "Context", country: str) -> bool:
+    """True when the subject is known to be in another country than a country-specific registry covers - a name
+    match in the US federal spending records says little about someone in Iceland."""
+    cc = ctx.knowledge.country_code() if ctx.knowledge else None
+    return bool(cc) and cc.upper() != country.upper()
+
+
 def findings_for(ctx: "Context", entity: "Entity", category: str | None = None) -> list:
     if ctx.report is None:
         return []
@@ -266,6 +274,7 @@ class Source:
     requires: tuple[str, ...] = ()      # config keys that must ALL be set for this source to run
     option: str | None = None           # SearchOptions flag that must be true for this source to run
     heavy: bool = False                 # bulk source (thousands of requests) - gets the large connection pool
+    country: str | None = None          # a national registry: only that country's people and companies
 
     def available(self, config: Config) -> tuple[bool, str]:
         missing = [k for k in self.requires if not config.get(k)]
