@@ -51,9 +51,13 @@ open for everyone who comes after.
 
 Each download contains only the app and a private Python runtime. Windows may show a SmartScreen
 warning the first time because Panoptes isn't code-signed: choose *More info*, then *Run anyway*.
+Every download is scanned with Microsoft Defender and ClamAV before it is published (a detection stops the
+release), and `SHA256SUMS.txt` in each release lists its checksums: compare with
+`Get-FileHash Panoptes-windows-x64.zip` or `sha256sum`. Only download Panoptes from this repository's releases or
+panoptes.terrint.com. See [SECURITY.md](SECURITY.md) if your antivirus flags it.
 Panoptes isn't notarized by Apple yet: the first time, Control-click it in Applications and choose *Open*.
-For the dark-web sources on Linux or macOS, install Tor (`sudo apt install tor`, `brew install tor`) or keep Tor
-Browser running.
+For the dark-web sources, install the Tor component (Windows: Settings > Components), install Tor with your
+package manager (`sudo apt install tor`, `brew install tor`), or keep Tor Browser running.
 
 **From source.** Needs Python 3.11 or newer. Clone this repository, then:
 
@@ -104,11 +108,11 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **Facebook, LinkedIn, Instagram without login** (original) | Public profile pages read like a browser would: real name, Facebook user ID, LinkedIn city / job / employer / school / About, Instagram name and counts. Full names are tried as the usual vanity URLs and kept only on an exact name match |
 | **Steam & gaming** (original) | Steam community search by persona or real name (real name, location); FACEIT (country, time zone, linked Steam), speedrun.com, Epic Games via Fortnite-API key |
 | **Panoptes browser & Browser tab** (original) | An optional Chromium that only Panoptes uses: searches, bot walls and captchas, shown inside the app (clicks and typing pass through). Links open there, or right-click for your own browser |
-| **Components** (original) | Download, compress and remove large add-ons (the Panoptes browser, GeoCLIP offline photo geolocation) from Settings or `panoptes components` |
+| **Components** (original) | Download, compress and remove add-ons (the Panoptes browser, GeoCLIP offline photo geolocation, Tor, ExifTool) from Settings or `panoptes components`. Nothing is downloaded until you ask; each download comes over HTTPS from its publisher, is checked against the publisher's checksum where one is published, and is scanned with Microsoft Defender before it is installed |
 | **Local search** (original) | Searches the web through the Chrome / Edge / Brave already on your computer: no API key, no monthly limit, several engines in parallel tabs. Uses some CPU and memory instead of quota |
 | **Social discovery** (original) | Search engines restricted to social networks find the profiles that show a name, handle or email: one query per platform with local search or a key, three grouped queries otherwise |
 | **People search with a burner login** | Facebook and LinkedIn people search (in the local browser) and Instagram user search find a person by name, with city, employer, school and headline |
-| **Through bot walls** (original) | Account checks and profile pages behind Cloudflare-style walls are opened in the hidden local browser instead of being given up |
+| **Through bot walls** (original) | Account checks and profile pages behind Cloudflare-style walls are opened in the local browser (kept minimized) instead of being given up |
 | **Fediverse & Proton** | The handle on 18 big Mastodon servers; whether an email is a Proton Mail account and when it was made |
 | **Leaked records** | Breaches, pastes and infostealer logs, other addresses that use the same handle, and (with a key) DeHashed / Snusbase / LeakCheck Pro / Intelligence X records. Passwords are never shown or stored |
 | **Correlated search** (original) | After the accounts are in, searches the handle with the real name and the name with the home town, which finds pages about this person rather than namesakes |

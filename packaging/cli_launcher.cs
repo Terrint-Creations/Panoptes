@@ -9,7 +9,11 @@ using System.Text;
 [assembly: System.Reflection.AssemblyTitle("Panoptes CLI")]
 [assembly: System.Reflection.AssemblyProduct("Panoptes OSINT")]
 [assembly: System.Reflection.AssemblyDescription("Panoptes terminal launcher")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyCompany("Terrint Creations")]
+[assembly: System.Reflection.AssemblyCopyright("Copyright (C) 2026 Terrint Creations. GPL-3.0-or-later.")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.3.0")]
 
 static class CliLauncher
 {
@@ -40,7 +44,8 @@ static class CliLauncher
             Console.Error.WriteLine("Panoptes runtime not found next to panoptes-cli.exe. Download Panoptes again.");
             return 1;
         }
-        var cmd = new StringBuilder("-m panoptes");
+        // -P: never import from the current folder, so a stray or planted .py file there can't run as Panoptes
+        var cmd = new StringBuilder("-P -m panoptes");
         foreach (string a in args) { cmd.Append(' '); cmd.Append(Quote(a)); }
         var psi = new ProcessStartInfo(python, cmd.ToString()) { UseShellExecute = false };
         psi.EnvironmentVariables["PYTHONIOENCODING"] = "utf-8";

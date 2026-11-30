@@ -10,12 +10,33 @@ using System.Windows.Forms;
 [assembly: System.Reflection.AssemblyTitle("Panoptes")]
 [assembly: System.Reflection.AssemblyProduct("Panoptes OSINT")]
 [assembly: System.Reflection.AssemblyDescription("Panoptes desktop app launcher")]
-[assembly: System.Reflection.AssemblyVersion("1.2.0.0")]
+[assembly: System.Reflection.AssemblyCompany("Terrint Creations")]
+[assembly: System.Reflection.AssemblyCopyright("Copyright (C) 2026 Terrint Creations. GPL-3.0-or-later.")]
+[assembly: System.Reflection.AssemblyVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.3.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.3.0")]
 
 static class Launcher
 {
     const string BakedPython = "@@PYTHONW@@";
     const string Repo = "@@REPO@@";
+
+    // The first match in the PATH folders - never the current folder.
+    static string OnPath(string name)
+    {
+        foreach (string dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';'))
+        {
+            try
+            {
+                string d = dir.Trim().Trim('"');
+                if (d.Length == 0 || !Path.IsPathRooted(d)) continue;
+                string full = Path.Combine(d, name);
+                if (File.Exists(full)) return full;
+            }
+            catch (ArgumentException) { }
+        }
+        return null;
+    }
 
     [STAThread]
     static void Main(string[] args)
@@ -25,13 +46,16 @@ static class Launcher
         string portable = Path.Combine(here, "runtime", "pythonw.exe");
         bool isPortable = File.Exists(portable);
         string workDir = isPortable ? here : (Directory.Exists(Repo) ? Repo : Environment.CurrentDirectory);
-        string[] candidates = isPortable ? new[] { portable } : new[] { BakedPython, "pythonw.exe", "pyw.exe" };
+        string[] candidates = isPortable ? new[] { portable }
+                                         : new[] { BakedPython, OnPath("pythonw.exe"), OnPath("pyw.exe") };
         foreach (string exe in candidates)
         {
             try
             {
-                if (exe.Length == 0 || exe.StartsWith("@@") || (exe.Contains("\\") && !File.Exists(exe))) continue;
-                var psi = new ProcessStartInfo(exe, "-m panoptes.gui " + extra)
+                // only full paths: a bare name would let Windows pick up a python from the current folder
+                if (exe == null || exe.StartsWith("@@") || !Path.IsPathRooted(exe) || !File.Exists(exe)) continue;
+                // -P: never import from the working folder, so a stray .py file there can't run as Panoptes
+                var psi = new ProcessStartInfo(exe, "-P -m panoptes.gui " + extra)
                 {
                     UseShellExecute = false,
                     WorkingDirectory = workDir,

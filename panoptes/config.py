@@ -83,17 +83,17 @@ KEY_GROUPS: dict[str, dict[str, tuple[str, str]]] = {
                          "auto = when no search key is set or the API runs out; first = before any API (saves "
                          "quota); off = never"),
         "browser_window": ("How the local browser runs",
-                           "hidden (default): a real browser window kept off-screen - search engines treat it like "
-                           "any browser, so far fewer captchas; visible: on screen; headless: no window at all "
-                           "(lightest, but engines spot it and ask for captchas more often)"),
+                           "hidden (default): a real browser window that starts minimized on the taskbar - search "
+                           "engines treat it like any browser, so far fewer captchas; visible: on screen; headless: "
+                           "no window at all (lightest, but engines spot it and ask for captchas more often)"),
         "captcha_help": ("When a search engine asks for a captcha",
                          "ask (default): the browser window comes on screen and waits up to 2 minutes for you to "
-                         "solve it, then hides again - the browser remembers it; skip: rest that engine and use the "
+                         "solve it, then minimizes again - the browser remembers it; skip: rest that engine and use the "
                          "others"),
         "browser_extensions": ("Extensions to load into the local browser, e.g. a captcha solver you trust",
                                "Folders of unpacked extensions, separated by ; (chrome://extensions > Developer mode "
-                               "shows where an installed one lives). Edge, Brave and Chromium load them reliably; "
-                               "recent Google Chrome may ignore them"),
+                               "shows where an installed one lives). Loaded only into the Panoptes browser (Settings > "
+                               "Components) - never into Chrome, Edge or Brave installed on this computer"),
         "browser_path": ("Browser to use for local search (default: the first Chrome, Edge, Brave, Chromium or "
                          "Vivaldi found)", "Full path to the browser's program file"),
     },

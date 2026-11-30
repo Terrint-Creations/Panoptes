@@ -10,6 +10,11 @@ Each component lives in ~/.panoptes/components/<name>. Its files are compressed 
 transparent compression (NTFS/WOF on Windows, APFS on macOS): they stay compressed on disk and are decompressed in
 memory only while something reads them, much like games streaming their assets - no unpacking step, nothing to
 wait for. Linux has no general equivalent, so there the files are stored as they are.
+
+Safety: downloads come only over HTTPS from the publisher's own servers (Google for the browser, PyPI and
+pytorch.org for GeoCLIP; Tor and ExifTool are also checked against their publishers' SHA-256
+checksums). On Windows each download is scanned with Microsoft Defender before it is installed, and
+anything Defender objects to is deleted, never installed or run.
 """
 from __future__ import annotations
 
@@ -104,6 +109,58 @@ def compress_dir(path: Path, progress: Progress | None = None) -> bool:
     return False
 
 
+def _defender() -> str | None:
+    """Microsoft Defender's command-line scanner, if this is Windows and Defender is present."""
+    if sys.platform != "win32":
+        return None
+    platform_dir = Path(os.environ.get("PROGRAMDATA", r"C:\ProgramData")) / "Microsoft" / "Windows Defender" / "Platform"
+    found = sorted(platform_dir.glob("*/MpCmdRun.exe"), reverse=True) if platform_dir.is_dir() else []
+    classic = Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Windows Defender" / "MpCmdRun.exe"
+    for exe in [*found, classic]:
+        if exe.is_file():
+            return str(exe)
+    return None
+
+
+class UnsafeDownload(RuntimeError):
+    pass
+
+
+def scan(path: Path, progress: Progress | None = None, label: str = "the download") -> bool | None:
+    """Scan a file or folder with Microsoft Defender. True: clean. None: no scanner here (not Windows, Defender off
+    or replaced by another antivirus, which scans on its own). Raises UnsafeDownload if a threat is found."""
+    exe = _defender()
+    if not exe:
+        return None
+    if progress:
+        progress(None, f"Checking {label} with Microsoft Defender…")
+    try:
+        r = subprocess.run([exe, "-Scan", "-ScanType", "3", "-File", str(Path(path).resolve()), "-DisableRemediation"],
+                           capture_output=True, text=True, errors="replace", timeout=1800, creationflags=_flags())
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return _verdict(r.stdout or "", label)
+
+
+def _verdict(output: str, label: str) -> bool | None:
+    """Read MpCmdRun's report. Its exit code alone can't be trusted: 2 means both 'threats found' and 'failed'."""
+    import re
+    found = re.search(r"found (\d+) threats", output, re.I)
+    if (found and int(found.group(1)) > 0) or re.search(r"^Threat\s*:", output, re.M):
+        name = re.search(r"^Threat\s*:\s*(.+)$", output, re.M)
+        raise UnsafeDownload(f"Microsoft Defender flagged {label}" + (f" ({name.group(1).strip()})" if name else "")
+                             + " - it was deleted and not installed")
+    return True if re.search(r"found no threats", output, re.I) else None
+
+
+def _check_source(url: str, hosts: tuple[str, ...]) -> None:
+    from urllib.parse import urlparse
+    u = urlparse(url)
+    host = (u.hostname or "").lower()
+    if u.scheme != "https" or not any(host == h or host.endswith("." + h) for h in hosts):
+        raise UnsafeDownload(f"refusing to download from {host or url}: not an expected HTTPS source")
+
+
 def _download(url: str, dest: Path, progress: Progress, cancel: threading.Event, label: str) -> None:
     import httpx
     with httpx.stream("GET", url, follow_redirects=True, timeout=60,
@@ -121,6 +178,23 @@ def _download(url: str, dest: Path, progress: Progress, cancel: threading.Event,
                     last = time.monotonic()
                     progress(got / total if total else None,
                              f"Downloading {label}: {got / 1e6:.0f}" + (f" of {total / 1e6:.0f} MB" if total else " MB"))
+
+
+def _fetch_verified(url: str, sha256: str, dest: Path, progress: Progress, cancel: threading.Event, label: str,
+                    hosts: tuple[str, ...]) -> bool | None:
+    """Download over HTTPS from an expected host, check it against the publisher's SHA-256 and scan it. Returns the
+    scan result (see scan); raises UnsafeDownload if anything doesn't match."""
+    import hashlib
+    _check_source(url, hosts)
+    _download(url, dest, progress, cancel, label)
+    h = hashlib.sha256()
+    with dest.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest() != sha256.lower():
+        dest.unlink(missing_ok=True)
+        raise UnsafeDownload(f"{label} doesn't match its publisher's checksum - deleted, not installed")
+    return scan(dest, progress, label)
 
 
 class Component:
@@ -166,6 +240,7 @@ class Component:
 # ----------------------------------------------------------------------------- the Panoptes browser
 
 CFT_URL = "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json"
+CFT_HOSTS = ("storage.googleapis.com", "dl.google.com")
 
 
 def _cft_platform() -> str:
@@ -198,10 +273,12 @@ class BrowserComponent(Component):
         data = httpx.get(CFT_URL, timeout=30, follow_redirects=True).json()
         stable = data["channels"]["Stable"]
         url = next(d["url"] for d in stable["downloads"]["chrome"] if d["platform"] == plat)
+        _check_source(url, CFT_HOSTS)
         tmp_root = Path(tempfile.mkdtemp(prefix="panoptes-component-"))
         try:
             archive = tmp_root / "browser.zip"
             _download(url, archive, progress, cancel, f"Panoptes browser {stable['version']}")
+            scanned = scan(archive, progress, "the Panoptes browser download")
             progress(None, "Unpacking…")
             staging = COMP_DIR / "browser.new"
             shutil.rmtree(staging, ignore_errors=True)
@@ -224,7 +301,7 @@ class BrowserComponent(Component):
             staging.rename(self.path)
             compressed = compress_dir(self.path, progress)
             self._write_meta(installed=True, version=stable["version"], exe=exe, compressed=compressed,
-                             source=url, when=time.strftime("%Y-%m-%d"))
+                             source=url, when=time.strftime("%Y-%m-%d"), scanned=bool(scanned))
             progress(1.0, f"Panoptes browser {stable['version']} installed")
         finally:
             shutil.rmtree(tmp_root, ignore_errors=True)
@@ -273,7 +350,7 @@ class GeoClipComponent(Component):
                "--extra-index-url", "https://pypi.org/simple", "geoclip"]
         steps = [("Installing PyTorch and GeoCLIP (this is the big part)…", cmd),
                  ("Downloading the GeoCLIP model…",
-                  [str(py), "-c", "import sys; sys.path.insert(0, sys.argv[1]); from geoclip import GeoCLIP; GeoCLIP()",
+                  [str(py), "-P", "-c", "import sys; sys.path.insert(0, sys.argv[1]); from geoclip import GeoCLIP; GeoCLIP()",
                    str(staging / "site")])]
         try:
             for message, args in steps:
@@ -292,16 +369,137 @@ class GeoClipComponent(Component):
                             progress(None, f"{message.split('…')[0]}: {line[:110]}")
                 if proc.wait() != 0:
                     raise RuntimeError("\n".join(tail[-6:]) or "installation failed")
+            scanned = scan(staging, progress, "GeoCLIP")
             self.remove()
             staging.rename(self.path)
             compressed = compress_dir(self.path, progress)
-            self._write_meta(installed=True, version="GeoCLIP", compressed=compressed, when=time.strftime("%Y-%m-%d"))
+            self._write_meta(installed=True, version="GeoCLIP", compressed=compressed, when=time.strftime("%Y-%m-%d"),
+                             scanned=bool(scanned))
             progress(1.0, "GeoCLIP installed")
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
 
-COMPONENTS: dict[str, Component] = {c.key: c for c in (BrowserComponent(), GeoClipComponent())}
+# ----------------------------------------------------------------------------- Tor
+
+TOR_BASE = "https://dist.torproject.org/torbrowser/"
+
+
+class TorComponent(Component):
+    key = "tor"
+    title = "Tor"
+    description = ("The official Tor client from the Tor Project, for dark-web lookups. It runs only while a "
+                   "dark-web search needs it and stops when Panoptes exits. Not needed if Tor Browser is running. "
+                   "On macOS and Linux install Tor with your package manager instead.")
+    size_hint = "about 20 MB download, Windows only"
+
+    def executable(self) -> str | None:
+        exe = self.path / "tor" / "tor.exe"
+        return str(exe) if self.installed() and exe.exists() else None
+
+    def install(self, progress: Progress, cancel: threading.Event) -> None:
+        import re
+        import tarfile
+        import httpx
+        if sys.platform != "win32":
+            how = "brew install tor" if sys.platform == "darwin" else "sudo apt install tor (or dnf / pacman)"
+            raise RuntimeError(f"install Tor with your package manager: {how}")
+        progress(None, "Finding the latest Tor release…")
+        idx = httpx.get(TOR_BASE, timeout=30, follow_redirects=True).text
+        versions = sorted(set(re.findall(r'href="(\d+\.\d+(?:\.\d+)?)/"', idx)),
+                          key=lambda v: [int(x) for x in v.split(".")])
+        for ver in reversed(versions[-4:]):
+            listing = httpx.get(f"{TOR_BASE}{ver}/", timeout=30, follow_redirects=True).text
+            m = re.search(r"tor-expert-bundle-windows-x86_64-[\d.]+\.tar\.gz", listing)
+            if m:
+                break
+        else:
+            raise RuntimeError("no Tor Expert Bundle for Windows found on torproject.org")
+        name, url = m.group(0), f"{TOR_BASE}{ver}/{m.group(0)}"
+        # the Tor Project's published checksums for this release
+        sums = httpx.get(f"{TOR_BASE}{ver}/sha256sums-signed-build.txt", timeout=30, follow_redirects=True).text
+        want = next((ln.split()[0].lower() for ln in sums.splitlines() if ln.strip().endswith(name)), None)
+        if not want:
+            raise UnsafeDownload("the Tor Project publishes no checksum for this download - not installing it")
+        tmp_root = Path(tempfile.mkdtemp(prefix="panoptes-component-"))
+        staging = COMP_DIR / "tor.new"
+        try:
+            archive = tmp_root / name
+            scanned = _fetch_verified(url, want, archive, progress, cancel, f"Tor {ver}", ("torproject.org",))
+            shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir(parents=True)
+            with tarfile.open(archive, mode="r:gz") as tar:
+                tar.extractall(staging, filter="data")
+            if not (staging / "tor" / "tor.exe").exists():
+                raise RuntimeError("the download didn't contain tor.exe")
+            self.remove()
+            staging.rename(self.path)
+            compressed = compress_dir(self.path, progress)
+            self._write_meta(installed=True, version=ver, source=url, sha256=want, scanned=bool(scanned),
+                             compressed=compressed, when=time.strftime("%Y-%m-%d"))
+            progress(1.0, f"Tor {ver} installed")
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+# ----------------------------------------------------------------------------- ExifTool
+
+class ExifToolComponent(Component):
+    key = "exiftool"
+    title = "ExifTool"
+    description = ("Phil Harvey's ExifTool, the standard reader for photo and document metadata (camera, GPS, "
+                   "author, software). Used when Panoptes examines a file or image. On macOS and Linux install it "
+                   "with your package manager instead.")
+    size_hint = "about 11 MB download, Windows only"
+
+    def executable(self) -> str | None:
+        exe = self.meta().get("exe")
+        return str(self.path / exe) if exe and self.installed() and (self.path / exe).exists() else None
+
+    def install(self, progress: Progress, cancel: threading.Event) -> None:
+        import re
+        import zipfile
+        import httpx
+        if sys.platform != "win32":
+            how = "brew install exiftool" if sys.platform == "darwin" else "sudo apt install libimage-exiftool-perl"
+            raise RuntimeError(f"install ExifTool with your package manager: {how}")
+        progress(None, "Finding the latest ExifTool release…")
+        sums = httpx.get("https://exiftool.org/checksums.txt", timeout=30, follow_redirects=True).text
+        m = re.search(r"SHA2-256\((exiftool-(\d+\.\d+)_64\.zip)\)=\s*([0-9a-f]{64})", sums)
+        if not m:
+            raise UnsafeDownload("exiftool.org publishes no checksum for the Windows download - not installing it")
+        name, ver, want = m.groups()
+        url = f"https://downloads.sourceforge.net/project/exiftool/{name}"
+        tmp_root = Path(tempfile.mkdtemp(prefix="panoptes-component-"))
+        staging = COMP_DIR / "exiftool.new"
+        try:
+            archive = tmp_root / name
+            scanned = _fetch_verified(url, want, archive, progress, cancel, f"ExifTool {ver}", ("sourceforge.net",))
+            shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir(parents=True)
+            with zipfile.ZipFile(archive) as z:
+                z.extractall(staging)            # zipfile keeps every member inside staging
+            found = next(staging.rglob("exiftool(-k).exe"), None) or next(staging.rglob("exiftool.exe"), None)
+            if not found:
+                raise RuntimeError("the download didn't contain exiftool.exe")
+            exe = found.with_name("exiftool.exe")
+            if found != exe:
+                found.rename(exe)                # without "(-k)" it doesn't wait for a key press
+            rel = exe.relative_to(staging).as_posix()
+            self.remove()
+            staging.rename(self.path)
+            compressed = compress_dir(self.path, progress)
+            self._write_meta(installed=True, version=ver, exe=rel, source=url, sha256=want, scanned=bool(scanned),
+                             compressed=compressed, when=time.strftime("%Y-%m-%d"))
+            progress(1.0, f"ExifTool {ver} installed")
+        finally:
+            shutil.rmtree(tmp_root, ignore_errors=True)
+            shutil.rmtree(staging, ignore_errors=True)
+
+
+COMPONENTS: dict[str, Component] = {c.key: c for c in (BrowserComponent(), GeoClipComponent(), TorComponent(),
+                                                          ExifToolComponent())}
 
 
 def get(key: str) -> Component:
