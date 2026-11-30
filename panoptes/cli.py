@@ -493,7 +493,7 @@ def components_list():
 
 
 @components_app.command("install")
-def components_install(name: str = typer.Argument(..., help="browser | geoclip")):
+def components_install(name: str = typer.Argument(..., help="browser | geoclip | tor | exiftool")):
     """Download and set up a component (kept compressed on disk)."""
     import threading
     from panoptes import components
@@ -516,7 +516,7 @@ def components_install(name: str = typer.Argument(..., help="browser | geoclip")
 
 
 @components_app.command("remove")
-def components_remove(name: str = typer.Argument(..., help="browser | geoclip")):
+def components_remove(name: str = typer.Argument(..., help="browser | geoclip | tor | exiftool")):
     """Delete a component from this computer."""
     from panoptes import components
     if name not in components.COMPONENTS:

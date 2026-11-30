@@ -95,12 +95,14 @@ class Backend(QThread):
         ws = await asyncio.to_thread(browser._process.start, exe, window, exts)
         browser._process.acquire()
         self.cdp = browser._CDP(await browser._WebSocket.connect(ws))
+        await browser.settle_window(self.cdp, window)
         self.cdp.on("Page.screencastFrame", self._on_frame)
         self.cdp.on("Page.frameNavigated", self._on_nav)
         self.cdp.on("Target.detachedFromTarget", self._on_detached)
         self.cdp.on("Page.frameStartedLoading", lambda p, s: s == self.session and self.loading.emit(True))
         self.cdp.on("Page.loadEventFired", self._on_loaded)
-        self.own_target = (await self.cdp.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        self.own_target = (await self.cdp.send("Target.createTarget", {"url": "about:blank",
+                                                                   "background": window == "hidden"}))["targetId"]
         self.own = await self._attach(self.own_target)
         self.session = self.own
         await self._cast()
@@ -111,7 +113,7 @@ class Backend(QThread):
         await self.cdp.send("Page.enable", {}, session)
         # one tab, no pop-ups: links that would open a new window open here
         await self.cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": SAME_TAB_JS}, session)
-        # the browser's own window is an invisible ghost that never has focus: let the page act focused, so
+        # the browser's own window stays minimized and never has focus: let the page act focused, so
         # clicks focus fields and typing reaches them
         await self.cdp.send("Emulation.setFocusEmulationEnabled", {"enabled": True}, session)
         await self._metrics(session)

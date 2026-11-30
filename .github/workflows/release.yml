@@ -42,6 +42,22 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $env:QT_QPA_PLATFORM = "offscreen"
           ./smoke/Panoptes/runtime/python.exe -c "import PySide6.QtWidgets, panoptes.gui.app; print('gui imports ok')"
+      - name: Virus scan (Microsoft Defender)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          # Nothing ships that Defender objects to: a detection fails the release.
+          $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+          if (-not (Test-Path $mp)) { Write-Output "::warning::Microsoft Defender is not available on this runner"; exit 0 }
+          & $mp -SignatureUpdate | Out-Host
+          foreach ($p in @((Resolve-Path dist/Panoptes-windows-x64.zip).Path, (Resolve-Path smoke).Path)) {
+            $out = & $mp -Scan -ScanType 3 -File $p -DisableRemediation | Out-String
+            Write-Output $out
+            if ($out -match 'found [1-9]\d* threats' -or $out -match '(?m)^Threat\s*:') {
+              Write-Output "::error::Microsoft Defender flagged $p - not releasing it"; exit 1
+            }
+            if ($out -notmatch 'found no threats') { Write-Output "::warning::Microsoft Defender could not scan $p" }
+          }
       - name: Smoke test (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -77,6 +93,23 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      - name: Virus scan (ClamAV)
+        run: |
+          # Every download is scanned before it is published; a detection fails the release.
+          sudo apt-get update && sudo apt-get install -y clamav
+          sudo systemctl stop clamav-freshclam 2>/dev/null || true
+          if ! sudo freshclam; then echo "::warning::ClamAV signatures could not be updated - skipping this scan"; exit 0; fi
+          set +e
+          clamscan -r --infected --scan-archive=yes --max-filesize=4000M --max-scansize=4000M --max-files=200000 dist
+          code=$?
+          set -e
+          if [ $code -eq 1 ]; then echo "::error::ClamAV flagged a download - not releasing it"; exit 1; fi
+          if [ $code -ne 0 ]; then echo "::warning::ClamAV could not finish the scan (exit $code)"; fi
+      - name: Checksums
+        run: |
+          cd dist
+          sha256sum Panoptes-* panoptes-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/')
         env:

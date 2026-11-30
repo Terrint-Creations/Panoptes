@@ -359,6 +359,9 @@ class ComponentsPage(QWidget):
         comp = components.get(key)
         if QMessageBox.question(self, "Panoptes", f"Remove {comp.title} from this computer?") != QMessageBox.Yes:
             return
+        if key == "tor":
+            from panoptes import tor
+            tor.stop()                              # it can't be deleted while it runs
         if key == "browser":
             win = self.window().parent()
             if hasattr(win, "browser_tab"):
@@ -1056,7 +1059,7 @@ class MainWindow(QMainWindow):
                                     "running the older version.\n\nRestart Panoptes now to use the new one?") \
                     == QMessageBox.Yes:
                 import subprocess
-                subprocess.Popen([sys.executable, "-m", "panoptes.gui", *[t for t in [self.target.text()] if t]])
+                subprocess.Popen([sys.executable, "-P", "-m", "panoptes.gui", *[t for t in [self.target.text()] if t]])
                 self.close()
                 return
         raw = [t.strip() for t in self.target.text().split(";") if t.strip()]

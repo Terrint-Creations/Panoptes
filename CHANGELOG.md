@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.3.0
+
+Safety release: Panoptes must never look like, or be, malware.
+
+- **No downloads behind your back.** Panoptes used to fetch and start Tor (dark-web lookups) and ExifTool (file
+  metadata) on its own the first time a search needed them. Both are now components that you install yourself in
+  Settings > Components or with `panoptes components install tor|exiftool`. A search that would use one says how
+  to add it and carries on without it. Copies downloaded by older versions keep working.
+- **Every component download is verified.** Downloads only come over HTTPS from the publisher's own servers. Tor
+  and ExifTool are checked against the SHA-256 checksums the Tor Project and exiftool.org publish. On Windows
+  each download is then scanned with Microsoft Defender before it is installed. A mismatch or a detection
+  deletes the download, and nothing is installed or run. Archives are unpacked with path checks, so a damaged or
+  malicious archive can't write outside its own folder.
+- **The local browser is no longer concealed.** In the default "hidden" mode the Panoptes browser used to be a
+  fully transparent, click-through window with no taskbar button. It is now an ordinary minimized window that
+  you can see on the taskbar. Searches, the Browser tab and captcha solving work as before.
+- **Extensions go only into the Panoptes browser.** Panoptes no longer re-enables Chrome's `--load-extension`
+  switch, which Google removed because malware used it to plant extensions. It never loads extensions into a
+  Chrome, Edge or Brave you installed yourself.
+- **Releases are virus-scanned and checksummed.** The release build scans the Windows app with Microsoft Defender
+  and every download with ClamAV before publishing, and a detection stops the release. Each release now includes
+  `SHA256SUMS.txt`.
+- **Launchers can't be hijacked by files in the current folder.** `Panoptes.exe`, `panoptes-cli.exe` and the
+  macOS/Linux launchers start Python with `-P`, so a stray or planted `.py` file in the folder you run them from
+  is never imported. `Panoptes.exe` only starts a Python found at a full path or on PATH, never one in the current
+  folder. Both launchers now carry full version and publisher information.
+- **The PyInstaller build is gone.** `build_exe.bat portable` produced a self-extracting executable, the kind
+  Microsoft Defender quarantined as `Trojan:Win32/Bearfoos.A!ml` (a machine-learning false positive). Only the
+  small launchers remain.
+- **Docs:** SECURITY.md explains what to do if an antivirus flags Panoptes: delete the file, download it again and
+  check its checksum, and report the detection instead of restoring the file.
+
 ## 1.2.0
 
 - **National company registers (`is-registry`, `no-registry`, `dk-registry`, `fi-registry`, `fr-registry`).**

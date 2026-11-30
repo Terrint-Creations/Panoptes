@@ -15,14 +15,13 @@ import base64
 import io
 import json
 import re
-import zipfile
 from pathlib import Path
 
 import httpx
 
 from panoptes.config import CACHE_DIR
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails
+from panoptes.sources.base import Context, Source, extract_emails
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic")
 TOOLS = CACHE_DIR / "tools"
@@ -38,44 +37,30 @@ PHONE = re.compile(r"\+\d[\d\s\-()]{7,16}\d")
 # ----------------------------------------------------------------------------- ExifTool
 
 async def ensure_exiftool(ctx: Context) -> str | None:
+    """ExifTool from the ExifTool component, an older Panoptes install, or the system. Never downloaded on its own:
+    install it in Settings > Components (Windows) or with a package manager."""
     import shutil
     import sys
+    from panoptes.components import get as component
+    own = component("exiftool").executable()
+    if own:
+        return own
     found = shutil.which("exiftool")
     if found:
         return found
     for cand in ("/opt/homebrew/bin/exiftool", "/usr/local/bin/exiftool"):   # macOS apps don't get Homebrew's PATH
         if __import__("os").path.exists(cand):
             return cand
-    exe = TOOLS / "exiftool" / "exiftool.exe"
+    exe = TOOLS / "exiftool" / "exiftool.exe"          # downloaded by Panoptes 1.2 and older
     if exe.exists():
         return str(exe)
-    if sys.platform != "win32":
-        return None
 
-    async def install():
-        try:
-            page = (await ctx.get("https://exiftool.org/", headers=API_HEADERS, timeout=20)).text
-            ver = re.search(r"exiftool-(\d+\.\d+)_64\.zip", page).group(1)
-            url = f"https://downloads.sourceforge.net/project/exiftool/exiftool-{ver}_64.zip"
-            ctx.log(f"file-metadata: downloading ExifTool {ver} (one-time, ~11 MB)")
-            r = await ctx.get(url, timeout=120, deadline=240, headers={"User-Agent": "Wget/1.21.4"})
-            r.raise_for_status()
-            z = zipfile.ZipFile(io.BytesIO(r.content))
-        except (httpx.HTTPError, AttributeError, zipfile.BadZipFile) as exc:
-            ctx.log(f"file-metadata: couldn't install ExifTool ({exc.__class__.__name__})", "warning")
-            return None
-        dest = TOOLS / "exiftool"
-        dest.mkdir(parents=True, exist_ok=True)
-        root = z.namelist()[0].split("/")[0]
-        for member in z.namelist():
-            rel = member[len(root) + 1:] if member.startswith(root + "/") else member
-            if not rel or member.endswith("/"):
-                continue
-            target = dest / rel.replace("exiftool(-k).exe", "exiftool.exe")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(z.read(member))
-        return str(exe) if exe.exists() else None
-    return await ctx.once("exiftool-install", install)
+    async def hint():
+        how = {"win32": "install ExifTool in Settings > Components (or: panoptes components install exiftool)",
+               "darwin": "brew install exiftool"}.get(sys.platform, "sudo apt install libimage-exiftool-perl")
+        ctx.log(f"file-metadata: ExifTool isn't installed - {how} for full metadata. Using the built-in readers")
+    await ctx.once("exiftool-hint", hint)
+    return None
 
 
 # ----------------------------------------------------------------------------- shared helpers

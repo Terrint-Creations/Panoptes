@@ -221,7 +221,7 @@ def build_linux() -> Path:
     for name, module in (("panoptes", "panoptes"), ("panoptes-gui", "panoptes.gui")):
         f = out / name
         f.write_text('#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\n'
-                     f'exec "$HERE/runtime/bin/python3" -m {module} "$@"\n', encoding="utf-8")
+                     f'exec "$HERE/runtime/bin/python3" -P -m {module} "$@"\n', encoding="utf-8")
         f.chmod(0o755)
     shutil.copy(PKG / "linux" / "bundle-install.sh", out / "install.sh")
     (out / "install.sh").chmod(0o755)
@@ -296,7 +296,7 @@ def build_macos() -> Path:
     for name, module in (("Panoptes", "panoptes.gui"), ("panoptes-cli", "panoptes")):
         f = macos / name
         f.write_text('#!/bin/sh\nHERE="$(cd "$(dirname "$0")" && pwd)"\n'
-                     f'exec "$HERE/../Resources/runtime/bin/python3" -m {module} "$@"\n', encoding="utf-8")
+                     f'exec "$HERE/../Resources/runtime/bin/python3" -P -m {module} "$@"\n', encoding="utf-8")
         f.chmod(0o755)
     # Apple Silicon refuses to run unsigned native code; an ad-hoc signature is enough for a downloaded app.
     subprocess.run(["codesign", "--force", "--deep", "--sign", "-", str(app)], check=False)

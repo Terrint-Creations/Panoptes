@@ -152,7 +152,7 @@
     <p>Each cookie is only ever sent to its own site. Instagram, X and Reddit have dedicated fields with extra features.</p>
 
     <h2 id="tor">Dark web and Tor</h2>
-    <p>Dark-web search and onion audits need Tor. Panoptes uses, in order: a Tor proxy you set in Settings, a Tor that's already running (Tor Browser or the tor service), or its own private Tor instance. On Windows it downloads the official Tor Expert Bundle once from torproject.org. On Linux it uses the <code>tor</code> program from your package manager. Turn the dark web off with <code>--no-darkweb</code> or in Capabilities.</p>
+    <p>Dark-web search and onion audits need Tor. Panoptes uses, in order: a Tor proxy you set in Settings, a Tor that's already running (Tor Browser or the tor service), or its own private Tor instance. On Windows, install the Tor component once in Settings &gt; Components: it comes from torproject.org, is checked against the Tor Project's checksum and scanned with Microsoft Defender. Panoptes never downloads Tor on its own. On Linux and macOS it uses the <code>tor</code> program from your package manager. Turn the dark web off with <code>--no-darkweb</code> or in Capabilities.</p>
 
     <h2 id="privacy">What leaves your computer</h2>
     <p>Panoptes has no account, no telemetry and no server of its own. Your cases, settings, keys and cookies are stored in <code>~/.panoptes</code> on your computer. To search, it does contact the sites and services it checks, which means those sites see the searches. Two things to be aware of:</p>
@@ -192,7 +192,8 @@
       <li><b>Few or no accounts found:</b> run <code>panoptes update</code> to refresh the site databases, and check your connection or proxy.</li>
       <li><b>Lots of "rate-limited" sites:</b> use the Light profile, add API keys, or try again later. Some sites limit how often one IP can check them.</li>
       <li><b>The desktop app won't start:</b> run <code>panoptes gui</code> in a terminal to see the error. Logs are in <code>~/.panoptes/logs/panoptes.log</code> (Tools &gt; Open log folder).</li>
-      <li><b>Windows blocks Panoptes.exe:</b> choose <em>More info</em> and <em>Run anyway</em>. If your antivirus removed a file, restore it or download Panoptes again.</li>
+      <li><b>Windows SmartScreen says it protected your PC:</b> that is the warning for any new, unsigned app. Choose <em>More info</em> and <em>Run anyway</em>.</li>
+      <li><b>Your antivirus flags or removes a file:</b> don't restore it. Delete the folder, download Panoptes again from this site or the GitHub releases page, and compare its checksum with <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a> (<code>Get-FileHash</code> on Windows, <code>shasum -a 256</code> on macOS, <code>sha256sum</code> on Linux). If the official download is flagged too, please <a href="https://github.com/Terrint-Creations/Panoptes/issues">tell us</a> with the detection name, so it can be checked and reported to the antivirus vendor.</li>
     </ul>
     <p>Still stuck? <a href="https://github.com/Terrint-Creations/Panoptes/issues">Open an issue on GitHub</a>. Never include a real person's data in an issue.</p>
   </article>

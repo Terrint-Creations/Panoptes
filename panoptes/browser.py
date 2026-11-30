@@ -32,7 +32,6 @@ from urllib.parse import urlparse
 from panoptes.config import DATA_DIR
 
 PROFILE_DIR = DATA_DIR / "browser"
-OFFSCREEN = -32000
 CAPTCHA_WAIT = 120.0      # seconds the person gets to solve a captcha before the engine is rested
 # Cookie/consent dialogs cover the content (and are often a cross-site iframe). This clicks the "accept" button in
 # any frame - words in the languages of the sites Panoptes reads.
@@ -127,6 +126,24 @@ def find_executable(custom: str | None = None) -> str | None:
             if found:
                 candidates.append(found)
     return next((c for c in candidates if Path(c).exists()), None)
+
+
+def is_own_browser(exe: str) -> bool:
+    """Whether `exe` is the Panoptes browser component (Chrome for Testing), not a browser the person installed."""
+    from panoptes.components import COMP_DIR
+    try:
+        return Path(exe).resolve().is_relative_to(COMP_DIR.resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def extensions_for(exe: str, folders: list[str]) -> list[str]:
+    """Extensions are loaded only into the Panoptes browser. Google Chrome dropped --load-extension (137) because
+    malware used it to slip extensions into people's browsers, and forcing it back on - or injecting extensions into
+    the person's own Chrome, Edge or Brave - is exactly what antivirus watches for. So Panoptes never does either."""
+    if not folders or not is_own_browser(exe):
+        return []
+    return [f for f in folders if Path(f).is_dir() and (Path(f) / "manifest.json").is_file()]
 
 
 def mode(config) -> str:
@@ -292,8 +309,9 @@ class _Process:
         self.lock = threading.RLock()
 
     def start(self, exe: str, window: str, extensions: list[str]) -> str:
-        """window: 'hidden' (a real browser window parked off-screen - sites treat it like any browser, and it can
-        be brought on-screen for a captcha), 'headless' (no window at all; more captchas) or 'visible'."""
+        """window: 'hidden' (a real browser window that starts minimized - sites treat it like any browser, it stays
+        on the taskbar as an ordinary window, and it can be brought up for a captcha), 'headless' (no window at all;
+        more captchas) or 'visible'."""
         with self.lock:
             return self._start(exe, window, extensions)
 
@@ -312,7 +330,7 @@ class _Process:
             return self.ws_url
         for attempt in range(2):
             # each engine keeps its own profile: a newer Chromium upgrades a profile so an older one can't open it
-            own = PROFILE_DIR / ("panoptes" if "components" in Path(exe).parts else "system")
+            own = PROFILE_DIR / ("panoptes" if is_own_browser(exe) else "system")
             profile = own if attempt == 0 else Path(tempfile.mkdtemp(prefix="panoptes-browser-"))
             profile.mkdir(parents=True, exist_ok=True)
             port_file = profile / "DevToolsActivePort"
@@ -325,18 +343,17 @@ class _Process:
                     "--disable-backgrounding-occluded-windows", "--disable-background-timer-throttling",
                     "--hide-crash-restore-bubble", "--disable-session-crashed-bubble", "--no-service-autorun",
                     "--password-store=basic", "--disable-notifications"]
-            features = "Translate,MediaRouter,OptimizationHints"
+            extensions = extensions_for(exe, extensions)
             if extensions:
-                # Chrome 137+ only honours --load-extension with this switch (Edge, Brave and Chromium always do)
                 args.append("--load-extension=" + ",".join(extensions))
-                features += ",DisableLoadExtensionCommandLineSwitch"
             else:
                 args.append("--disable-extensions")
-            args.append(f"--disable-features={features}")
+            args.append("--disable-features=Translate,MediaRouter,OptimizationHints")
             if window == "headless":
                 args.insert(1, "--headless=new")
             elif window == "hidden":
-                args.append(f"--window-position={OFFSCREEN},{OFFSCREEN}")
+                # An ordinary minimized window: nothing about it is concealed from the person or from Windows.
+                args.append("--start-minimized")
             args.append("about:blank")
             flags = 0x08000000 if sys.platform == "win32" else 0       # CREATE_NO_WINDOW
             self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -349,9 +366,6 @@ class _Process:
                         self.ws_url = f"ws://127.0.0.1:{lines[0]}{lines[1]}"
                         if attempt:
                             self.temp_profile = str(profile)
-                        if window == "hidden" and sys.platform == "win32":
-                            import threading
-                            threading.Thread(target=_keep_off_taskbar, args=(self.proc.pid,), daemon=True).start()
                         return self.ws_url
                 time.sleep(0.1)
             self._stop()         # the profile was busy (another Panoptes running) or the browser failed - retry
@@ -388,48 +402,6 @@ def _mark_clean_exit(profile: Path) -> None:
     try:
         prefs.write_text(json.dumps(d), encoding="utf-8")
     except OSError:
-        pass
-
-
-def _keep_off_taskbar(pid: int, seconds: float = 8.0) -> None:
-    """Windows: the browser window becomes a ghost - fully transparent, click-through, never focused, no taskbar
-    button or Alt-Tab entry - and then sits at ordinary screen coordinates. Pages see a normal on-screen window
-    (a window at -32000,-32000 is an easy bot signal); the person sees nothing. A captcha window opened later is a
-    normal window and does show up."""
-    import ctypes
-    from ctypes import wintypes
-    user32 = ctypes.windll.user32
-    GWL_EXSTYLE, WS_EX_TOOLWINDOW, WS_EX_APPWINDOW = -20, 0x00000080, 0x00040000
-    WS_EX_LAYERED, WS_EX_TRANSPARENT, WS_EX_NOACTIVATE = 0x00080000, 0x00000020, 0x08000000
-    proc = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    done: set[int] = set()
-
-    def visit(hwnd, _):
-        owner = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and hwnd not in done and user32.IsWindowVisible(hwnd):
-            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-            user32.ShowWindow(hwnd, 0)                                   # SW_HIDE so the taskbar notices
-            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, (style | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT
-                                                      | WS_EX_NOACTIVATE) & ~WS_EX_APPWINDOW)
-            user32.SetLayeredWindowAttributes(hwnd, 0, 0, 2)             # LWA_ALPHA = 0: invisible
-            rect = wintypes.RECT()
-            user32.GetWindowRect(hwnd, ctypes.byref(rect))
-            if rect.right - rect.left > 600:                             # the browser window: ordinary position,
-                user32.SetWindowPos(hwnd, 1, 40, 40, 0, 0, 0x0001 | 0x0010)  # bottom of the z-order, no activation
-            else:                                                        # a notice bubble: away it goes
-                user32.SetWindowPos(hwnd, 0, OFFSCREEN, OFFSCREEN, 0, 0, 0x0001 | 0x0004 | 0x0010)
-            user32.ShowWindow(hwnd, 4)                                   # SW_SHOWNOACTIVATE
-            done.add(hwnd)
-        return True
-
-    callback = proc(visit)
-    end = time.time() + seconds
-    try:
-        while time.time() < end:          # keep watching a few seconds: notice bubbles open a little later
-            user32.EnumWindows(callback, 0)
-            time.sleep(0.25)
-    except Exception:
         pass
 
 
@@ -477,7 +449,7 @@ class Browser:
     async def _tab(self) -> str:
         if self.free:
             return self.free.pop()
-        target = (await self.cdp.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
+        target = (await self.cdp.send("Target.createTarget", {"url": "about:blank", "background": self.window == "hidden"}))["targetId"]
         session = (await self.cdp.send("Target.attachToTarget", {"targetId": target, "flatten": True}))["sessionId"]
         self.targets[session] = target
         for method, params in (("Page.enable", {}), ("Network.enable", {}),
@@ -607,7 +579,7 @@ class Browser:
         async with self._slot():
             target = session = None
             try:
-                target = (await self.cdp.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
+                target = (await self.cdp.send("Target.createTarget", {"url": "about:blank", "background": self.window == "hidden"}))["targetId"]
                 session = (await self.cdp.send("Target.attachToTarget", {"targetId": target, "flatten": True}))["sessionId"]
                 await self.cdp.send("Page.enable", {}, session)
                 await self.cdp.send("Page.navigate", {"url": url}, session)
@@ -645,7 +617,7 @@ class Browser:
             if on_screen:
                 bounds = {"left": 120, "top": 80, "width": 1100, "height": 820, "windowState": "normal"}
             else:
-                bounds = {"left": OFFSCREEN, "top": OFFSCREEN} if self.window == "hidden" else {"windowState": "normal"}
+                bounds = {"windowState": "minimized" if self.window == "hidden" else "normal"}
             await self.cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": bounds})
         except (RuntimeError, KeyError):
             pass
@@ -658,7 +630,7 @@ class Browser:
             target = session = None
             in_app = False
             try:
-                target = (await self.cdp.send("Target.createTarget", {"url": "about:blank"}))["targetId"]
+                target = (await self.cdp.send("Target.createTarget", {"url": "about:blank", "background": self.window == "hidden"}))["targetId"]
                 session = (await self.cdp.send("Target.attachToTarget", {"targetId": target, "flatten": True}))["sessionId"]
                 await self.cdp.send("Page.enable", {}, session)
                 await self.cdp.send("Page.navigate", {"url": url}, session)
@@ -672,7 +644,7 @@ class Browser:
                     return None
                 in_app = answer is True
                 if not in_app:
-                    # The terminal: a normal window of its own (the browser's main window is an invisible ghost).
+                    # The terminal: a normal window of its own, brought on screen (the main one stays minimized).
                     await self.cdp.send("Target.closeTarget", {"targetId": target}, timeout=5)
                     target = (await self.cdp.send("Target.createTarget", {"url": url, "newWindow": True}))["targetId"]
                     session = (await self.cdp.send("Target.attachToTarget", {"targetId": target, "flatten": True}))[
@@ -785,15 +757,38 @@ async def get(ctx) -> Browser | None:
         try:
             ws_url = await asyncio.to_thread(_process.start, exe, window, extensions)
             cdp = _CDP(await _WebSocket.connect(ws_url))
+            await settle_window(cdp, window)
         except (RuntimeError, OSError, ConnectionError) as exc:
             ctx.log(f"local search: could not start {Path(exe).stem} ({exc})", "warning")
             return None
         _process.acquire()
         tabs = TABS.get(ctx.options.profile, 3)
         ctx.shared["browser"] = Browser(cdp, tabs, ctx, window)
-        who = "the Panoptes browser" if "components" in Path(exe).parts else f"{Path(exe).stem} on this computer"
+        who = "the Panoptes browser" if is_own_browser(exe) else f"{Path(exe).stem} on this computer"
+        if extensions and not extensions_for(exe, extensions):
+            ctx.log("local search: extensions are loaded only into the Panoptes browser (Settings > Components), "
+                    f"never into {Path(exe).stem} - continuing without them")
         ctx.log(f"local search: using {who} ({tabs} tab{'s' * (tabs > 1)})")
         return ctx.shared["browser"]
+
+
+async def settle_window(cdp, window: str) -> None:
+    """'hidden': minimize the browser's window - an ordinary, minimized window on the taskbar (Chrome for Testing
+    ignores --start-minimized). Pages keep running: background throttling is switched off at launch."""
+    if window != "hidden":
+        return
+    try:
+        targets = (await cdp.send("Target.getTargets", {}))["targetInfos"]
+        seen = set()
+        for t in targets:
+            if t.get("type") != "page":
+                continue
+            win = (await cdp.send("Browser.getWindowForTarget", {"targetId": t["targetId"]}))["windowId"]
+            if win not in seen:
+                seen.add(win)
+                await cdp.send("Browser.setWindowBounds", {"windowId": win, "bounds": {"windowState": "minimized"}})
+    except (RuntimeError, KeyError, ConnectionError, OSError, asyncio.TimeoutError):
+        pass
 
 
 async def release(ctx) -> None:

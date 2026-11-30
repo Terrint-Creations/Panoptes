@@ -5,21 +5,20 @@ Order of preference:
   2. a Tor that's already running (Tor Browser on 9150, the tor service on 9050);
   3. Panoptes' own Tor instance, started privately in the background (its own data directory and port,
      stopped when Panoptes exits). On Linux and macOS it uses the system `tor` binary (install it with your
-     package manager); on Windows it downloads the official Tor Expert Bundle once from torproject.org.
+     package manager); on Windows the Tor component (Settings > Components), which you install yourself.
+
+Panoptes never downloads or starts Tor on its own: a program that quietly fetches and runs tor.exe is exactly
+what malware does, and antivirus rightly treats it that way.
 """
 from __future__ import annotations
 
 import asyncio
 import atexit
-import io
-import re
 import shutil
 import socket
 import subprocess
 import sys
-import tarfile
 
-import httpx
 
 from panoptes.config import CACHE_DIR
 
@@ -29,9 +28,13 @@ _proc: subprocess.Popen | None = None
 
 
 def _tor_exe() -> str | None:
-    bundled = TOR_DIR / "tor" / ("tor.exe" if sys.platform == "win32" else "tor")
-    if bundled.exists():
-        return str(bundled)
+    from panoptes.components import get as component
+    own = component("tor").executable()
+    if own:
+        return own
+    legacy = TOR_DIR / "tor" / ("tor.exe" if sys.platform == "win32" else "tor")   # from Panoptes 1.2 and older
+    if legacy.exists():
+        return str(legacy)
     found = shutil.which("tor")
     if found or sys.platform != "darwin":
         return found
@@ -48,32 +51,11 @@ def _port_open(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
-async def _install(client: httpx.AsyncClient, log) -> bool:
-    if _tor_exe():
-        return True
-    if sys.platform != "win32":
-        how = ("brew install tor" if sys.platform == "darwin" else
-               "sudo apt install tor, sudo dnf install tor or sudo pacman -S tor")
-        log(f"tor: install Tor ({how}) or run Tor Browser to enable dark-web lookups", "warning")
-        return False
-    base = "https://dist.torproject.org/torbrowser/"
-    try:
-        idx = (await client.get(base, timeout=30)).text
-        versions = sorted(set(re.findall(r'href="(\d+\.\d+(?:\.\d+)?)/"', idx)), key=lambda v: [int(x) for x in v.split(".")])
-        for ver in reversed(versions[-4:]):
-            listing = (await client.get(f"{base}{ver}/", timeout=30)).text
-            m = re.search(r"tor-expert-bundle-windows-x86_64-[\d.]+\.tar\.gz", listing)
-            if m:
-                log(f"tor: downloading the official Tor Expert Bundle {ver} (one-time, ~20 MB)")
-                r = await client.get(f"{base}{ver}/{m.group(0)}", timeout=180)
-                r.raise_for_status()
-                TOR_DIR.mkdir(parents=True, exist_ok=True)
-                with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
-                    tar.extractall(TOR_DIR, filter="data")
-                return (TOR_DIR / "tor" / "tor.exe").exists()
-    except (httpx.HTTPError, tarfile.TarError, OSError) as exc:
-        log(f"tor: couldn't install Tor ({exc.__class__.__name__})", "warning")
-    return False
+def _missing(log) -> None:
+    how = {"win32": "install Tor in Settings > Components (or: panoptes components install tor)",
+           "darwin": "brew install tor"}.get(sys.platform, "sudo apt install tor (or dnf / pacman)")
+    log(f"tor: no Tor found - {how}, or run Tor Browser, to search the dark web over Tor. "
+        "Using clearnet indexes for now", "warning")
 
 
 async def _start(log) -> bool:
@@ -89,7 +71,6 @@ async def _start(log) -> bool:
     torrc.touch(exist_ok=True)
     args = [exe, "-f", str(torrc), "--SocksPort", f"127.0.0.1:{PORT}", "--DataDirectory", str(data), "--ClientOnly", "1",
             "--Log", "notice stdout"]
-    geo = TOR_DIR / "data" / "geoip"
     for name in ("geoip", "geoip6"):
         f = TOR_DIR / "data" / name
         if f.exists():
@@ -133,7 +114,8 @@ async def ensure_tor(ctx) -> str | None:
         for port in (9150, 9050, PORT):
             if _port_open(port):
                 return f"socks5://127.0.0.1:{port}"
-        if not await _install(ctx.client, ctx.log):
+        if not _tor_exe():
+            _missing(ctx.log)
             return None
         return f"socks5://127.0.0.1:{PORT}" if await _start(ctx.log) else None
     return await ctx.once("tor-proxy", resolve)
