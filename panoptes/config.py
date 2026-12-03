@@ -97,6 +97,16 @@ KEY_GROUPS: dict[str, dict[str, tuple[str, str]]] = {
         "browser_path": ("Browser to use for local search (default: the first Chrome, Edge, Brave, Chromium or "
                          "Vivaldi found)", "Full path to the browser's program file"),
     },
+    "Memory": {
+        "web_cache": ("Reuse pages fetched in the last day",
+                      "on (default): the same page isn't asked for again, so repeats are faster and hit fewer rate limits; "
+                      "off: always fetch. Pages fetched with a login or an API key are never stored"),
+        "evidence_vault": ("Keep a copy of the page each finding was read from",
+                           "on (default): with its time and SHA-256, so a report holds up when the page is gone; off: no "
+                           "copies"),
+        "memory_links": ("Point out identifiers that also appear in your other cases",
+                         "off (default) or on. `panoptes memory find` looks one up either way"),
+    },
     "Network": {
         "proxy": ("HTTP/SOCKS proxy for all requests", "e.g. http://127.0.0.1:8080"),
         "tor_proxy": ("Tor SOCKS proxy - enables .onion scanning (OnionScan-style)",
@@ -110,7 +120,9 @@ CHOICES: dict[str, tuple[str, ...]] = {"browser_engine": ("auto", "panoptes", "s
                                        "open_links": ("panoptes", "system"),
                                        "local_search": ("auto", "first", "off"),
                                        "browser_window": ("hidden", "visible", "headless"),
-                                       "captcha_help": ("ask", "skip")}
+                                       "captcha_help": ("ask", "skip"),
+                                       "web_cache": ("on", "off"), "evidence_vault": ("on", "off"),
+                                       "memory_links": ("off", "on")}
 # Logins where a separate throwaway account is strongly recommended: automated lookups can get an account
 # rate-limited, checkpointed or banned, and the account is visible to the site as the one doing the looking.
 BURNER_KEYS = {"facebook_c_user", "facebook_xs", "linkedin_li_at", "instagram_sessionid", "x_auth_token", "x_ct0"}

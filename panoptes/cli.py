@@ -283,16 +283,19 @@ def search(
     run_search(entities, options, output, show_all, quiet, verbose, save=not no_save, meta={"case": case} if case else {})
 
 
-def run_search(entities, options, output, show_all, quiet, verbose, save=True, meta=None):
+def run_search(entities, options, output, show_all, quiet, verbose, save=True, meta=None, resume=None):
     console.print(BANNER.format(v=__version__))
 
     progress = Progress(SpinnerColumn(style="yellow"), TextColumn("{task.description}"), BarColumn(bar_width=30),
                         MofNCompleteColumn(), TimeElapsedColumn(), console=console, transient=True)
     engine = Engine(Config.load(), options, CLIEvents(progress, verbose, quiet))
+    engine.autosave = save        # without it nothing about the search stays behind
+    if resume:
+        engine.case_id = resume[0]
     interrupted = False
     with progress:
         try:
-            asyncio.run(engine.run(entities))
+            asyncio.run(engine.run(entities, report=resume[1] if resume else None, resume=bool(resume)))
         except KeyboardInterrupt:
             interrupted = True
     report = engine.report
@@ -310,8 +313,9 @@ def run_search(entities, options, output, show_all, quiet, verbose, save=True, m
         except ValueError as exc:
             console.print(f"[red]{exc}[/]")
     if save and report.findings:
-        from panoptes.storage import save_case
-        cid = save_case(report)
+        cid = engine.save()
+        if interrupted:
+            console.print(f"[yellow]Continue later with[/] panoptes cases resume {cid}")
         console.print(f"[dim]Saved as case #{cid} - `panoptes cases show {cid}` / `panoptes cases export {cid} out.html`[/]")
     return report
 
@@ -392,7 +396,7 @@ def cases_list(limit: int = typer.Option(30, "--limit", "-n")):
     for col in ("ID", "Case", "Targets", "Findings", "Date"):
         t.add_column(col, overflow="fold")
     for c in list_cases(limit):
-        t.add_row(str(c["id"]), c["name"], ", ".join(c["targets"])[:80], str(c["findings"]),
+        t.add_row(str(c["id"]), c["name"] + (" (unfinished)" if c["open"] else ""), ", ".join(c["targets"])[:80], str(c["findings"]),
                   dt.datetime.fromtimestamp(c["created"]).strftime("%Y-%m-%d %H:%M"))
     console.print(t)
 
@@ -485,17 +489,19 @@ def cases_recheck(case_id: int, depth: int = typer.Option(1, "--depth", "-d", mi
     Run it from Task Scheduler or cron to watch a subject."""
     from panoptes.compare import compare, to_markdown
     from panoptes.sources.base import PROFILES, apply_profile
-    from panoptes.storage import save_case
     if scope not in ("quick", "standard", "full"):
         raise typer.BadParameter("scope must be quick, standard or full")
     if profile not in PROFILES:
         raise typer.BadParameter(f"profile must be one of: {', '.join(PROFILES)}")
     old = _load_or_exit(case_id)
-    options = apply_profile(SearchOptions(depth=depth, scope=scope, include=_split(only)), profile)
+    # a recheck asks again: pages from the last day would hide the changes it looks for
+    options = apply_profile(SearchOptions(depth=depth, scope=scope, include=_split(only), cache="refresh"), profile)
+    engine = Engine(Config.load(), options)
+    engine.autosave = True
     with console.status(f"Searching {', '.join(t.value for t in old.targets)} again…"):
-        new = asyncio.run(Engine(Config.load(), options).run(list(old.targets)))
+        new = asyncio.run(engine.run(list(old.targets)))
     new.meta.update({k: v for k, v in old.meta.items() if k in ("case", "notes", "form")})
-    cid = save_case(new)
+    cid = engine.save()
     _show_diff(old, new, output)
     console.print(f"[dim]Saved as case #{cid}[/]")
     if not compare(old, new).empty:
@@ -736,6 +742,88 @@ def config_unset(key: str):
     cfg.set(key, None)
     cfg.save()
     console.print(f"[green]Removed[/] {key}")
+
+
+@cases_app.command("resume")
+def cases_resume(case_id: int, show_all: bool = typer.Option(False, "--all", "-a"),
+                 quiet: bool = typer.Option(False, "--quiet", "-q"), verbose: bool = typer.Option(False, "--verbose", "-v")):
+    """Continue a search that was stopped or interrupted: only what hadn't finished is asked."""
+    from panoptes.sources.base import options_from
+    report = _load_or_exit(case_id)
+    if "journal" not in report.meta:
+        console.print("That search is complete. `panoptes cases recheck` searches it again.")
+        raise typer.Exit(1)
+    run_search(list(report.targets), options_from(report.meta["journal"].get("options")), [], show_all, quiet, verbose,
+               resume=(case_id, report))
+
+
+@cases_app.command("evidence")
+def cases_evidence(case_id: int, output: Optional[Path] = typer.Option(None, "--export", "-o",
+                                                                       help="Write the captured pages to a .zip")):
+    """The pages a case's findings were read from: when, their SHA-256, and whether the stored copy is intact."""
+    from panoptes.storage import get_blob, verify_captures
+    rows = verify_captures(_load_or_exit(case_id))
+    t = Table(border_style="grey37", header_style="bold yellow", expand=True)
+    for col in ("Finding", "Fetched", "Page", "SHA-256", "Copy"):
+        t.add_column(col, overflow="fold")
+    for r in rows:
+        t.add_row(Text(r["finding"]), dt.datetime.fromtimestamp(r["fetched"]).strftime("%Y-%m-%d %H:%M:%S"), Text(r["url"]),
+                  r["sha256"], Text(r["state"], style="green" if r["state"] == "ok" else "bold red"))
+    console.print(t if rows else "No captured pages in this case.")
+    if output and rows:
+        import json
+        import zipfile
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as z:
+            for sha in sorted({r["sha256"] for r in rows if r["state"] == "ok"}):
+                z.writestr(f"pages/{sha}.bin", get_blob(sha))      # not .html: a saved page could run scripts when opened
+            z.writestr("manifest.json", json.dumps(rows, indent=2, ensure_ascii=False))
+        console.print(f"[green]Written:[/] {output.resolve()}")
+    if any(r["state"] != "ok" for r in rows):
+        raise typer.Exit(4)
+
+
+memory_app = typer.Typer(help="What Panoptes remembers on this computer.", no_args_is_help=True)
+app.add_typer(memory_app, name="memory")
+
+
+@memory_app.command("show")
+def memory_show():
+    """How much is stored, and where."""
+    from panoptes import storage
+    from panoptes.webcache import WebCache
+    s = storage.stats()
+    cache = WebCache(Config.load())
+    pages, size = cache.db.execute("SELECT COUNT(*), COALESCE(SUM(size), 0) FROM pages").fetchone()
+    cache.close()
+    console.print(f"{s['cases']} cases ({s['open']} unfinished), {s['findings']} findings, {s['identifiers']} identifiers, "
+                  f"{s['blobs']} captured pages: {s['bytes'] / 1e6:.1f} MB in {storage.DB}")
+    console.print(f"{pages} recently fetched pages: {size / 1e6:.1f} MB")
+
+
+@memory_app.command("find")
+def memory_find(value: str, kind: Optional[str] = typer.Option(None, "--kind", "-k",
+                                                               help="e.g. username, email, phone, page, name")):
+    """Which of your cases an identifier appears in."""
+    from panoptes import storage
+    from panoptes.detect import detect_kind
+    if kind is None:
+        kind = "page" if value.startswith("http") else detect_kind(value)
+    rows = storage.find(kind, value)
+    for r in rows:
+        console.print(Text(f"case #{r['case']} {r['role']}: {r['value']} - {r['name']}"))
+    if not rows:
+        console.print(Text(f"No case has the {kind} {value}"))
+        raise typer.Exit(1)
+
+
+@memory_app.command("clear-cache")
+def memory_clear():
+    """Forget the recently fetched pages (cases and captures stay)."""
+    from panoptes.webcache import WebCache
+    cache = WebCache(Config.load())
+    n = cache.clear()
+    cache.close()
+    console.print(f"[green]{n} page(s) forgotten[/]")
 
 
 @cases_app.command("people")

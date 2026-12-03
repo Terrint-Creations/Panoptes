@@ -196,6 +196,9 @@ panoptes cases diff 3 7                         # what is new, changed or gone b
 panoptes cases recheck 3                        # search a case again, show only what changed (exit code 3 if anything)
 panoptes breach jdoe42                          # breaches of an email, username or domain, or one breach by name
 panoptes password                               # is a password in known breaches? (it never leaves the computer)
+panoptes cases resume 3                         # continue a stopped search
+panoptes cases evidence 3 -o pages.zip          # the pages findings were read from, with hashes
+panoptes memory find jdoe42                     # which of your cases it appears in
 panoptes cases people 3                         # whose pages these are, and why; --answer 2=no
 panoptes cases verdict 3 "Jane Doe" right       # say whether a finding is right
 panoptes calibration                            # how right Panoptes was, by your verdicts
