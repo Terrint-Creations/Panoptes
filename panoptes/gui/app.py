@@ -922,6 +922,7 @@ class MainWindow(QMainWindow):
         self.search_btn.setObjectName("primary")
         self.search_btn.clicked.connect(self.start_search)
         row.addWidget(self.search_btn)
+        self._add_time_slider(row)
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setObjectName("danger")
         self.stop_btn.clicked.connect(self.stop_search)
@@ -932,6 +933,25 @@ class MainWindow(QMainWindow):
         self.invest_btn.clicked.connect(self.open_investigation)
         row.addWidget(self.invest_btn)
         return row
+
+    def _add_time_slider(self, row):
+        from panoptes.planner import MAX_MINUTES, MIN_MINUTES
+        row.addWidget(QLabel("Max time"))
+        self.max_time = QSlider(Qt.Horizontal)
+        self.max_time.setRange(MIN_MINUTES, MAX_MINUTES + 1)        # the last step is no limit
+        self.max_time.setPageStep(5)
+        self.max_time.setFixedWidth(110)
+        self.max_time.setToolTip("The search plans itself to fit this time and always ends with a finished summary: the most "
+                                 "valuable checks first, long tails last.\n5 to 35 minutes, or Unlimited (all the way "
+                                 "right) to run everything for as long as it needs.\nDepth and site scope stay the most it "
+                                 "will do. A search that ran out of time can be continued.")
+        self.max_time_label = QLabel()
+        self.max_time_label.setMinimumWidth(self.max_time_label.fontMetrics().horizontalAdvance("Unlimited") + 6)
+        self.max_time.valueChanged.connect(self._time_changed)
+        self.max_time.setValue(MAX_MINUTES + 1)
+        self._time_changed(self.max_time.value())
+        row.addWidget(self.max_time)
+        row.addWidget(self.max_time_label)
 
     def _build_options_bar(self):
         row = QHBoxLayout()
@@ -1020,6 +1040,14 @@ class MainWindow(QMainWindow):
         row.addWidget(self.min_conf)
         row.addWidget(self.min_conf_label)
         return row
+
+    def _time_changed(self, minutes: int):
+        from panoptes.planner import limit_seconds
+        self.max_time_label.setText(f"{minutes} min" if limit_seconds(minutes) else "Unlimited")
+
+    def _time_limit(self) -> float:
+        from panoptes.planner import limit_seconds
+        return limit_seconds(self.max_time.value())
 
     def _build_results(self):
         self.tree = QTreeWidget()
@@ -1123,6 +1151,21 @@ class MainWindow(QMainWindow):
                                 verify=self.verify.isChecked(), include_disputed=self.disputed.isChecked())
         for key, act in self.cap_actions.items():
             setattr(options, key, act.isChecked())
+        if self.report is not None and "journal" in self.report.meta and getattr(self, "case_report", None) is self.report                 and {t.key() for t in targets} == {t.key() for t in self.report.targets}:
+            box = QMessageBox(self)
+            box.setWindowTitle("Unfinished search")
+            box.setText("This search was stopped before it finished.\n\nContinue it (only what hadn't finished is asked), "
+                        "or start a new one?")
+            go = box.addButton("Continue", QMessageBox.AcceptRole)
+            box.addButton("Start new", QMessageBox.DestructiveRole)
+            cancel = box.addButton("Cancel", QMessageBox.RejectRole)
+            box.setDefaultButton(go)
+            box.exec()
+            if box.clickedButton() is go:
+                self.resume_case()
+                return
+            if box.clickedButton() is cancel:
+                return
         self.launch(targets, options, {})
 
     def _input_problem(self, exc: Exception) -> str | None:
@@ -1155,6 +1198,7 @@ class MainWindow(QMainWindow):
     def launch(self, targets: list[Entity], options: SearchOptions, meta: dict):
         from panoptes.sources.base import apply_profile
         apply_profile(options, self.profile.currentText())
+        options.time_limit = self._time_limit()
         options.include = {n for n, a in self.source_actions.items() if a.isChecked() and a.isEnabled()}
         self.meta = meta
         self._reset()
@@ -1216,7 +1260,7 @@ class MainWindow(QMainWindow):
         self.stop_btn.setEnabled(True)
         if report:
             report.meta.update(self.meta)
-            elapsed = (report.finished or time.time()) - report.started
+            elapsed = time.time() - self.started_at
             case_note = ""
             if report.findings:
                 try:
@@ -1224,7 +1268,7 @@ class MainWindow(QMainWindow):
                     self.case_id, self.case_report = self.worker.engine.save(), report
                     case_note = f" · case #{self.case_id} updated" if again else f" · saved as case #{self.case_id}"
                     if "journal" in report.meta:
-                        case_note += " · unfinished: open it from Saved cases to continue"
+                        case_note += " · unfinished: press Search to continue"
                 except Exception as exc:
                     self._on_log("error", f"Could not save case: {exc}")
             self.status_label.setText(f"Done · {len(report.findings)} findings across {len(report.entities)} "
@@ -1617,6 +1661,7 @@ class MainWindow(QMainWindow):
         from panoptes.sources.base import apply_profile, options_from
         options = options_from(self.report.meta["journal"].get("options"))
         apply_profile(options, self.profile.currentText())
+        options.time_limit = self._time_limit()
         self._dossier_live = True
         self.bridge = Bridge()
         for sig, slot in ((self.bridge.entity, self._on_entity), (self.bridge.finding, self._on_finding),
@@ -1643,6 +1688,10 @@ class MainWindow(QMainWindow):
             self.kind.setCurrentText("file")
             self.start_search()
 
+    def _limit_note(self) -> str:
+        limit = self.worker.engine.options.time_limit if self.worker else 0
+        return f" of {limit / 60:.0f} min" if limit else ""
+
     def _tick(self):
         n = len(self.finding_items)
         now = time.time()
@@ -1654,7 +1703,7 @@ class MainWindow(QMainWindow):
         still = ", ".join(f"{k[0]} ({_dur(now - v[0])})" for k, v in busy)
         state = "Searching" if self.worker and self.worker.isRunning() else "Finished"
         self.status_label.setText(f"{state} · {n} findings · {len(self.running)} sources running · "
-                                  f"{_dur(now - self.started_at)}" + (f" · still working: {still}" if still else ""))
+                                  f"{_dur(now - self.started_at)}" + self._limit_note() + (f" · still working: {still}" if still else ""))
 
     # ---- event handlers
     def _on_entity(self, entity: Entity, depth: int, via):

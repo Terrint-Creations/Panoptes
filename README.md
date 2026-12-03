@@ -196,6 +196,7 @@ panoptes cases diff 3 7                         # what is new, changed or gone b
 panoptes cases recheck 3                        # search a case again, show only what changed (exit code 3 if anything)
 panoptes breach jdoe42                          # breaches of an email, username or domain, or one breach by name
 panoptes password                               # is a password in known breaches? (it never leaves the computer)
+panoptes search jdoe42 --time 10                # plan the search to fit 10 minutes (5-35)
 panoptes cases resume 3                         # continue a stopped search
 panoptes cases evidence 3 -o pages.zip          # the pages findings were read from, with hashes
 panoptes memory find jdoe42                     # which of your cases it appears in

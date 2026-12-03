@@ -49,6 +49,7 @@ class Fact:
 
 class Knowledge:
     def __init__(self, threshold: float = 0.85):
+        self.on_read = None             # called with each kind of fact somebody asks for
         self.threshold = threshold
         self.facts: dict[tuple[str, str], Fact] = {}
 
@@ -99,6 +100,8 @@ class Knowledge:
 
     # ------------------------------------------------------------------ querying
     def trusted(self, kind: str) -> list[Fact]:
+        if self.on_read is not None:
+            self.on_read(kind)
         return [f for (k, _), f in self.facts.items() if k == kind and f.trusted(self.threshold)]
 
     def trusted_values(self, kind: str) -> list[str]:

@@ -142,6 +142,7 @@
     <p>When you know several things about one subject, use <b>Full investigation</b>. Enter everything you have, names, usernames, emails, phones, domains, companies, places, wallets, vehicles, files and notes, and choose which capabilities to run. Everything you enter is treated as confirmed, which lets Panoptes verify weaker findings against it.</p>
     <p>The <b>Capabilities</b> menu turns individual techniques on or off: cooperative mode, face recognition, reverse image search, the alternate-account finder, site learning and the dark web.</p>
     <p><b>Resources</b> sets how hard Panoptes works your computer. <em>Feather</em> runs a trickle of requests at idle priority, <em>Light</em> uses fewer connections and a lower priority so you can keep working, <em>Heavy</em> and <em>Ultra</em> run far more in parallel (Ultra also raises priority) for the fastest results. Every level checks the same sites and finds the same results.</p>
+    <p><b>Max time</b>, beside Search, gives a search 5 to 35 minutes. It plans itself to fit and always ends with a finished summary that says what was left; press Search again to continue it. All the way right is <em>Unlimited</em>: everything runs for as long as it needs. Depth and site scope stay the most a search will do.</p>
 
     <h2 id="keys">API keys</h2>
     <p>Panoptes works without any keys. Some free or paid keys unlock more data. Add them in <b>Tools &gt; Settings &gt; API keys</b>, or with <code>panoptes config set NAME VALUE</code>.</p>
@@ -199,6 +200,7 @@
       <tr><td><code>-f, --file</code></td><td>Read targets from a text file, one per line</td></tr>
       <tr><td><code>-o, --output</code></td><td>Write a report: <code>.html</code>, <code>.md</code>, <code>.json</code>, <code>.csv</code>, <code>.graphml</code> or <code>.stix.json</code></td></tr>
       <tr><td><code>-P, --profile</code></td><td>feather, light, balanced, heavy or ultra</td></tr>
+      <tr><td><code>--time</code></td><td>minutes the search may take (5-35); 0 or more than 35 is no limit</td></tr>
       <tr><td><code>--no-nsfw</code></td><td>Leave adult sites out of username checks (included by default)</td></tr>
       <tr><td><code>--name-perms</code></td><td>Turn a full name into candidate usernames and search them</td></tr>
       <tr><td><code>--passive</code></td><td>No active DNS (no brute force or zone transfers)</td></tr>

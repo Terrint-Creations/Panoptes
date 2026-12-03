@@ -258,7 +258,7 @@ async def _browser(ctx, query: str) -> list[dict] | None:
             await b.open(home, settle=1.0, timeout=15)
         spacing *= 2 ** min(_strikes.get(name, 0), 3)       # an engine that recently asked gets asked less often
         wait = _bnext.get(name, 0) - now
-        if wait > QUEUE_LIMIT:
+        if wait > (ctx.clock.wait(QUEUE_LIMIT, 0.3) if getattr(ctx, "clock", None) else QUEUE_LIMIT):
             if not st.get("queue-warned"):
                 st["queue-warned"] = True
                 ctx.log("local search: more queries queued than the browser can answer in a few minutes - the rest "

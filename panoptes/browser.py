@@ -636,7 +636,9 @@ class Browser:
                 await self.cdp.send("Page.navigate", {"url": url}, session)
                 # The app shows the page in its Browser tab (no window pops up); the terminal shows the window.
                 ask = getattr(getattr(self.ctx, "events", None), "ask_captcha", None)
-                answer = await asyncio.to_thread(ask, label, ASK_WAIT, _process.ws_url, target) if ask else None
+                clock = getattr(self.ctx, "clock", None)
+                patience = clock.wait(CAPTCHA_WAIT) if clock else CAPTCHA_WAIT
+                answer = await asyncio.to_thread(ask, label, min(ASK_WAIT, patience), _process.ws_url, target) if ask else None
                 if answer is None and not (sys.stdin and sys.stdin.isatty()):
                     answer = False      # no app and no one at a terminal (a script, a scheduled run): don't wait
                 if answer is False:
@@ -653,8 +655,8 @@ class Browser:
                     await self.cdp.send("Page.bringToFront", {}, session)
                 self.ctx.log(f"local search: {label} wants a captcha - solve it in "
                              + ("Panoptes' Browser tab" if in_app else "the Panoptes browser window that just opened")
-                             + f" (waiting up to {int(CAPTCHA_WAIT)} seconds)", "warning")
-                end = time.monotonic() + CAPTCHA_WAIT
+                             + f" (waiting up to {int(patience)} seconds)", "warning")
+                end = time.monotonic() + patience
                 while time.monotonic() < end:
                     await asyncio.sleep(1.5)
                     self.ctx.touch()
