@@ -140,17 +140,20 @@ class SearchWorker(QThread):
     done = Signal(object)
 
     def __init__(self, targets: list[Entity], options: SearchOptions, bridge: Bridge, report: Report | None = None,
-                 via: str | None = None):
+                 via: str | None = None, resume: bool = False, case_id: int | None = None):
         super().__init__()
+        self.resume = resume
         self.targets, self.bridge, self.base_report, self.via = targets, bridge, report, via
         self.engine = Engine(Config.load(), options, bridge)
+        self.engine.autosave, self.engine.case_id = True, case_id
         self.loop: asyncio.AbstractEventLoop | None = None
         self.task: asyncio.Task | None = None
 
     def run(self):
         self.loop = asyncio.new_event_loop()
         asyncio.set_event_loop(self.loop)
-        self.task = self.loop.create_task(self.engine.run(self.targets, report=self.base_report, via=self.via))
+        self.task = self.loop.create_task(self.engine.run(self.targets, report=self.base_report, via=self.via,
+                                                            resume=self.resume))
         try:
             self.loop.run_until_complete(self.task)
         except asyncio.CancelledError:
@@ -411,6 +414,7 @@ class SettingsDialog(QDialog):
             "Local search": "Panoptes can search the web through a Chrome, Edge or Brave browser on this computer - "
                             "no API key and no monthly limit, in exchange for some CPU and memory while a search "
                             "runs. It uses its own browser profile, never your personal one. " + _browser_status(),
+            "Memory": "What Panoptes keeps on this computer. Nothing of it is ever sent anywhere.",
             "Network": "Tor lets Panoptes scan .onion services. Leave empty if you don't use it.",
         }
         for tab_index, (group, keys) in enumerate(KEY_GROUPS.items()):
@@ -705,7 +709,7 @@ class CasesDialog(QDialog):
         cases = storage.list_cases(500)
         self.table.setRowCount(len(cases))
         for r, c in enumerate(cases):
-            for col, val in enumerate((c["id"], c["name"], ", ".join(c["targets"]), c["findings"],
+            for col, val in enumerate((c["id"], c["name"] + (" (unfinished)" if c["open"] else ""), ", ".join(c["targets"]), c["findings"],
                                        time.strftime("%Y-%m-%d %H:%M", time.localtime(c["created"])))):
                 self.table.setItem(r, col, QTableWidgetItem(str(val)))
 
@@ -1216,12 +1220,11 @@ class MainWindow(QMainWindow):
             case_note = ""
             if report.findings:
                 try:
-                    if getattr(self, "case_id", None) and getattr(self, "case_report", None) is report:
-                        storage.update_case(self.case_id, report)
-                        case_note = f" · case #{self.case_id} updated"
-                    else:
-                        self.case_id, self.case_report = storage.save_case(report), report
-                        case_note = f" · saved as case #{self.case_id}"
+                    again = getattr(self, "case_report", None) is report
+                    self.case_id, self.case_report = self.worker.engine.save(), report
+                    case_note = f" · case #{self.case_id} updated" if again else f" · saved as case #{self.case_id}"
+                    if "journal" in report.meta:
+                        case_note += " · unfinished: open it from Saved cases to continue"
                 except Exception as exc:
                     self._on_log("error", f"Could not save case: {exc}")
             self.status_label.setText(f"Done · {len(report.findings)} findings across {len(report.entities)} "
@@ -1601,7 +1604,35 @@ class MainWindow(QMainWindow):
             self._show_graph(report, final=True)
             self._show_breaches(report)
             self.target.setText(" ; ".join(t.value for t in report.targets))
+            self._show_people(profile)
+            self.last_profile = profile
             self.status_label.setText(f"Opened case #{dlg.selected} · {len(report.findings)} findings")
+            if "journal" in report.meta and QMessageBox.question(
+                    self, "Unfinished search", "This search was stopped before it finished. Continue it now?\n\n"
+                    "Only what hadn't finished is asked.") == QMessageBox.Yes:
+                self.resume_case()
+
+    def resume_case(self):
+        """Continue the opened case where its search stopped."""
+        from panoptes.sources.base import apply_profile, options_from
+        options = options_from(self.report.meta["journal"].get("options"))
+        apply_profile(options, self.profile.currentText())
+        self._dossier_live = True
+        self.bridge = Bridge()
+        for sig, slot in ((self.bridge.entity, self._on_entity), (self.bridge.finding, self._on_finding),
+                          (self.bridge.progress, self._on_progress), (self.bridge.source_start, self._on_source_start),
+                          (self.bridge.source_done, self._on_source_done), (self.bridge.log, self._on_log),
+                          (self.bridge.snapshot, self._on_snapshot), (self.bridge.captcha, self._ask_captcha)):
+            sig.connect(slot)
+        self.worker = SearchWorker(list(self.report.targets), options, self.bridge, report=self.report, resume=True,
+                                   case_id=self.case_id)
+        self.worker.done.connect(self._on_done)
+        self.search_btn.setEnabled(False)
+        self.stop_btn.setVisible(True)
+        self.started_at = time.time()
+        self.timer.start(500)
+        self._on_log("info", f"Continuing case #{self.case_id}")
+        self.worker.start()
 
     def _browse_file(self):
         path, _ = QFileDialog.getOpenFileName(self, "Analyse an image or document", "",
@@ -2038,7 +2069,8 @@ class MainWindow(QMainWindow):
                           (self.bridge.snapshot, self._on_snapshot)):
             sig.connect(slot)
         label = f"transform {', '.join(only)}" if only else "manual pivot"
-        self.worker = SearchWorker(entities, options, self.bridge, report=self.report, via=f"{label} → {label}")
+        self.worker = SearchWorker(entities, options, self.bridge, report=self.report, via=f"{label} → {label}",
+                                   case_id=self.case_id if getattr(self, "case_report", None) is self.report else None)
         self.worker.done.connect(self._on_done)
         self.search_btn.setEnabled(False)
         self.stop_btn.setVisible(True)

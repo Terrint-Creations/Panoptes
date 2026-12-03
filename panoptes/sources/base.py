@@ -64,6 +64,8 @@ class SearchOptions:
     ai_vision: bool = True              # describe/geolocate images with Claude (needs anthropic_api_key)
     geoai: bool = True                  # visual geolocation (Picarta online, or GeoCLIP if installed)
     ocr: bool = True                    # read text in images (coordinates, street signs, usernames)
+    cache: str = "on"                   # pages fetched in the last day: on | refresh (fetch again) | off
+    vault: bool = True                  # keep the page each finding was read from
     websearch: bool = True              # run search-engine, news and public-record queries
     idle_timeout: float = 240.0         # a source with no network activity or results this long is stopped
     source_timeout: float = 1800.0      # absolute cap per source run
@@ -102,6 +104,17 @@ def apply_profile(options: "SearchOptions", name: str) -> "SearchOptions":
     return options
 
 
+def options_from(saved: dict | None) -> "SearchOptions":
+    """Options as a search saved them, to continue it (unknown ones, from another version, are ignored)."""
+    from dataclasses import fields
+    known = {f.name for f in fields(SearchOptions)}
+    kw = {k: v for k, v in (saved or {}).items() if k in known}
+    for k in ("include", "exclude", "pivot_kinds"):
+        if isinstance(kw.get(k), list):
+            kw[k] = set(kw[k])
+    return SearchOptions(**kw)
+
+
 def set_process_priority(name: str) -> None:
     """Feather/Light lower the process priority so the computer stays responsive; Ultra raises it."""
     import os
@@ -133,6 +146,10 @@ class Context:
         self.config = config
         self.options = options
         self.events = events
+        self.cache = None               # webcache.WebCache, when on
+        self.recent = None              # webcache.Recent, when pages are kept as evidence
+        self.modules: dict[str, str] = {}   # source name -> the module it is in
+        self.requests = 0               # really sent
         self.heavy: set[str] = set()     # source names that get the big pool
         self._pools: dict[tuple, asyncio.Semaphore] = {}
         self._bulk = asyncio.Semaphore(options.concurrency + 32)  # total in-flight for all bulk sources combined
@@ -201,6 +218,18 @@ class Context:
                 headers["Cookie"] = cookie
                 kw["headers"] = headers
         run = current_run.get()
+        method = method.upper()
+        ckey = None
+        if self.cache is not None and not cookie:
+            ckey = self.cache.key(method, url, kw, self.modules.get(run[0], "") if run else "")
+        if ckey:
+            r = self.cache.get(ckey)
+            if r is not None:
+                self.touch()
+                if self.recent is not None:
+                    self.recent.add(url, r)
+                await asyncio.sleep(0)               # an answer from disk must not starve everything else
+                return r
         bulk = self._bulk if run and run[0] in self.heavy else _NULL
         host = (urlparse(url).hostname or "").lower()
         down = self._down.get(host)
@@ -208,14 +237,25 @@ class Context:
             # A host that refused or never answered the connection several times in a row is skipped for a few
             # minutes instead of costing a full connect timeout on every request (thousands, for bulk checks).
             raise httpx.ConnectError(f"{host} is unreachable (skipped for now)")
+        if self.cache is not None and host in self.cache.dead:
+            raise httpx.ConnectError(f"{host} was unreachable in the last hours (skipped)")
         async with self._pool(), bulk, self._host_sem(url):
             try:
+                self.requests += 1
                 r = await asyncio.wait_for(self.client.request(method, url, **kw), limit)
                 self._down.pop(host, None)
+                if self.cache is not None:
+                    self.cache.answered.add(host)
+                if ckey:
+                    self.cache.put(ckey, r)
+                    if self.recent is not None:          # like the cache: never a page fetched with a login or a key
+                        self.recent.add(url, r)
                 return r
             except asyncio.TimeoutError:
                 raise httpx.ReadTimeout(f"hard deadline of {limit:.0f}s exceeded for {url}") from None
-            except (httpx.ConnectError, httpx.ConnectTimeout):
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                if self.cache is not None and isinstance(exc, httpx.ConnectError):
+                    self.cache.refused.add(host)
                 d = self._down.setdefault(host, [0, 0.0])
                 d[0] += 1
                 if d[0] >= 3:

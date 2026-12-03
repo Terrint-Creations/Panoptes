@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Memory.** Cases moved to `memory.db`, with an index of every identifier: `panoptes memory find` says which of your
+  cases one appears in, and Settings > Memory can point such links out after a search (off unless you turn it on).
+  `cases.db` is imported and kept as it is.
+- **Nothing lost, nothing asked twice.** Searches are saved while they run, and a stopped one can be continued
+  (`panoptes cases resume`, or open it in the app). Pages fetched in the last day are reused; never ones fetched with a
+  login or an API key. Hosts that refused every connection are skipped for six hours. `cases recheck` always fetches again, and `--no-save` searches leave nothing behind.
+- **Evidence vault.** The page a finding was read from is kept with its time and SHA-256.
+  `panoptes cases evidence` lists, verifies and exports the copies.
 - **Whose page is it?** Pages are grouped into people by what they say about their owner, and each group is weighed
   against what you supplied. Confidence is now how sure it is that something exists *and* that it is the subject's.
   Other people's pages stay listed, with the reason. New People tab, report section and `panoptes cases people`.

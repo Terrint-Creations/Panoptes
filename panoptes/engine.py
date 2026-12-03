@@ -116,6 +116,10 @@ def make_client(config: Config, options: SearchOptions) -> httpx.AsyncClient:
     )
 
 
+AUTOSAVE = 20.0             # seconds between saves of a running search
+UNVERIFIED_NOTE = "about an unverified lead - may be a different person"
+
+
 class Engine:
     def __init__(self, config: Config | None = None, options: SearchOptions | None = None,
                  events: Events | None = None, sources: list[Source] | None = None):
@@ -130,6 +134,11 @@ class Engine:
         self._needs_key: dict[str, tuple[str, str]] = {}   # sources that would have run with a key
         self._ran: dict[str, int] = {}                     # source -> runs (one per entity)
         self._failed: dict[str, str] = {}                  # source -> last error
+        self.autosave = False           # save the case while the search runs, so that it can be continued
+        self.case_id: int | None = None
+        self._done: set[tuple[str, str]] = set()           # (source, entity) finished without a problem
+        self._blobs: dict[str, bytes] = {}                 # page captures not written yet
+        self._ctx: Context | None = None
 
     # ---- live snapshots
     def snapshot(self, final: bool = False) -> Snapshot | None:
@@ -189,12 +198,22 @@ class Engine:
                 skipped.append((s, why))
         return run, skipped
 
-    async def run(self, targets: list[Entity], report: Report | None = None, via: str | None = None) -> Report:
+    async def run(self, targets: list[Entity], report: Report | None = None, via: str | None = None,
+                  resume: bool = False) -> Report:
         """Search `targets`. Passing an existing `report` extends that case (Maltego-style transforms):
-        new findings merge into it and what it already knows seeds the cooperative knowledge base."""
+        new findings merge into it and what it already knows seeds the cooperative knowledge base.
+        `resume` continues an interrupted search: only what hadn't finished is asked."""
         if report is None:
             report = Report(targets=list(targets))
         else:
+            if resume:
+                self._reopen(report)
+            else:                          # extending a case: if this is stopped, only the new part is left to do
+                again = {str(t) for t in targets}
+                done = (report.meta.get("journal") or {}).get("done")
+                if done is None:
+                    done = [(s.name, str(e)) for e, _, _ in report.entities.values() for s in self.sources]
+                self._done = {tuple(x) for x in done if x[1] not in again}
             spec = set(report.meta.get("speculative", []))
             for f in report.findings.values():
                 if str(f.target) not in spec:
@@ -203,6 +222,7 @@ class Engine:
                 self.knowledge.add_entity(e, user_supplied=d == 0)
             report.finished = None
         self.report = report
+        report.meta["journal"] = {"done": sorted(map(list, self._done)), "options": self._saved_options()}
         from panoptes.sources.base import set_process_priority
         set_process_priority(self.options.profile)
         self.events.on_log("info", f"Search started: {', '.join(map(str, targets))} (resource profile: {self.options.profile})")
@@ -213,9 +233,11 @@ class Engine:
             ctx.report = report
             ctx.knowledge = self.knowledge
             ctx.heavy = {s.name for s in self.sources if s.heavy}
+            self._open_memory(ctx)
             live = asyncio.ensure_future(self._live()) if self.events.wants_snapshots else None
+            saving = asyncio.ensure_future(self._autosave()) if self.autosave else None
             try:
-                await self._pivot_stream(ctx, report, targets, via)
+                await self._pivot_stream(ctx, report, targets, via, resume)
                 await self._finalize(ctx, report)
                 self._crosscheck(report)
                 self._discount_untrusted(report)
@@ -224,7 +246,12 @@ class Engine:
                     from panoptes.correlate import correlate
                     for finding in correlate(report):
                         self._add(report, finding)
+                self._across_cases(report)
+                report.meta.pop("journal", None)           # complete: nothing left to continue
             finally:
+                if saving is not None:
+                    saving.cancel()
+                self._close_memory(ctx)
                 if live is not None:
                     live.cancel()
                 from panoptes import browser
@@ -235,6 +262,103 @@ class Engine:
         self._emit_snapshot(final=True)
         return report
 
+    # ---- memory
+    def _saved_options(self) -> dict:
+        from dataclasses import asdict
+        return {k: sorted(v) if isinstance(v, set) else v for k, v in asdict(self.options).items()}
+
+    def _open_memory(self, ctx: Context) -> None:
+        self._ctx = ctx
+        ctx.modules = {s.name: type(s).__module__.rsplit(".", 1)[-1] for s in self.sources}
+        if not self.autosave:            # a search that isn't kept leaves nothing behind
+            return
+        if self.options.cache != "off" and self.config.get("web_cache") != "off":
+            from panoptes.webcache import WebCache
+            try:
+                ctx.cache = WebCache(self.config, refresh=self.options.cache == "refresh")
+            except Exception as exc:     # a locked or broken cache must never stop a search
+                self.events.on_log("debug", f"web cache unavailable: {exc}")
+        if self.options.vault and ctx.cache is not None and self.config.get("evidence_vault") != "off":
+            from panoptes.webcache import Recent
+            ctx.recent = Recent()
+
+    def _close_memory(self, ctx: Context) -> None:
+        if ctx.cache is not None:
+            if ctx.cache.hits:
+                self.events.on_log("info", f"{ctx.cache.hits} page(s) reused from the last day, {ctx.requests} requests sent")
+            ctx.cache.close()
+            ctx.cache = None
+        self._write_blobs()
+
+    def _write_blobs(self) -> None:
+        if self._blobs:
+            from panoptes.storage import put_blobs
+            try:
+                put_blobs(list(self._blobs.items()))
+                self._blobs = {}
+            except Exception as exc:     # kept, and tried again with the next save
+                self.events.on_log("warning", f"page captures could not be saved: {exc}")
+
+    def _capture(self, f: Finding) -> None:
+        """Keep the page a finding was read from."""
+        recent = self._ctx.recent if self._ctx else None
+        if recent is None or not f.url or f.kind != "finding" or "capture" in f.data:
+            return
+        got = recent.get(f.url)
+        if got:
+            import hashlib
+            at, url, kind, body = got
+            sha = hashlib.sha256(body).hexdigest()
+            f.data["capture"] = {"sha256": sha, "fetched": round(at, 1), "url": url, "type": kind, "size": len(body)}
+            self._blobs[sha] = body
+
+    def save(self) -> int | None:
+        """Save the case as it is now (created the first time). Returns its number."""
+        if self.report is None or not self.report.findings:
+            return self.case_id
+        from panoptes import storage
+        self._write_blobs()
+        if "journal" in self.report.meta:
+            self.report.meta["journal"]["done"] = sorted(map(list, self._done))
+        if self.case_id is None or not storage.update_case(self.case_id, self.report):
+            self.case_id = storage.save_case(self.report)
+        return self.case_id
+
+    async def _autosave(self) -> None:
+        seen = -1
+        while True:
+            await asyncio.sleep(AUTOSAVE)
+            if self._changes == seen:
+                continue
+            seen = self._changes
+            try:
+                self.save()
+            except Exception as exc:
+                self.events.on_log("warning", f"autosave failed: {exc}")
+
+    def _reopen(self, report: Report) -> None:
+        """Undo what stopping added, and remember which sources had finished for which entity."""
+        self._done = {tuple(x) for x in (report.meta.get("journal") or {}).get("done", [])}
+        for f in report.findings.values():
+            if "trust_adjusted" in f.data:
+                f.confidence = f.data.pop("trust_adjusted")
+                if f.data.get("note") == UNVERIFIED_NOTE:
+                    f.data.pop("note")
+        report.findings = {k: f for k, f in report.findings.items() if f.kind != "conclusion"}
+
+    def _across_cases(self, report: Report) -> None:
+        if not self.autosave or self.config.get("memory_links") != "on":
+            return
+        from panoptes.storage import linked
+        try:
+            for x in linked(report, self.case_id):
+                self._add(report, Finding(category="insight", title="Seen in another case",
+                                          value=f"{x['kind']} {x['value']} also appears in case #{x['case']} ({x['name']})",
+                                          source="memory", target=report.targets[0], confidence=0.9,
+                                          data={"severity": "info", "case": x["case"]}))
+        except Exception as exc:
+            self.events.on_log("warning", f"other cases could not be checked: {exc}")
+
     def _discount_untrusted(self, report: Report) -> None:
         """Findings about entities we can't tie to the subject: keep them, but their confidence says so."""
         from panoptes.knowledge import doubtful_entities
@@ -242,7 +366,7 @@ class Engine:
         for f in report.findings.values():
             if str(f.target) in doubtful and "trust_adjusted" not in f.data:
                 f.data["trust_adjusted"] = round(f.confidence, 3)
-                f.data["note"] = "about an unverified lead - may be a different person"
+                f.data["note"] = UNVERIFIED_NOTE
                 f.confidence = round(f.confidence * 0.5, 3)
                 self.events.on_finding(f, False)
 
@@ -345,6 +469,7 @@ class Engine:
                 self.events.on_log("error", f"{source.name} finalize failed: {exc}")
 
     def _add(self, report: Report, finding: Finding) -> bool:
+        self._capture(finding)
         merged, is_new = report.add(finding)
         self._changes += 1
         # What a guessed handle's profiles say is not yet known to be about the subject: it doesn't become shared
@@ -354,7 +479,8 @@ class Engine:
         self.events.on_finding(merged, is_new)
         return is_new
 
-    async def _pivot_stream(self, ctx: Context, report: Report, targets: list[Entity], via: str | None) -> None:
+    async def _pivot_stream(self, ctx: Context, report: Report, targets: list[Entity], via: str | None,
+                            resume: bool = False) -> None:
         """Search the targets and follow pivots as soon as they're found.
 
         Each entity's pivots start the moment that entity's search is done - a slow entity (a username checked on
@@ -372,6 +498,10 @@ class Engine:
             running[asyncio.ensure_future(self._search_entity(ent, ctx, report))] = (ent, depth)
 
         seen: set = set()
+        if resume:
+            for ent, depth, why in list(report.entities.values()):     # sources that had finished are skipped
+                seen.add(ent.key())
+                launch(ent, depth, why)
         for t in targets:
             if t.key() not in seen:       # 'Jose Garcia' and 'José García' are one search, not two
                 seen.add(t.key())
@@ -520,8 +650,12 @@ class Engine:
             self.events.on_log("debug", f"{s.name}: skipped ({why})")
             if why.startswith("needs config key"):
                 self._needs_key.setdefault(s.name, (why.split(": ", 1)[-1], s.description))
+        for s in run:
+            if (s.name, str(entity)) in self._done:
+                self._used[s.name] = s               # its global pass at the end still runs
         for stage in STAGES:
-            await asyncio.gather(*(self._run_source(s, entity, ctx, report) for s in run if s.stage == stage))
+            await asyncio.gather(*(self._run_source(s, entity, ctx, report) for s in run
+                                   if s.stage == stage and (s.name, str(entity)) not in self._done))
             if stage == "enrich":
                 self._crosscheck(report)  # late-stage sources (aliases, alts, emails) see corroborated accounts
 
@@ -587,6 +721,8 @@ class Engine:
             self._ran[source.name] = self._ran.get(source.name, 0) + 1
             if error and error != "cancelled":
                 self._failed[source.name] = error
+            elif not error:
+                self._done.add((source.name, str(entity)))
             self.events.on_source_done(source.name, entity, count, error)
 
 
