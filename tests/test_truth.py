@@ -4,6 +4,7 @@ import pytest
 from panoptes import benchmark
 from panoptes.calibration import mark, measure
 from panoptes.evidence import independent
+from panoptes.identity import resolve
 from panoptes.knowledge import Knowledge
 from panoptes.models import Entity, Finding, Report
 from panoptes.profile import build_profile
@@ -92,7 +93,9 @@ def test_verdicts_stay_visible_and_are_measured_once():
     assert items["Jane Doe"] == "rejected" and items["j@example.com"] == "confirmed"
     again = Report.from_dict(r.to_dict())
     c = measure([again, r])
-    assert sorted(c.pairs) == [(0.8, False), (0.9, True)] and c.cases == 1
+    # what was stated: the fact (80%) times the page being the subject's
+    stated = round(0.8 * resolve(report(F("github", "https://github.com/jdoe42"))).people[0].probability, 3)
+    assert sorted(c.pairs) == [(stated, False), (0.9, True)] and c.cases == 1
     mark(r, [a], None)
     assert len(measure([r]).pairs) == 1
     with pytest.raises(ValueError):

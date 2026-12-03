@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Whose page is it?** Pages are grouped into people by what they say about their owner, and each group is weighed
+  against what you supplied. Confidence is now how sure it is that something exists *and* that it is the subject's.
+  Other people's pages stay listed, with the reason. New People tab, report section and `panoptes cases people`.
+- **Is this them?** One question, about the person whose answer settles the most; it re-scores the whole case.
+- Leads from pages that are probably somebody else's are searched as unverified leads.
+
 ## 1.5.0
 
 Truth release: confidence should mean something, and everything found is shown.

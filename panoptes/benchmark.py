@@ -44,7 +44,8 @@ class World:
     truth: set[tuple[str, str]] = field(default_factory=set)
 
     @classmethod
-    def make(cls, seed: int) -> "World":
+    def make(cls, seed: int, hard: bool = False) -> "World":
+        """`hard`: one rival owns as many pages as the subject, pages say less, names are shortened and people moved."""
         r = random.Random(seed)
         w = cls(seed)
 
@@ -53,18 +54,19 @@ class World:
             return Person(name, r.choice(CITIES), r.choice(FIRMS),
                           f"{name.lower().replace(' ', '.')}{r.randint(1, 99)}@example.com")
         me = w.subject = person()
-        strangers = [person() for _ in range(3)]
+        strangers = [person() for _ in range(1 if hard else 3)]
         namesake = person()
         namesake.name = me.name
         w.handle = f"{me.name.split()[0][0]}{me.name.split()[1]}{r.choice(['', '', r.randint(10, 99)])}".lower()
-        shared = r.choice((0.05, 0.25, 0.5))            # how contested the handle is
+        shared = r.choice((0.3, 0.45, 0.6) if hard else (0.05, 0.25, 0.5))            # how contested the handle is
         for site in r.sample(SITES, r.randint(6, 12)):
             label, host = site.split()
             roll = r.random()
             owner = None if roll < 0.12 else r.choice(strangers + [namesake]) if roll < 0.12 + shared else me
-            stale = owner is me and r.random() < 0.12
+            stale = owner is me and r.random() < (0.35 if hard else 0.12)
+            short = hard and r.random() < 0.4
             w.pages.append({"site": label, "host": host, "url": f"https://{host}/{w.handle}", "owner": owner,
-                            "name": owner.name if owner and r.random() < 0.6 else "",
+                            "name": (owner.name.split()[0] if short else owner.name) if owner and r.random() < (0.4 if hard else 0.6) else "",
                             "city": (r.choice(CITIES) if stale else owner.city) if owner and r.random() < 0.4 else "",
                             "firm": owner.firm if owner and r.random() < 0.25 else "",
                             "email": owner.email if owner and r.random() < 0.2 else "",
@@ -125,7 +127,8 @@ def _judge(w: World, item) -> bool | None:
     if item.section in ("social", "gaming", "dev", "accounts"):
         return ("account", item.url or v) in w.truth
     if item.label in ("Name", "Alias / display name"):
-        return ("name", v.lower()) in w.truth
+        # a first name is right about the subject as far as it goes
+        return ("name", v.lower()) in w.truth or v.lower() == w.subject.name.split()[0].lower()
     if "@" in v and item.section == "contact":
         return ("email", v.lower()) in w.truth
     if item.section == "places" and item.label == "Place":
@@ -183,19 +186,26 @@ def calibration_error(pairs: list[tuple[float, bool]]) -> float:
     return sum(b["items"] * abs(b["said"] - b["right"]) for b in bands(pairs)) / len(pairs) if pairs else 0.0
 
 
-async def _run(worlds: int, seed: int) -> Result:
+async def _run(worlds: int, seed: int, hard: bool = False, answers: int = 0) -> Result:
     from panoptes.config import Config
     from panoptes.engine import Engine
+    from panoptes.identity import answer, resolve
     from panoptes.profile import build_profile
     from panoptes.sources.base import SearchOptions
     res = Result()
     for i in range(worlds):
-        w = World.make(seed * 10_000 + i)
+        w = World.make(seed * 10_000 + i, hard)
         targets = [Entity("username", w.handle)]
         if i % 2:
             targets.append(Entity("name", w.subject.name))
         report = await Engine(Config({}), SearchOptions(depth=2), sources=_sources(w)).run(targets)
         res.worlds += 1
+        for _ in range(answers):                    # the investigator answers "Is this them?" truthfully
+            asked = resolve(report).question()
+            if asked is None:
+                break
+            owners = [p["owner"] for p in w.pages if any(x.url == p["url"] for x in asked.pages)]
+            answer(report, asked, "right" if owners.count(w.subject) * 2 > len(owners) else "wrong")
         shown = set()
         for sec in build_profile(report, final=True).sections:
             for it in sec.items:
@@ -226,10 +236,10 @@ async def _run(worlds: int, seed: int) -> Result:
     return res
 
 
-def run(worlds: int = 200, seed: int = 1) -> Result:
+def run(worlds: int = 200, seed: int = 1, hard: bool = False, answers: int = 0) -> Result:
     import random as _random
     state = _random.getstate()
     try:
-        return asyncio.run(_run(worlds, seed))
+        return asyncio.run(_run(worlds, seed, hard, answers))
     finally:
         _random.setstate(state)

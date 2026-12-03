@@ -738,6 +738,39 @@ def config_unset(key: str):
     console.print(f"[green]Removed[/] {key}")
 
 
+@cases_app.command("people")
+def cases_people(case_id: int, answer_: Optional[str] = typer.Option(None, "--answer", help="NUMBER=yes | NUMBER=no | NUMBER=clear"),
+                 as_json: bool = typer.Option(False, "--json")):
+    """The people a case's pages belong to, how likely each is the subject and why. --answer 2=no says who it isn't."""
+    import json
+    from panoptes.identity import answer, resolve
+    from panoptes.storage import update_case
+    report = _load_or_exit(case_id)
+    who = resolve(report)
+    if answer_:
+        m = re.fullmatch(r"(\d+)=(yes|no|clear)", answer_.strip().lower())
+        if not m or not 1 <= int(m.group(1)) <= len(who.people):
+            raise typer.BadParameter("use a number from the list, e.g. 2=no")
+        answer(report, who.people[int(m.group(1)) - 1], {"yes": "right", "no": "wrong", "clear": None}[m.group(2)])
+        update_case(case_id, report)
+        who = resolve(report)
+    if as_json:
+        print(json.dumps([p.to_dict() for p in who.people], indent=2, ensure_ascii=False))
+        return
+    t = Table(border_style="grey37", header_style="bold yellow", expand=True)
+    for col in ("#", "Subject?", "Who", "Pages", "Why"):
+        t.add_column(col, overflow="fold")
+    for i, p in enumerate(who.people, 1):
+        t.add_row(str(i), f"{p.probability:.0%}", Text(p.summary), Text("\n".join(f"{x.title}: {x.url}" for x in p.pages)),
+                  Text("; ".join(p.why)))
+    console.print(t)
+    if who.blank:
+        console.print(f"[dim]{len(who.blank)} more page(s) say nothing about their owner[/]")
+    q = who.question()
+    if q:
+        console.print(f"[bold yellow]Is this them?[/] ", Text(q.summary), f"  --answer {who.people.index(q) + 1}=yes|no")
+
+
 @cases_app.command("verdict")
 def cases_verdict(case_id: int, value: str = typer.Argument(help="The finding's value, as shown"),
                   verdict: str = typer.Argument(help="right | wrong | clear")):
@@ -790,11 +823,13 @@ def calibration(as_json: bool = typer.Option(False, "--json")):
 
 @app.command()
 def benchmark(worlds: int = typer.Option(100, "--worlds", "-n", min=1), seed: int = typer.Option(1, "--seed"),
+              hard: bool = typer.Option(False, "--hard", help="Contested handles, terse pages, people who moved"),
+              answers: int = typer.Option(0, "--answers", help="How many 'Is this them?' questions get answered"),
               as_json: bool = typer.Option(False, "--json")):
     """Test the reasoning on invented people with known answers (offline; for comparing versions)."""
     import json
     from panoptes.benchmark import run
-    res = run(worlds, seed)
+    res = run(worlds, seed, hard, answers)
     d = res.to_dict()
     if as_json:
         print(json.dumps(d, indent=2))
