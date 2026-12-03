@@ -103,6 +103,10 @@
       <tr><td><code>"Jane Doe"</code></td><td>A person's name</td></tr>
       <tr><td><code>example.com</code>, <code>203.0.113.7</code></td><td>A domain or an IP address</td></tr>
       <tr><td><code>40.6892, -74.0445</code></td><td>A location</td></tr>
+      <tr><td>A wallet address or <code>name.eth</code></td><td>A crypto wallet: balance, activity, sanctions and linked identities</td></tr>
+      <tr><td><code>CVE-2021-44228</code>, <code>AS13335</code></td><td>A known vulnerability, or a network</td></tr>
+      <tr><td><code>1HGCM82633A004352</code></td><td>A vehicle (VIN): make, model, where it was built and recalls</td></tr>
+      <tr><td>An MD5, SHA-1 or SHA-256 hash</td><td>A file hash: which known file it is, or whether it is malware</td></tr>
       <tr><td>A photo or document</td><td>A file: metadata, GPS, faces, text and reverse image search</td></tr>
     </table>
     <p>Separate several targets with <code>;</code>. If Panoptes guesses the wrong type, pick it from the type box or use <code>all</code> to try every reading.</p>
@@ -119,13 +123,23 @@
       <li><b>Below 50%:</b> a lead or a guess. Panoptes lists it but doesn't follow it unless something else backs it up.</li>
     </ul>
     <p>Each finding also shows what <em>corroborated</em> it and what <em>conflicts</em> with it. A profile whose real name contradicts the confirmed one is flagged so you don't merge two different people.</p>
+    <h3>Breaches</h3>
+    <p>What leaked, where, when, how the passwords were stored and how many accounts were hit. Every breach says how certain that is:</p>
+    <ul>
+      <li><b>Confirmed:</b> a leaked record was seen, so those fields did leak. Panoptes keeps the names of the fields and never shows or stores passwords.</li>
+      <li><b>Likely:</b> the address or handle is listed in the breach, and the breach is documented to hold these kinds of data.</li>
+      <li><b>Possible:</b> only an account on a service that was breached is known. It may or may not have been part of it.</li>
+      <li><b>Not documented:</b> it is listed in a leak nobody has described. Panoptes says so instead of guessing.</li>
+    </ul>
+    <p>A breach listed for a username can belong to someone else who uses the same name, so those stay marked as unconfirmed. Ransomware claims come from the criminals themselves and are shown as claims.</p>
     <h3>Graph</h3>
     <p>How everything connects, grouped by category. Click a node to inspect it. Right-click to run a new search from it, which extends the open case.</p>
     <h3>Cases and exports</h3>
-    <p>Every search is saved automatically. Reopen old cases with File &gt; Open saved case, and export them from the File menu as HTML (with the graph), JSON, CSV or STIX 2.1 for OpenCTI and MISP.</p>
+    <p>Every search is saved automatically. Reopen old cases with File &gt; Open saved case, and export them from the File menu as HTML (with the graph), Markdown, JSON, CSV, GraphML for Gephi and yEd, or STIX 2.1 for OpenCTI and MISP.</p>
+    <p>To see what changed, select two cases in that window (Ctrl+click) and choose <b>Compare two</b>. In the terminal, <code>panoptes cases recheck N</code> searches a case again and shows only what is new, changed or gone.</p>
 
     <h2 id="investigate">Full investigations</h2>
-    <p>When you know several things about one subject, use <b>Full investigation</b>. Enter everything you have, names, usernames, emails, phones, domains, companies, places, wallets, files and notes, and choose which capabilities to run. Everything you enter is treated as confirmed, which lets Panoptes verify weaker findings against it.</p>
+    <p>When you know several things about one subject, use <b>Full investigation</b>. Enter everything you have, names, usernames, emails, phones, domains, companies, places, wallets, vehicles, files and notes, and choose which capabilities to run. Everything you enter is treated as confirmed, which lets Panoptes verify weaker findings against it.</p>
     <p>The <b>Capabilities</b> menu turns individual techniques on or off: cooperative mode, face recognition, reverse image search, the alternate-account finder, site learning and the dark web.</p>
     <p><b>Resources</b> sets how hard Panoptes works your computer. <em>Feather</em> runs a trickle of requests at idle priority, <em>Light</em> uses fewer connections and a lower priority so you can keep working, <em>Heavy</em> and <em>Ultra</em> run far more in parallel (Ultra also raises priority) for the fastest results. Every level checks the same sites and finds the same results.</p>
 
@@ -169,15 +183,21 @@
 <span class="p">$ </span>panoptes update                       <span class="c"># refresh the site databases</span>
 <span class="p">$ </span>panoptes gui                          <span class="c"># open the desktop app</span>
 <span class="p">$ </span>panoptes cases list | show N | export N FILE | delete N
+<span class="p">$ </span>panoptes cases breaches N             <span class="c"># what leaked, where and when</span>
+<span class="p">$ </span>panoptes cases diff N M               <span class="c"># what changed between two cases</span>
+<span class="p">$ </span>panoptes cases recheck N              <span class="c"># search again, show only changes (exit code 3 if any)</span>
+<span class="p">$ </span>panoptes breach TARGET                <span class="c"># breaches of an email, username or domain, or one breach by name</span>
+<span class="p">$ </span>panoptes password                     <span class="c"># is a password in known breaches? it never leaves your computer</span>
 <span class="p">$ </span>panoptes config show | set KEY VALUE | unset KEY
 <span class="p">$ </span>panoptes login add SITE "COOKIE" | list | remove SITE</pre>
     <h3>Useful search options</h3>
     <table>
       <tr><th>Option</th><th>Effect</th></tr>
-      <tr><td><code>-t, --type</code></td><td>Force the type: username, email, phone, name, company, domain, ip, location, file, crypto, onion, all</td></tr>
+      <tr><td><code>-t, --type</code></td><td>Force the type: username, email, phone, name, company, domain, ip, location, file, crypto, onion, bssid, hash, cve, asn, vin, all</td></tr>
       <tr><td><code>-d, --depth</code></td><td>How many hops of new leads to follow (0 to 4, default 1)</td></tr>
       <tr><td><code>-s, --scope</code></td><td>Username site list: quick, standard or full</td></tr>
-      <tr><td><code>-o, --output</code></td><td>Write a report: <code>.html</code>, <code>.json</code>, <code>.csv</code> or <code>.stix.json</code></td></tr>
+      <tr><td><code>-f, --file</code></td><td>Read targets from a text file, one per line</td></tr>
+      <tr><td><code>-o, --output</code></td><td>Write a report: <code>.html</code>, <code>.md</code>, <code>.json</code>, <code>.csv</code>, <code>.graphml</code> or <code>.stix.json</code></td></tr>
       <tr><td><code>-P, --profile</code></td><td>feather, light, balanced, heavy or ultra</td></tr>
       <tr><td><code>--nsfw</code></td><td>Include adult sites in username checks</td></tr>
       <tr><td><code>--name-perms</code></td><td>Turn a full name into candidate usernames and search them</td></tr>

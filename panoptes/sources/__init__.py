@@ -6,7 +6,12 @@ from panoptes.sources.base import Context, SearchOptions, Source
 from panoptes.sources.breaches import (CombSource, HIBPSource, InfostealerSource, LeakCheckSource, XposedOrNotSource)
 from panoptes.sources.company import (CompaniesHouseSource, EDGARSource, GLEIFSource, LittleSisSource,
                                       OpenCorporatesSource, OpenSanctionsSource)
-from panoptes.sources.crypto import CryptoWalletSource
+from panoptes.sources.community import CommunityProfilesSource
+from panoptes.sources.crypto import CryptoWalletSource, Web3IdentitySource
+from panoptes.sources.exposure import ExposureInferenceSource, RansomwareSource, SiteBreachSource
+from panoptes.sources.infra import (ASNSource, MailSecuritySource, ThreatFeedsSource, VulnIntelSource, WebSecuritySource)
+from panoptes.sources.objects import HashLookupSource, MacVendorSource, VINSource
+from panoptes.sources.works import EmailFootprintSource, OrganisationRecordsSource, PublishedWorksSource
 from panoptes.sources.darkweb import AhmiaSource, OnionScanSource, OnionSearchSource
 from panoptes.sources.deep import AltAccountSource, SiteDiscoverySource, UsernameDomainsSource
 from panoptes.sources.domain import DNSSource, RDAPDomainSource, SubdomainSource, WaybackSource, WebsiteSource
@@ -55,33 +60,34 @@ SOURCES: list[Source] = [
     InfostealerSource(), ProfileMetadataSource(), LinkPagesSource(), SiteDiscoverySource(), AltAccountSource(),
     EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
     LinkedInSource(), SteamSource(), GamingSource(), SocialDiscoverySource(), FacebookSearchSource(),
-    LinkedInSearchSource(), InstagramSearchSource(),
+    LinkedInSearchSource(), InstagramSearchSource(), CommunityProfilesSource(), Web3IdentitySource(),
     # search engines, news, public records
     WebSearchSource(), CorrelatedSearchSource(), NewsSource(), PublicRecordsSource(),
     # email
     EmailBasicsSource(), EmailIdentitySource(), RegistrationSource(), EmailSitesSource(), GravatarSource(), GoogleAccountSource(),
     GitHubEmailSource(), PGPKeySource(), XposedOrNotSource(), HIBPSource(), CombSource(), CombUsernameSource(), ProtonSource(),
-    DeHashedSource(), SnusbaseSource(), LeakCheckProSource(), IntelXSource(),
+    DeHashedSource(), SnusbaseSource(), LeakCheckProSource(), IntelXSource(), EmailFootprintSource(), ExposureInferenceSource(),
     # phone / name
     PhoneInfoSource(), PhoneRegistrationSource(), NumverifySource(), PhoneLeadsSource(), NameUsernamesSource(),
-    NameLeadsSource(), NameDirectorySource(), WikidataSource(), WhitePagesSource(), USPeopleSource(), SocialPageReaderSource(),
+    NameLeadsSource(), NameDirectorySource(), WikidataSource(), WhitePagesSource(), USPeopleSource(), SocialPageReaderSource(), PublishedWorksSource(),
     # companies & people networks
     SexOffenderRegistrySource(), USRecordsSource(), OffshoreLeaksSource(), USASpendingSource(),
     GLEIFSource(), OpenCorporatesSource(), CompaniesHouseSource(), EDGARSource(), LittleSisSource(), OpenSanctionsSource(),
     IcelandRegistrySource(), NorwayRegistrySource(), DenmarkRegistrySource(), FinlandRegistrySource(),
-    FranceRegistrySource(), CodeSearchSource(),
+    FranceRegistrySource(), CodeSearchSource(), OrganisationRecordsSource(), SiteBreachSource(), RansomwareSource(),
     # domain
     DNSSource(), RDAPDomainSource(), SubdomainSource(), DNSBruteSource(), TLSCertificateSource(), WebsiteSource(),
     SiteReaderSource(),
     HarvesterSource(), HistoricalURLSource(), LookalikeSource(), DomainReputationSource(), WaybackSource(),
+    ThreatFeedsSource(), MailSecuritySource(), WebSecuritySource(),
     # ip
-    GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), ReverseDNSSource(), ReverseIPSource(),
+    GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), ReverseDNSSource(), ReverseIPSource(), VulnIntelSource(), ASNSource(),
     # geo / wifi
-    LocationSource(), WigleSource(),
+    LocationSource(), WigleSource(), MacVendorSource(),
     # dark web
     AhmiaSource(), OnionSearchSource(), OnionScanSource(),
     # crypto / files / images
-    CryptoWalletSource(), FileMetadataSource(), ImageTextSource(), AIVisionSource(), VisualGeolocationSource(),
+    CryptoWalletSource(), HashLookupSource(), VINSource(), FileMetadataSource(), ImageTextSource(), AIVisionSource(), VisualGeolocationSource(),
     ImageIntelSource(), ImageLocationVerdictSource(),
     # cross-source synthesis
     LocationSynthesisSource(),

@@ -4,7 +4,10 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-KINDS = ("username", "email", "phone", "domain", "ip", "name", "company", "location", "crypto", "file", "onion", "bssid")
+KINDS = ("username", "email", "phone", "domain", "ip", "name", "company", "location", "crypto", "file", "onion", "bssid",
+         "hash", "cve", "asn", "vin")
+# lists in a finding's data that grow when another source reports the same thing
+UNION_KEYS = {"exposed", "leaked_fields", "secrets_leaked", "provider_fields"}
 
 
 @dataclass(frozen=True)
@@ -75,7 +78,10 @@ class Finding:
             self.confidence = max(self.confidence, other.confidence)
         self.sources |= other.sources
         for k, v in other.data.items():
-            self.data.setdefault(k, v)
+            if k in UNION_KEYS and isinstance(v, list) and isinstance(self.data.get(k), list):
+                self.data[k] = list(dict.fromkeys([*self.data[k], *v]))   # each provider knows part of what leaked
+            else:
+                self.data.setdefault(k, v)
         if not self.url and other.url:
             self.url = other.url
         for p in other.pivots:
@@ -119,9 +125,13 @@ class Report:
         existing = self.findings.get(key)
         if existing is None:
             self.findings[key] = finding
-            return finding, True
-        existing.merge(finding)
-        return existing, False
+        else:
+            existing.merge(finding)
+            finding = existing
+        if finding.category == "breach":
+            from panoptes.breachintel import explain
+            explain(finding)
+        return finding, existing is None
 
     @classmethod
     def from_dict(cls, d: dict) -> "Report":

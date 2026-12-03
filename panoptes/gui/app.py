@@ -23,7 +23,8 @@ from panoptes.config import KNOWN_KEYS, Config
 from panoptes.detect import parse_target
 from panoptes.engine import LOG_FILE, Engine, Events, investigation_options, make_client
 from panoptes.models import KINDS, Entity, Finding, Report
-from panoptes.report import SEV_ORDER, category_rank, export, graph_data
+from panoptes.breachintel import display
+from panoptes.report import SEV_ORDER, breach_html, category_rank, export, graph_data
 from panoptes.sources import SOURCES, SearchOptions
 from panoptes.sources import accounts as accounts_mod
 from panoptes.sources import sitedb
@@ -50,7 +51,7 @@ SEV_COLORS = {"high": "#f85149", "medium": "#d29922", "low": "#58a6ff", "info": 
 NODE_COLORS = {"username": "#3fb950", "email": "#d2a8ff", "domain": "#79c0ff", "ip": "#e3b341", "phone": "#58a6ff",
                "name": "#ffa657", "crypto": "#f778ba", "file": "#a5d6ff", "account": "#2ea043", "breach": "#f85149",
                "location": "#e3b341", "related-domain": "#79c0ff", "lookalike": "#f0883e", "person": "#ffa657",
-               "wallet": "#f778ba"}
+               "wallet": "#f778ba", "hash": "#a5d6ff", "cve": "#f85149", "asn": "#e3b341", "vin": "#a5d6ff"}
 
 STYLE = f"""
 QWidget {{ background: #0d1117; color: #e6edf3; font-size: 13px; }}
@@ -548,7 +549,9 @@ class InvestigationDialog(QDialog):
               ("company", "Companies / organisations", "Acme Ltd; Example Inc  (separate with ;)"),
               ("location", "Places / coordinates", "Portland, OR; 40.6892, -74.0445  (separate with ;)"),
               ("crypto", "Crypto wallets", "bc1… / 0x…"), ("onion", ".onion sites", "needs Tor proxy in Settings"),
-              ("file", "Images / documents", "paths or URLs")]
+              ("file", "Images / documents", "paths or URLs"), ("vin", "Vehicles (VIN)", "17-character VIN"),
+              ("hash", "File hashes", "MD5 / SHA-1 / SHA-256"), ("asn", "Networks (AS numbers)", "AS13335"),
+              ("cve", "Vulnerabilities", "CVE-2021-44228")]
     SEMICOLON = {"company", "location"}
 
     def __init__(self, parent=None):
@@ -684,6 +687,10 @@ class CasesDialog(QDialog):
         delete = QPushButton("Delete")
         delete.clicked.connect(self._delete)
         row.addWidget(delete)
+        comp = QPushButton("Compare two")
+        comp.setToolTip("Select two cases (Ctrl+click) to see what is new, changed or gone between them")
+        comp.clicked.connect(self._compare)
+        row.addWidget(comp)
         row.addStretch(1)
         open_btn = QPushButton("Open")
         open_btn.setObjectName("primary")
@@ -708,6 +715,24 @@ class CasesDialog(QDialog):
         self.selected = self._current()
         if self.selected is not None:
             self.accept()
+
+    def _compare(self):
+        ids = sorted({int(self.table.item(i.row(), 0).text()) for i in self.table.selectionModel().selectedRows()})
+        if len(ids) != 2:
+            QMessageBox.information(self, "Panoptes", "Select exactly two cases (Ctrl+click) to compare.")
+            return
+        from panoptes.compare import compare, to_markdown
+        old, new = (storage.load_case(i) for i in ids)
+        if not old or not new:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Case #{ids[0]} compared with #{ids[1]}")
+        dlg.resize(860, 620)
+        lay = QVBoxLayout(dlg)
+        view = QTextBrowser()
+        view.setMarkdown(to_markdown(compare(old, new)))
+        lay.addWidget(view)
+        dlg.exec()
 
     def _delete(self):
         cid = self._current()
@@ -789,6 +814,11 @@ class MainWindow(QMainWindow):
         self.net.finished.connect(self._image_loaded)
         self.right_tabs.addTab(self.overview, "Overview")
         self.right_tabs.addTab(self.details, "Details")
+        self.breaches = QTextBrowser()
+        self.breaches.setOpenLinks(False)
+        self.breaches.anchorClicked.connect(self._on_link)
+        self._breach_report: Report | None = None
+        self.right_tabs.addTab(self.breaches, "Breaches")
         self.right_tabs.addTab(self.graph, "Graph")
         from panoptes.gui.browser_tab import BrowserTab
         self.browser_tab = BrowserTab()
@@ -835,7 +865,8 @@ class MainWindow(QMainWindow):
         m.addAction("New full investigation…", self.open_investigation)
         m.addAction("Open saved case…", self.open_case)
         m.addSeparator()
-        for label, ext in (("Export HTML report…", "html"), ("Export JSON…", "json"), ("Export CSV…", "csv"),
+        for label, ext in (("Export HTML report…", "html"), ("Export Markdown…", "md"), ("Export JSON…", "json"),
+                           ("Export CSV…", "csv"), ("Export graph (GraphML - Gephi, yEd)…", "graphml"),
                            ("Export STIX 2.1 (OpenCTI/MISP)…", "stix.json")):
             act = m.addAction(label)
             act.triggered.connect(lambda _=False, e=ext: self.export(e))
@@ -1162,6 +1193,7 @@ class MainWindow(QMainWindow):
         self.log_view.clear()
         self.report = None
         self.graph.render_report(None, keep_layout=False)
+        self._show_breaches(None)
         self._profile_root_item()
 
     def _on_done(self, report: Report | None):
@@ -1194,6 +1226,7 @@ class MainWindow(QMainWindow):
             if self._dossier_live or self.right_tabs.currentWidget() is self.overview:
                 self._render_dossier(profile)
             self._show_graph(report, final=True)
+            self._show_breaches(report)
         if self.pending:
             ents, only = self.pending.pop(0)
             QTimer.singleShot(200, lambda: self.extend_case(ents, only))
@@ -1261,6 +1294,25 @@ class MainWindow(QMainWindow):
         self.overview.setHtml("".join(parts))
         bar.setValue(pos)
 
+    def _show_breaches(self, report: Report | None):
+        """The Breaches tab: drawn now if it's visible, otherwise when it's opened. The tab names how many there are."""
+        self._breach_report = report
+        n = sum(1 for f in report.findings.values() if f.category == "breach" and f.title == "Data breach") if report else 0
+        self.right_tabs.setTabText(self.right_tabs.indexOf(self.breaches), f"Breaches · {n}" if n else "Breaches")
+        if self.right_tabs.currentWidget() is self.breaches:
+            self._render_breaches()
+
+    def _render_breaches(self):
+        body = breach_html(self._breach_report) if self._breach_report else ""
+        bar = self.breaches.verticalScrollBar()
+        pos = bar.value()
+        self.breaches.setHtml(
+            f"<style>a{{color:#58a6ff}} small{{color:#8b949e}} h3{{color:{ACCENT}}}</style>"
+            f'<div style="font-family:{FONTS};color:#e6edf3">'
+            + (body or "<p style='color:#8b949e'>No breaches found. When one is, this tab says what leaked, where, when "
+                       "and how certain that is.</p>") + "</div>")
+        bar.setValue(pos)
+
     # ---- live profile
     def _on_snapshot(self, snap):
         self.last_profile = snap.profile
@@ -1268,6 +1320,7 @@ class MainWindow(QMainWindow):
         if self._dossier_live and self.right_tabs.currentWidget() is self.overview:
             self._render_dossier(snap.profile)
         self._show_graph(snap.report, final=snap.final)
+        self._show_breaches(snap.report)
 
     def _show_graph(self, report, final: bool):
         """Draw now if the Graph tab is visible, otherwise when it's opened."""
@@ -1283,6 +1336,8 @@ class MainWindow(QMainWindow):
         if w is self.graph and self._graph_dirty is not None:
             self.graph.render_report(self._graph_dirty, keep_layout=True)
             self._graph_dirty = None
+        elif w is self.breaches:
+            self._render_breaches()
         elif w is self.overview and self.last_profile is not None:
             self._render_dossier(self.last_profile)
 
@@ -1424,6 +1479,9 @@ class MainWindow(QMainWindow):
             urls += self._images_for(f)
         images = self._image_html(list(dict.fromkeys(urls))[:6])
         value = f'<a href="{e(it.url)}">{e(it.value)}</a>' if it.url else e(it.value)
+        about = next((f.data["about"] for f in it.findings if f.category == "breach" and f.data.get("about")), None)
+        if about:
+            value += f"<br><span style='color:#8b949e'>{e(about)}</span>"
         pivots, seen = [], set()
         for f in it.findings:
             for p in f.pivots:
@@ -1489,6 +1547,7 @@ class MainWindow(QMainWindow):
             self._render_profile(profile)
             self._render_dossier(profile)
             self._show_graph(report, final=True)
+            self._show_breaches(report)
             self.target.setText(" ; ".join(t.value for t in report.targets))
             self.status_label.setText(f"Opened case #{dlg.selected} · {len(report.findings)} findings")
 
@@ -1574,14 +1633,14 @@ class MainWindow(QMainWindow):
             cat.setForeground(1, QColor("#8b949e"))
         conf = int(f.confidence * 100)
         item.setText(0, f.title)
-        item.setText(1, f.value)
+        item.setText(1, display(f))
         item.setText(2, ", ".join(sorted(f.sources)))
         item.setText(3, f"{conf}%")
         item.setForeground(3, QColor("#3fb950" if conf >= 80 else "#e3b341" if conf >= 60 else "#f85149"))
         item.setForeground(2, QColor("#8b949e"))
         if f.url:
             item.setForeground(1, QColor("#58a6ff"))
-        item.setToolTip(1, f.url or f.value)
+        item.setToolTip(1, display(f) if f.category == "breach" else f.url or f.value)
         if f.category == "insight":
             sev = f.data.get("severity", "info")
             item.setForeground(0, QColor(SEV_COLORS.get(sev, "#8b949e")))
@@ -1779,10 +1838,15 @@ class MainWindow(QMainWindow):
         e = html.escape
         images = self._image_html(self._images_for(f))
         value = f'<a href="{e(f.url)}">{e(f.value)}</a>' if f.url else e(f.value)
+        if f.category == "breach" and f.data.get("summary"):
+            value += f"<br>{e(f.data['summary'])}"
+            if f.data.get("about"):
+                value += f"<br><span style='color:#8b949e'>{e(f.data['about'])}</span>"
         pivots = "".join(
             f'<li><a href="panoptes://search?kind={quote(p.kind)}&value={quote(p.value)}">Search {e(p.kind)}: '
             f'<b>{e(p.value)}</b></a></li>' for p in f.pivots)
-        data = json.dumps(f.data, indent=2, ensure_ascii=False, default=str) if f.data else ""
+        shown = {k: v for k, v in f.data.items() if f.category != "breach" or k not in ("documented", "about", "summary")}
+        data = json.dumps(shown, indent=2, ensure_ascii=False, default=str) if shown else ""
         self.details.setHtml(f"""
         <div style="font-family:{FONTS};color:#e6edf3">
         <div style="color:{CATEGORY_COLORS.get(f.category, ACCENT)};text-transform:uppercase;font-size:11px">{e(f.category)}</div>

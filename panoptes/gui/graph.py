@@ -22,10 +22,12 @@ COLORS = {"username": "#3fb950", "email": "#d2a8ff", "domain": "#79c0ff", "ip": 
           "profile": "#58a6ff", "alias": "#ffa657", "relationship": "#d2a8ff", "associate": "#79c0ff",
           "image-link": "#ffa657", "face-match": "#ff7b72", "image-match": "#a5d6ff", "web": "#8b949e", "news": "#8b949e",
           "record": "#d2a8ff", "threat": "#f85149", "darkweb": "#bc8cff", "subdomain": "#6e7681", "summary": ACCENT,
-          "insight": "#f85149", "lookalike": "#f0883e", "related-domain": "#79c0ff", "wallet": "#f778ba", "geo": "#e3b341"}
+          "insight": "#f85149", "lookalike": "#f0883e", "related-domain": "#79c0ff", "wallet": "#f778ba", "geo": "#e3b341",
+          "hash": "#a5d6ff", "cve": "#f85149", "asn": "#e3b341", "vin": "#a5d6ff"}
 DEFAULT_CATS = {"account", "alt-account", "email", "alias", "profile", "location", "breach", "relationship", "associate",
                 "image-link", "face-match", "threat", "darkweb", "related-domain", "wallet", "phone", "record", "news"}
-ALL_CATS = sorted(set(COLORS) - {"username", "domain", "ip", "name", "crypto", "file", "company", "onion", "bssid"}
+ALL_CATS = sorted(set(COLORS) - {"username", "domain", "ip", "name", "crypto", "file", "company", "onion", "bssid",
+                              "hash", "cve", "asn", "vin"}
                   | {"web", "subdomain", "lookalike", "image-match", "geo"})
 
 
