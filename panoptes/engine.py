@@ -425,7 +425,7 @@ class Engine:
             current &= only
         limit = self.options.max_entities_per_level if limit is None else limit
         candidates: dict[tuple, tuple[Entity, str, float]] = {}
-        doubtful, ambiguous = set(), set()
+        doubtful, ambiguous, unsettled, settled = set(), set(), set(), set()
         if self.options.cooperative:
             from panoptes.knowledge import ambiguous_handles, doubtful_entities, owned
             doubtful = doubtful_entities(report)
@@ -440,8 +440,8 @@ class Engine:
                 if f"amb:{key}" in told:
                     continue
                 told.append(f"amb:{key}")
-                self.events.on_log("info", f"{key} is shared by several different people - only following leads "
-                                           f"from accounts corroborated as the subject's")
+                self.events.on_log("info", f"{key} is shared by several different people - leads from accounts not "
+                                           f"tied to the subject are searched as unverified")
         name_leads = {p.value for f in report.findings.values() for p in f.pivots if p.kind == "name"}
         tied_names = {p.value for f in report.findings.values() for p in f.pivots if p.kind == "name"
                       and any("fuller name of" in str(x) for x in f.data.get("corroborated_by", []))}
@@ -459,7 +459,8 @@ class Engine:
                 continue
             if str(f.target) in doubtful:
                 continue
-            if ambiguous and not owned(report, f, ambiguous):
+            shared = bool(ambiguous) and not owned(report, f, ambiguous)
+            if shared and (f.confidence < 0.75 or min_conf is not None):
                 continue
             if f.data.get("conflicts_with"):
                 continue  # don't follow leads out of findings that look like a different person
@@ -472,8 +473,16 @@ class Engine:
                     from panoptes.knowledge import looks_like_name
                     if not looks_like_name(p.value) or _truncated(p.value, name_leads):
                         continue          # 'Jane Doe Photographer' / 'Jane Doe Smi' aren't people to search
+                if shared:          # a handle several people use: its names and addresses are searched, as unverified leads
+                    if p.kind not in ("name", "email"):
+                        continue
+                    unsettled.add(p.key())
+                elif p.kind != "name" or f.confidence >= 0.9 or f.data.get("corroborated_by"):
+                    settled.add(p.key())
                 if p.kind == "name" and f.confidence < 0.9 and not f.data.get("corroborated_by"):
-                    continue  # only follow a real name once it's well established
+                    if f.confidence < 0.75 or min_conf is not None:
+                        continue
+                    unsettled.add(p.key())  # one page's word for it: searched, but as an unverified lead
                 prev = candidates.get(p.key())
                 if prev is None or f.confidence > prev[2]:
                     candidates[p.key()] = (p, f"{f.target} → {f.title}", f.confidence)
@@ -486,7 +495,7 @@ class Engine:
         for e, via, conf in ranked[:limit]:
             parent = via.split(" → ")[0]
             t = conf * trust.get(parent, 1.0)
-            if any(k in via for k in GUESS_SOURCES):
+            if any(k in via for k in GUESS_SOURCES) or e.key() in unsettled - settled:
                 t = min(t, 0.6)
             if e.kind == "name" and e.value in tied_names:
                 t = max(t, min(0.95, trust.get(parent, 1.0)))   # tied to the subject's known name: as trusted as
@@ -603,7 +612,7 @@ def _local(ctx: Context, f: Finding) -> bool:
     return (bool(cc) and host.endswith("." + cc)) or any(p and p in text for p in places)
 
 
-def investigation_options(depth: int = 2, scope: str = "full", nsfw: bool = False, passive: bool = False,
+def investigation_options(depth: int = 2, scope: str = "full", nsfw: bool = True, passive: bool = False,
                           has_name: bool = False) -> SearchOptions:
     """Full-investigation preset: every capability on, deep pivots, full site catalog, bigger crawl."""
     options = SearchOptions(depth=depth, scope=scope, nsfw=nsfw, active_dns=not passive, name_permutations=has_name,

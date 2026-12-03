@@ -11,9 +11,9 @@ using System.Text;
 [assembly: System.Reflection.AssemblyDescription("Panoptes terminal launcher")]
 [assembly: System.Reflection.AssemblyCompany("Terrint Creations")]
 [assembly: System.Reflection.AssemblyCopyright("Copyright (C) 2026 Terrint Creations. GPL-3.0-or-later.")]
-[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("1.4.0")]
+[assembly: System.Reflection.AssemblyVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.5.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("1.5.0")]
 
 static class CliLauncher
 {

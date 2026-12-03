@@ -15,6 +15,7 @@ import re
 import time
 from dataclasses import dataclass, field
 
+from panoptes.evidence import independent
 from panoptes.models import Finding, Report, combine_confidence
 
 SECTIONS: list[tuple[str, str]] = [
@@ -41,7 +42,6 @@ SECTIONS: list[tuple[str, str]] = [
     ("unverified", "Unverified leads"),
 ]
 SECTION_TITLES = dict(SECTIONS)
-MAX_ITEMS = 400
 
 CATEGORY_SECTION = {
     "account": "accounts", "alt-account": "accounts", "alias": "identity",
@@ -169,19 +169,39 @@ class ProfileItem:
     targets: set[str] = field(default_factory=set)
     url: str | None = None
     findings: list[Finding] = field(default_factory=list)
-    status: str = "possible"            # confirmed | likely | possible | unverified | given
+    status: str = "possible"            # confirmed | likely | possible | unverified | given | rejected
     date: str | None = None             # timeline items
     severity: str | None = None         # insights
     note: str = ""
     facts: list[tuple[str, str]] = field(default_factory=list)   # accounts: what that profile itself says
 
     @property
+    def independent(self) -> int:
+        """Independent evidence behind this item. Something that ties it to the subject is a piece of its own."""
+        tied = any(f.data.get("corroborated_by") for f in self.findings)
+        return independent({x for f in self.findings for x in f.lineage()}) + tied
+
+    @property
+    def is_check(self) -> bool:
+        return bool(self.findings) and all(f.is_check for f in self.findings)
+
+    @property
+    def confidence_label(self) -> str:
+        return "to check" if self.is_check else f"{int(self.confidence * 100)}%"
+
+    @property
+    def verdict(self) -> str | None:
+        """Your own verdict on this item: right | wrong."""
+        return next((f.data["verdict"] for f in self.findings if f.data.get("verdict")), None)
+
+    @property
     def score(self) -> float:
-        return self.confidence + 0.04 * min(5, len(self.sources) - 1) + 0.02 * min(3, len(self.targets) - 1)
+        return self.confidence + 0.04 * min(5, max(0, self.independent - 1)) + 0.02 * min(3, len(self.targets) - 1)
 
     def to_dict(self) -> dict:
         return {"section": self.section, "label": self.label, "value": self.value, "confidence": round(self.confidence, 3),
-                "status": self.status, "sources": sorted(self.sources), "found_via": sorted(self.targets), "url": self.url,
+                "status": self.status, **({"check": True} if self.is_check else {}), "sources": sorted(self.sources),
+                "independent": self.independent, "found_via": sorted(self.targets), "url": self.url,
                 **({"date": self.date} if self.date else {}), **({"severity": self.severity} if self.severity else {}),
                 **({"note": self.note} if self.note else {}),
                 **({"facts": [{"label": a, "value": b} for a, b in self.facts]} if self.facts else {})}
@@ -322,11 +342,13 @@ def _item_key(section: str, f: Finding) -> tuple[str, str, str]:
 
 
 def _status(item: ProfileItem) -> str:
+    if item.verdict:
+        return "confirmed" if item.verdict == "right" else "rejected"       # you decided; it stays listed either way
     if item.section == "unverified":
         return "unverified"
     if "user" in item.sources or item.status == "given":
         return "given"
-    if item.confidence >= 0.85 and len(item.sources) >= 2:
+    if item.confidence >= 0.85 and item.independent >= 2:
         return "confirmed"
     if item.confidence >= 0.7:
         return "likely"
@@ -391,7 +413,8 @@ def unconfirmed_guesses(report: Report) -> set[str]:
 
 def _merge(item: ProfileItem, f: Finding, conf: float | None = None) -> None:
     conf = f.confidence if conf is None else conf
-    new = f.sources - item.sources
+    before = independent({x for g in item.findings for x in g.lineage()})
+    new = independent({x for g in [*item.findings, f] for x in g.lineage()}) > before
     item.confidence = combine_confidence(item.confidence, conf) if new else max(item.confidence, conf)
     item.sources |= f.sources
     item.targets.add(str(f.target))
@@ -572,8 +595,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         elif key != "timeline":
             items.sort(key=lambda i: (i.status != "given", -i.score, i.label.lower(), i.value.lower()))
         if items:
-            sections.append(Section(key, title, items[:MAX_ITEMS] if key != "timeline" else items[-MAX_ITEMS:],
-                                    len(items)))
+            sections.append(Section(key, title, items, len(items)))
 
     # Headline: the one-glance answer to "who is this?"
     def top(sec_key: str, label: str | None = None) -> str | None:
@@ -637,7 +659,7 @@ def profile_text(profile: Profile, limit: int = 12) -> str:
     for s in profile.sections:
         lines.append(f"\n{s.title} ({s.total})")
         for it in s.items[:limit]:
-            lines.append(f"  {it.label}: {it.value}  [{int(it.confidence * 100)}% {it.status}; {', '.join(sorted(it.sources))[:60]}]")
+            lines.append(f"  {it.label}: {it.value}  [{it.confidence_label} {it.status}; {', '.join(sorted(it.sources))[:60]}]")
         if s.total > limit:
             lines.append(f"  … {s.total - limit} more")
     return "\n".join(lines)

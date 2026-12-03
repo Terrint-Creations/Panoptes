@@ -112,7 +112,7 @@ def print_profile(report: Report, limit: int = 8, sections: set[str] | None = No
                         + (f" · exposure {h['exposure']}" if h.get("exposure") else "") + "[/]",
                         title="[bold]◉ Profile[/]", title_align="left", border_style="yellow", expand=True))
     status_style = {"given": "yellow", "confirmed": "green", "likely": "yellow", "possible": "dark_orange",
-                    "unverified": "dim"}
+                    "unverified": "dim", "rejected": "red"}
     for sec in p.sections:
         if sections is not None and sec.key not in sections:
             continue
@@ -127,7 +127,7 @@ def print_profile(report: Report, limit: int = 8, sections: set[str] | None = No
         items = sec.items[-limit:] if sec.key == "timeline" else sec.items[:limit]
         for it in items:
             t.add_row(it.label, it.value, ", ".join(sorted(it.sources - {"correlation"})),
-                      Text(f"{int(it.confidence * 100)}% {it.status}", style=status_style.get(it.status, "")))
+                      Text(f"{it.confidence_label} {it.status}", style=status_style.get(it.status, "")))
         if sec.total > len(items):
             t.add_row("[dim]…[/]", f"[dim]{sec.total - len(items)} more - `panoptes cases profile <id> --all`[/]", "", "")
         console.print(t)
@@ -174,7 +174,7 @@ def print_summary(report: Report, show_all: bool) -> None:
                 conf = int(f.confidence * 100)
                 cstyle = "green" if conf >= 80 else "yellow" if conf >= 60 else "red"
                 table.add_row(Text(cat, style=CATEGORY_STYLE.get(cat, "")), f.title, display(f),
-                              ", ".join(sorted(f.sources)), Text(f"{conf}%", style=cstyle))
+                              ", ".join(sorted(f.sources)), Text(f.confidence_label, style="dim" if f.is_check else cstyle))
             if len(items) > limit:
                 table.add_row("", f"[dim]… {len(items) - limit} more[/]", "[dim]use --all or export a report[/]", "", "")
         console.print(table)
@@ -183,14 +183,15 @@ def print_summary(report: Report, show_all: bool) -> None:
     for f in report.findings.values():
         counts[f.category] = counts.get(f.category, 0) + 1
     breakdown = " · ".join(f"{n} {c}" for c, n in sorted(counts.items(), key=lambda kv: category_rank(kv[0])))
-    console.print(Panel(f"[bold]{len(report.findings)}[/] findings across [bold]{len(report.entities)}[/] "
+    checks = sum(f.is_check for f in report.findings.values())
+    console.print(Panel(f"[bold]{len(report.findings) - checks}[/] findings and [bold]{checks}[/] places to check across [bold]{len(report.entities)}[/] "
                         f"entities in {elapsed:.1f}s\n[dim]{breakdown}[/]", border_style="yellow", expand=False))
 
 
 def print_breaches(report: Report, limit: int = 60) -> None:
     """What leaked, where and when - one line per breach, worst first."""
     from panoptes.breachintel import listed, rows
-    found = [r for r in rows(report) if not r["doubtful"]]
+    found = rows(report)              # unverified ones too: the Certainty column says so
     if not found:
         return
     t = Table(title=f"[bold red]Breaches & exposure[/] [dim]{len(found)}[/]", title_justify="left", border_style="red",
@@ -208,7 +209,7 @@ def print_breaches(report: Report, limit: int = 60) -> None:
         if not what and r["possible"]:
             what.append("may include " + listed(r["possible"], r["passwords"]))
         where = r["where"] if r["title"] == "Possible exposure" or r["where"] else f"{r['title']}: {r['breach']}"
-        t.add_row(Text(r["certainty"], style=color.get(r["certainty"], "dim")), where, r["when"],
+        t.add_row(Text(r["certainty"] + (", unverified lead" if r["doubtful"] else ""), style=color.get(r["certainty"], "dim")), where, r["when"],
                   "; ".join(what) or r["note"] or "not documented", r["target"])
     if len(found) > limit:
         t.add_row("", f"[dim]… {len(found) - limit} more in the exported report[/]", "", "", "")
@@ -226,7 +227,7 @@ def search(
     type: str = typer.Option("auto", "--type", "-t", help=f"Force target type: auto, all, {', '.join(KINDS)}"),
     depth: int = typer.Option(1, "--depth", "-d", min=0, max=4, help="Pivot hops to follow (0 = target only)"),
     scope: str = typer.Option("standard", "--scope", "-s", help="Username site scope: quick | standard | full"),
-    nsfw: bool = typer.Option(False, "--nsfw", help="Include adult sites in username search"),
+    nsfw: bool = typer.Option(True, "--nsfw/--no-nsfw", help="Adult sites in username search (included by default)"),
     no_verify: bool = typer.Option(False, "--no-verify", help="Skip false-positive re-check of account hits (faster)"),
     disputed: bool = typer.Option(False, "--disputed", help="Also report account hits where databases disagree 50/50"),
     only: Optional[str] = typer.Option(None, "--only", help="Comma-separated sources to run exclusively"),
@@ -333,7 +334,7 @@ def investigate(
     notes: str = typer.Option("", "--notes", help="Case notes / context"),
     depth: int = typer.Option(2, "--depth", "-d", min=0, max=4, help="Pivot hops (default 2 for investigations)"),
     scope: str = typer.Option("full", "--scope", "-s", help="Username site scope (default full)"),
-    nsfw: bool = typer.Option(False, "--nsfw"),
+    nsfw: bool = typer.Option(True, "--nsfw/--no-nsfw"),
     passive: bool = typer.Option(False, "--passive", help="No active DNS techniques"),
     profile: str = typer.Option("balanced", "--profile", "-P", help="Resources: feather | light | balanced | heavy | ultra"),
     output: List[Path] = typer.Option([], "--output", "-o", help="Report files (.html .md .json .csv .graphml .stix.json)"),
@@ -735,6 +736,74 @@ def config_unset(key: str):
     cfg.set(key, None)
     cfg.save()
     console.print(f"[green]Removed[/] {key}")
+
+
+@cases_app.command("verdict")
+def cases_verdict(case_id: int, value: str = typer.Argument(help="The finding's value, as shown"),
+                  verdict: str = typer.Argument(help="right | wrong | clear")):
+    """Say whether a finding is right about the subject. It stays listed; `panoptes calibration` measures your verdicts."""
+    from panoptes.calibration import mark
+    from panoptes.profile import data_facts
+    from panoptes.storage import update_case
+    if verdict not in ("right", "wrong", "clear"):
+        raise typer.BadParameter("verdict must be right, wrong or clear")
+    report = _load_or_exit(case_id)
+    everything = list(report.findings.values())
+    everything += [x for f in everything for x in data_facts(f)]
+    hits = [f for f in everything if f.value.strip().lower() == value.strip().lower()]
+    n = mark(report, hits, None if verdict == "clear" else verdict)
+    if not n:
+        console.print("[red]No finding in that case has exactly that value[/]")
+        raise typer.Exit(1)
+    update_case(case_id, report)
+    console.print(f"[green]{n} finding(s) marked:[/] {verdict}")
+
+
+def _print_bands(rows: list[dict]) -> None:
+    t = Table(border_style="grey37", header_style="bold yellow")
+    for col in ("Confidence", "Items", "Panoptes said", "Were right"):
+        t.add_column(col, justify="right")
+    for b in rows:
+        t.add_row(f"{b['from']:.0%}-{b['to']:.0%}", str(b["items"]), f"{b['said']:.0%}", f"{b['right']:.0%}")
+    console.print(t)
+
+
+@app.command()
+def calibration(as_json: bool = typer.Option(False, "--json")):
+    """How right Panoptes was on your own searches, from the verdicts you gave (nothing leaves this computer)."""
+    import json
+    from panoptes.calibration import ENOUGH, from_cases
+    d = from_cases().to_dict()
+    if as_json:
+        print(json.dumps(d, indent=2, ensure_ascii=False))
+        return
+    if not d["verdicts"]:
+        console.print("No verdicts yet. In the app, right-click a finding and choose 'This is right' or 'This is wrong', "
+                      "or use `panoptes cases verdict`.")
+        return
+    _print_bands(d["bands"])
+    console.print(f"{d['verdicts']} verdicts in {d['cases']} case(s) · average error {d['calibration_error']:.0%} · "
+                  f"Brier {d['brier']:.3f}" + ("" if d["enough"] else f"\n[yellow]Fewer than {ENOUGH} verdicts: only a hint.[/]"))
+    for name, s in list(d["sources"].items())[:30]:
+        console.print(f"  {name}: {s['verdicts']} verdicts, said {s['said']:.0%}, right {s['right']:.0%}")
+
+
+@app.command()
+def benchmark(worlds: int = typer.Option(100, "--worlds", "-n", min=1), seed: int = typer.Option(1, "--seed"),
+              as_json: bool = typer.Option(False, "--json")):
+    """Test the reasoning on invented people with known answers (offline; for comparing versions)."""
+    import json
+    from panoptes.benchmark import run
+    res = run(worlds, seed)
+    d = res.to_dict()
+    if as_json:
+        print(json.dumps(d, indent=2))
+        return
+    _print_bands(d["bands"])
+    for status, s in d["statuses"].items():
+        console.print(f"  {status}: {s['right']} of {s['items']} right ({s['right'] / s['items']:.0%})")
+    console.print(f"True facts shown: {d['recall']:.0%} · leads followed: {d['leads_followed']}, "
+                  f"{d['wrong_leads_followed']} wrong ({d['wrong_leads_trusted']} of them not labelled unverified) · average confidence error {d['calibration_error']:.0%}")
 
 
 @app.command()

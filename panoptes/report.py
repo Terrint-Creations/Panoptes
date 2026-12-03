@@ -38,7 +38,7 @@ STATUS_CSS = {"given": "var(--acc)", "confirmed": "#3fb950", "likely": "#d29922"
 
 
 def profile_html(report: Report) -> str:
-    """The merged subject profile as collapsible sections (open by default for the important ones)."""
+    """The merged subject profile as collapsible sections, all open."""
     from panoptes.profile import build_profile
     e = html.escape
     p = build_profile(report, final=True)
@@ -49,11 +49,10 @@ def profile_html(report: Report) -> str:
     out = [f'<section class="profile"><h2>Profile <small>every finding, merged</small></h2>'
            f'<div class="headline"><div class="pname">{e(h.get("name") or "Unknown subject")}</div>'
            f'{f"<div>{facts}</div>" if facts else ""}<div class="meta">{chips}</div></div>']
-    open_by_default = {"identity", "insights", "contact", "places", "social", "gaming", "dev", "timeline"}
     for sec in p.sections:
         rows = []
         for it in sec.items:
-            val = e(it.value[:400])
+            val = e(it.value)
             if it.url:
                 val = f'<a href="{e(it.url)}" target="_blank" rel="noopener noreferrer">{val}</a>'
             if sec.key == "insights":
@@ -61,13 +60,12 @@ def profile_html(report: Report) -> str:
                             f'<td><b>{e(it.label)}</b> - {val}</td><td></td><td></td></tr>')
                 continue
             dot = STATUS_CSS.get(it.status, "var(--mut)")
-            rows.append(f'<tr><td><span style="color:{dot}">●</span> {e(it.label[:60])}</td><td class="val">{val}</td>'
-                        f'<td class="src">{e(", ".join(sorted(it.sources))[:120])}</td>'
-                        f'<td>{int(it.confidence * 100)}% <small class="src">{e(it.status)}</small></td></tr>')
-        more = f'<tr><td colspan=4 class="src">… {sec.total - len(sec.items)} more</td></tr>' if sec.total > len(sec.items) else ""
-        out.append(f'<details{" open" if sec.key in open_by_default else ""}><summary>{e(sec.title)} '
-                   f'<small>{sec.total}</small></summary><table><tbody>{"".join(rows)}{more}</tbody></table></details>')
-    out.append('<p class="src legend">● given · <span style="color:#3fb950">● confirmed</span> (2+ sources) · '
+            rows.append(f'<tr><td><span style="color:{dot}">●</span> {e(it.label)}</td><td class="val">{val}</td>'
+                        f'<td class="src">{e(", ".join(sorted(it.sources)))}</td>'
+                        f'<td>{it.confidence_label} <small class="src">{e(it.status)}</small></td></tr>')
+        out.append(f'<details open><summary>{e(sec.title)} '
+                   f'<small>{sec.total}</small></summary><table><tbody>{"".join(rows)}</tbody></table></details>')
+    out.append('<p class="src legend">● given · <span style="color:#3fb950">● confirmed</span> (2+ independent pieces of evidence, or your own verdict) · '
                '<span style="color:#d29922">● likely</span> · <span style="color:#f0883e">● possible</span> · ● unverified</p>'
                '</section>')
     return "".join(out)
@@ -77,7 +75,7 @@ CERTAINTY = {"confirmed": ("#f85149", "Confirmed"), "likely": ("#f0883e", "Likel
              "unknown": ("#8b949e", "Not documented"), "reported": ("#8b949e", "Reported")}
 
 
-def breach_html(report: Report, limit: int = 300) -> str:
+def breach_html(report: Report, limit: int | None = None) -> str:
     """Every breach as a card: what leaked, where, when, how sure, who says so. Inline styles only, so the same
     markup works in the HTML report and in the app."""
     e = html.escape
@@ -91,8 +89,8 @@ def breach_html(report: Report, limit: int = 300) -> str:
     if worst:
         cells = "".join(
             f"<tr><td style='padding:3px 12px 3px 0'><b>{e(t)}</b></td><td style='padding:3px 12px 3px 0'>{len(fs)}</td><td>"
-            f"{e(', '.join(dict.fromkeys(f.value for f in fs[:8])))}{f' and {len(fs) - 8} more' if len(fs) > 8 else ''}</td></tr>"
-            for t, fs in list(worst.items())[:20])
+            f"{e(', '.join(dict.fromkeys(f.value for f in fs)))}</td></tr>"
+            for t, fs in worst.items())
         parts.append("<h3>What has leaked</h3><table><tr><td><small>Kind of data</small></td><td><small>Breaches</small></td>"
                      f"<td><small>Where</small></td></tr>{cells}</table>")
     parts.append("<p><small><b style='color:#f85149'>Confirmed</b>: the leaked record was seen. "
@@ -121,12 +119,12 @@ def breach_html(report: Report, limit: int = 300) -> str:
         if r["note"]:
             lines.append(e(r["note"]))
         if r["about"]:
-            lines.append(f"<small>{e(r['about'][:420])}{'…' if len(r['about']) > 420 else ''}</small>")
+            lines.append(f"<small>{e(r['about'])}</small>")
         lines.append(f"<small>{e(r['target'])} · {int(r['confidence'] * 100)}% · {e(', '.join(r['sources']))}"
                      + ("" if r["title"] == "Data breach" else f" · {e(r['title'])}") + "</small>")
         parts.append(f"<p style='margin:10px 0'><b style='color:{color}'>{word}</b> &nbsp;<b>{name}</b>"
                      + (f" &nbsp;{e(r['when'])}" if r["when"] else "") + "<br>" + "<br>".join(lines) + "</p>")
-    if len(rows) > limit:
+    if limit and len(rows) > limit:
         parts.append(f"<p><small>… {len(rows) - limit} more in the full results</small></p>")
     return "".join(parts)
 
@@ -150,8 +148,8 @@ def to_markdown(report: Report) -> str:
         if sec.key == "insights":
             out += [f"- **{(i.severity or 'info').upper()}** {clean(i.label)}: {clean(i.value)}" for i in sec.items]
         else:
-            out += [f"- **{clean(i.label)}:** {clean(i.value)[:500]}" + (f" <{i.url}>" if i.url and i.url not in i.value else "")
-                    + f" _({int(i.confidence * 100)}% {i.status}; {', '.join(sorted(i.sources))[:80]})_" for i in sec.items[:200]]
+            out += [f"- **{clean(i.label)}:** {clean(i.value)}" + (f" <{i.url}>" if i.url and i.url not in i.value else "")
+                    + f" _({i.confidence_label} {i.status}; {', '.join(sorted(i.sources))})_" for i in sec.items]
         out.append("")
     return "\n".join(out)
 
@@ -282,7 +280,8 @@ def to_html(report: Report) -> str:
                 rows.append(
                     f'<tr data-cat="{e(cat)}"><td><span class="cat">{e(cat)}</span></td><td>{e(f.title)}</td><td class="val">{val}</td>'
                     f'<td class="src">{e(", ".join(sorted(f.sources)))}</td>'
-                    f'<td><div class="bar"><span style="width:{pct}%"></span></div>{pct}%</td></tr>')
+                    + ('<td>to check</td></tr>' if f.is_check else
+                       f'<td title="{f.independent} independent"><div class="bar"><span style="width:{pct}%"></span></div>{pct}%</td></tr>'))
         total = sum(len(v) for k, v in cats.items() if k not in ("summary", "insight"))
         if rows:
             sections.append(f'<section><h2>{e(target)} <small>{total} findings</small></h2>'

@@ -15,6 +15,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 
+from panoptes.evidence import families, family, independent, page
 from panoptes.models import Entity, Finding, Report, combine_confidence
 
 # Sources whose links/emails are declared by the account owner themselves (not inferred).
@@ -35,9 +36,15 @@ class Fact:
     sources: set[str] = field(default_factory=set)
     confidence: float = 0.0
     user_supplied: bool = False
+    lineage: set[tuple[str, str | None]] = field(default_factory=set)
 
     def trusted(self, threshold: float) -> bool:
-        return self.user_supplied or self.confidence >= threshold or len(self.sources) >= 2
+        return self.user_supplied or self.confidence >= threshold or self.independent >= 2
+
+    @property
+    def independent(self) -> int:
+        """Independent evidence: copies of one page, and Panoptes' own pivots, don't add up."""
+        return independent(self.lineage)
 
 
 class Knowledge:
@@ -46,13 +53,18 @@ class Knowledge:
         self.facts: dict[tuple[str, str], Fact] = {}
 
     # ------------------------------------------------------------------ learning
-    def add(self, kind: str, value: str, source: str, confidence: float, user_supplied: bool = False) -> None:
+    def add(self, kind: str, value: str, source: str, confidence: float, user_supplied: bool = False,
+            where: str | None = None) -> None:
         value = (value or "").strip()
         key = (kind, norm_text(value))
         if not key[1] or len(key[1]) > 120:
             return
         f = self.facts.setdefault(key, Fact(kind, value))
         f.sources.add(source)
+        # Stricter than a finding's own lineage: one reader on two sites is one origin here. Pages under one handle
+        # aren't independent proof of whose handle it is, and what is trusted decides which leads are followed.
+        if family(source):
+            f.lineage.add((family(source), where))
         f.confidence = max(f.confidence, confidence)
         f.user_supplied = f.user_supplied or user_supplied
 
@@ -67,29 +79,30 @@ class Knowledge:
         if f.category in ("summary", "insight", "lead"):
             return
         srcs = sorted(f.sources) or [f.source]
+        where = page(f.url, f.category)
         if f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
             if len(norm_text(f.value).split()) >= 2:
                 for s in srcs:
-                    self.add("name", f.value, s, f.confidence)
+                    self.add("name", f.value, s, f.confidence, where=where)
         if f.category == "location" or (f.category == "profile" and "location" in f.title.lower()):
             for s in srcs:
-                self.add("location", f.value, s, f.confidence * 0.9)
+                self.add("location", f.value, s, f.confidence * 0.9, where=where)
         owner = bool(set(srcs) & OWNER_DECLARED)
         for p in f.pivots:
             if p.kind in ("email", "domain", "username", "phone"):
                 conf = f.confidence if owner else f.confidence * 0.8
                 for s in srcs:
-                    self.add(p.kind, p.value, s, conf)
+                    self.add(p.kind, p.value, s, conf, where=where)
         if f.category == "email" and "@" in f.value:
             for s in srcs:
-                self.add("email", f.value, s, f.confidence)
+                self.add("email", f.value, s, f.confidence, where=where)
 
     # ------------------------------------------------------------------ querying
     def trusted(self, kind: str) -> list[Fact]:
         return [f for (k, _), f in self.facts.items() if k == kind and f.trusted(self.threshold)]
 
     def trusted_values(self, kind: str) -> list[str]:
-        return [f.value for f in sorted(self.trusted(kind), key=lambda f: (-len(f.sources), -f.confidence))]
+        return [f.value for f in sorted(self.trusted(kind), key=lambda f: (-f.independent, -f.confidence))]
 
     def best_name(self) -> str | None:
         names = self.trusted_values("name")
@@ -136,7 +149,7 @@ class Knowledge:
         def independent(fact: Fact) -> bool:
             # Corroboration must come from a *different* source than the finding's own. The same value from
             # another platform (GitHub name == Mastodon name) is exactly what independent evidence looks like.
-            others = fact.sources - (from_sources or set()) - {"pivot"}
+            others = families(fact.sources) - families(from_sources or ())
             if own and norm_text(fact.value) == own:
                 return bool(others) or (fact.user_supplied and not from_sources)
             return fact.user_supplied or not from_sources or bool(others)

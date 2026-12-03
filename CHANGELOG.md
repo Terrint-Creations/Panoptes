@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.5.0
+
+Truth release: confidence should mean something, and everything found is shown.
+
+- **Evidence has a lineage.** Four site databases that checked one page, or two readers of one profile, count as one
+  piece of evidence. Confidence rises and an item becomes *confirmed* only on independent evidence. Following a lead
+  no longer counts as a second source for it, and a page no longer votes twice for the name it shows. Exports list
+  every piece of evidence and how many are independent.
+- **More leads, better labelled.** Names that one page vouches for, and names and emails on a handle several people use,
+  are now searched too, as unverified leads.
+- **Places to check are told apart.** A ready-made search link is listed as "to check", without a made-up percentage.
+- **Nothing found is cut off.** Profile sections and reports have no item limit and don't shorten values, report
+  sections start open, the terminal's breach table includes unverified leads (labelled), and adult sites are searched
+  by default (`--no-nsfw` turns that off).
+- **Your verdict.** Right-click a finding: *This is right* / *This is wrong*, or `panoptes cases verdict`. Rejected items
+  stay listed. `panoptes calibration` shows how right Panoptes was on your own searches; it stays on your computer.
+- **`panoptes benchmark`** tests the reasoning offline on invented people with known answers.
+
 ## 1.4.0
 
 - **Breaches say what leaked, where and when.** Every breach now names the data that leaked or likely leaked, the site,
