@@ -173,6 +173,8 @@ class ProfileItem:
     date: str | None = None             # timeline items
     severity: str | None = None         # insights
     note: str = ""
+    ownership: float | None = None      # how likely the pages behind it are the subject's own
+    ownership_why: str = ""
     facts: list[tuple[str, str]] = field(default_factory=list)   # accounts: what that profile itself says
 
     @property
@@ -202,6 +204,7 @@ class ProfileItem:
         return {"section": self.section, "label": self.label, "value": self.value, "confidence": round(self.confidence, 3),
                 "status": self.status, **({"check": True} if self.is_check else {}), "sources": sorted(self.sources),
                 "independent": self.independent, "found_via": sorted(self.targets), "url": self.url,
+                **({"ownership": self.ownership, "ownership_why": self.ownership_why} if self.ownership is not None else {}),
                 **({"date": self.date} if self.date else {}), **({"severity": self.severity} if self.severity else {}),
                 **({"note": self.note} if self.note else {}),
                 **({"facts": [{"label": a, "value": b} for a, b in self.facts]} if self.facts else {})}
@@ -222,6 +225,7 @@ class Profile:
     findings: int
     entities: int
     final: bool
+    people: object = None               # identity.Resolution: the candidate people and their pages
     generated: float = field(default_factory=time.time)
 
     def section(self, key: str) -> Section | None:
@@ -232,7 +236,7 @@ class Profile:
         return sum(s.total for s in self.sections)
 
     def to_dict(self) -> dict:
-        return {"headline": self.headline, "final": self.final, "generated": self.generated,
+        return {"headline": self.headline, "people": [p.to_dict() for p in self.people.people] if self.people else [], "final": self.final, "generated": self.generated,
                 "sections": [{"key": s.key, "title": s.title, "total": s.total, "items": [i.to_dict() for i in s.items]}
                              for s in self.sections]}
 
@@ -473,6 +477,8 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
     findings += [x for f in findings for x in data_facts(f)]
     doubtful = doubtful_entities(report) | unconfirmed_guesses(report)
     ambiguous = ambiguous_handles(report)
+    from panoptes.identity import resolve
+    who = resolve(report)
     try:
         synthesized = correlate(report, mutate=False)
     except Exception:            # a live preview must never break on a half-built report
@@ -567,13 +573,14 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
             key = f"unv:{f.target}:{key}"
             label = f"{f.title}  ({f.target})"
         conf = None
-        if ambiguous and sec not in ("unverified", "accounts") and not owned(report, f, ambiguous):
+        if who.of(f) is None and ambiguous and sec not in ("unverified", "accounts") and not owned(report, f, ambiguous):
             # A handle several people use: details from accounts not tied to the subject may be a namesake's.
             conf = round(f.confidence * 0.6, 3)
         item = add(sec, key, label, value, f, conf=conf)
         if conf is not None and not item.note:
             item.note = f"from {f.target}, a handle several people use - may describe someone else"
 
+    _apply_ownership(buckets, who)
     timeline = _timeline(findings, doubtful)
     _account_cards(buckets, findings)
 
@@ -617,7 +624,24 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
                          for i in s.items if i.status == "confirmed"),
     }
     return Profile(sections=sections, headline=headline, findings=len(report.findings), entities=len(report.entities),
-                   final=bool(report.finished) if final is None else final)
+                   final=bool(report.finished) if final is None else final, people=who)
+
+
+def _apply_ownership(buckets: dict[str, dict[str, ProfileItem]], who) -> None:
+    """What a page shows is only as sure as the page being the subject's: existence and ownership multiply."""
+    for sec, items in buckets.items():
+        if sec in ("insights", "unverified", "leads"):
+            continue
+        for it in items.values():
+            real = [f for f in it.findings if f.kind != "conclusion"]
+            owned = [(f, o) for f in real if (o := who.of(f)) is not None]
+            if not owned or it.status == "given":
+                continue
+            free = [f.confidence for f in real if who.of(f) is None and f.category != "breach"]
+            f, best = max(owned, key=lambda x: x[1])
+            it.ownership = round(best, 3)
+            it.ownership_why = who.reason(f)
+            it.confidence = round(max([it.confidence * best, *free]), 3)
 
 
 FACT_SECTIONS = ("details", "identity", "places", "work", "media", "activity")

@@ -425,6 +425,8 @@ class Engine:
             current &= only
         limit = self.options.max_entities_per_level if limit is None else limit
         candidates: dict[tuple, tuple[Entity, str, float]] = {}
+        from panoptes.identity import resolve
+        who = resolve(report) if self.options.cooperative else None
         doubtful, ambiguous, unsettled, settled = set(), set(), set(), set()
         if self.options.cooperative:
             from panoptes.knowledge import ambiguous_handles, doubtful_entities, owned
@@ -473,7 +475,10 @@ class Engine:
                     from panoptes.knowledge import looks_like_name
                     if not looks_like_name(p.value) or _truncated(p.value, name_leads):
                         continue          # 'Jane Doe Photographer' / 'Jane Doe Smi' aren't people to search
-                if shared:          # a handle several people use: its names and addresses are searched, as unverified leads
+                whose = who.of(f) if who else None
+                if whose is not None and whose < 0.6 and not shared:      # probably somebody else's page: still searched, but labelled
+                    unsettled.add(p.key())
+                elif shared:          # a handle several people use: its names and addresses are searched, as unverified leads
                     if p.kind not in ("name", "email"):
                         continue
                     unsettled.add(p.key())

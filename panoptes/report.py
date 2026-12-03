@@ -7,6 +7,7 @@ import html
 import io
 import json
 import uuid
+from urllib.parse import quote
 from xml.sax.saxutils import escape as xml_escape, quoteattr
 from pathlib import Path
 
@@ -49,6 +50,8 @@ def profile_html(report: Report) -> str:
     out = [f'<section class="profile"><h2>Profile <small>every finding, merged</small></h2>'
            f'<div class="headline"><div class="pname">{e(h.get("name") or "Unknown subject")}</div>'
            f'{f"<div>{facts}</div>" if facts else ""}<div class="meta">{chips}</div></div>']
+    if p.people and p.people.people:
+        out.append(people_html(p.people))
     for sec in p.sections:
         rows = []
         for it in sec.items:
@@ -127,6 +130,34 @@ def breach_html(report: Report, limit: int | None = None) -> str:
     if limit and len(rows) > limit:
         parts.append(f"<p><small>… {len(rows) - limit} more in the full results</small></p>")
     return "".join(parts)
+
+
+def people_html(who, links: bool = False) -> str:
+    """The candidate people behind a search's pages, with the reasons. `links`: answer links for the app."""
+    e = html.escape
+    parts = []
+    q = who.question()
+
+    def ask(i):
+        base = f"panoptes://person?key={quote(who.people[i].keys[0], safe='')}&answer="
+        return (f" <a href='{base}yes'>This is them</a> · <a href='{base}no'>Someone else</a>"
+                + (f" · <a href='{base}clear'>Undo</a>" if who.people[i].answered else ""))
+    if links and q is not None:
+        parts.append(f"<p><b style='color:#d4a017'>Is this them?</b> {e(q.summary)}"
+                     f" ({e(', '.join(x.title for x in q.pages))}){ask(who.people.index(q))}</p>")
+    for i, p in enumerate(who.people):
+        color = "#3fb950" if p.probability >= 0.85 else "#d29922" if p.probability >= 0.5 else "#8b949e"
+        facts = "; ".join(f"{k}: {', '.join(sorted(v.values()))}" for k, v in p.written.items() if k not in ("link", "avatar"))
+        pages = " · ".join(f'<a href="{e(x.url)}" target="_blank" rel="noopener noreferrer">{e(x.title)}</a>' for x in p.pages)
+        parts.append(f"<p style='margin:10px 0'><b style='color:{color}'>{p.probability:.0%}</b> &nbsp;<b>{e(p.label)}</b>"
+                     f"{ask(i) if links else ''}<br>{e(facts)}<br>{pages}<br><small>{e('; '.join(p.why))}</small></p>")
+    if who.blank:
+        blank = " · ".join(f'<a href="{e(x.url)}" target="_blank" rel="noopener noreferrer">{e(x.title)}</a> '
+                           f'<small>{who.ownership[x.key]:.0%}</small>' for x in who.blank)
+        parts.append(f"<p><b>Pages that say nothing about their owner</b> ({len(who.blank)})<br>{blank}</p>")
+    body = "".join(parts)
+    return body if links else (f'<details open><summary>People <small>whose pages these are, and how likely each is the '
+                               f'subject</small></summary><div style="padding:0 16px">{body}</div></details>')
 
 
 def to_markdown(report: Report) -> str:

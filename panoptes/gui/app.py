@@ -821,6 +821,10 @@ class MainWindow(QMainWindow):
         self.breaches.anchorClicked.connect(self._on_link)
         self._breach_report: Report | None = None
         self.right_tabs.addTab(self.breaches, "Breaches")
+        self.people = QTextBrowser()
+        self.people.setOpenLinks(False)
+        self.people.anchorClicked.connect(self._on_link)
+        self.right_tabs.addTab(self.people, "People")
         self.right_tabs.addTab(self.graph, "Graph")
         from panoptes.gui.browser_tab import BrowserTab
         self.browser_tab = BrowserTab()
@@ -1230,6 +1234,8 @@ class MainWindow(QMainWindow):
                 self._render_dossier(profile)
             self._show_graph(report, final=True)
             self._show_breaches(report)
+            self.last_profile = profile
+            self._show_people(profile)
         if self.pending:
             ents, only = self.pending.pop(0)
             QTimer.singleShot(200, lambda: self.extend_case(ents, only))
@@ -1295,6 +1301,45 @@ class MainWindow(QMainWindow):
         self.overview.setHtml("".join(parts))
         bar.setValue(pos)
 
+    def _show_people(self, profile):
+        """The People tab: whose pages were found, how likely each person is the subject, and 'Is this them?'."""
+        from panoptes.report import people_html
+        who = profile.people
+        n = len(who.people) if who else 0
+        asks = bool(who and who.question())
+        self.right_tabs.setTabText(self.right_tabs.indexOf(self.people),
+                                   ("People" + (f" · {n}" if n else "") + (" ?" if asks else "")))
+        if self.right_tabs.currentWidget() is not self.people:
+            return
+        bar = self.people.verticalScrollBar()
+        pos = bar.value()
+        body = people_html(who, links=True) if who and (n or who.blank) else ""
+        self.people.setHtml(f"<style>a{{color:#58a6ff}} small{{color:#8b949e}}</style>"
+                            f'<div style="font-family:{FONTS};color:#e6edf3">'
+                            + (body or "<p style='color:#8b949e'>No pages to tell apart yet.</p>") + "</div>")
+        bar.setValue(pos)
+
+    def _answer_person(self, key: str, said: str):
+        """'Is this them?' answered. Found by one of the person's pages, as the list re-orders while a search runs."""
+        if self.report is None or (self.worker and self.worker.isRunning()):
+            self.status_label.setText("Answer when the search has finished")
+            return
+        from panoptes.identity import answer, resolve
+        person = next((p for p in resolve(self.report).people if key in p.keys), None)
+        if person is None:
+            return
+        answer(self.report, person, {"yes": "right", "no": "wrong"}.get(said))
+        self._case_changed()
+
+    def _case_changed(self):
+        from panoptes.profile import build_profile
+        if getattr(self, "case_id", None) and getattr(self, "case_report", None) is self.report:
+            storage.update_case(self.case_id, self.report)
+        profile = build_profile(self.report, final=True)
+        self._render_profile(profile)
+        self._render_dossier(profile)
+        self._show_people(profile)
+
     def _show_breaches(self, report: Report | None):
         """The Breaches tab: drawn now if it's visible, otherwise when it's opened. The tab names how many there are."""
         self._breach_report = report
@@ -1322,6 +1367,7 @@ class MainWindow(QMainWindow):
             self._render_dossier(snap.profile)
         self._show_graph(snap.report, final=snap.final)
         self._show_breaches(snap.report)
+        self._show_people(snap.profile)
 
     def _show_graph(self, report, final: bool):
         """Draw now if the Graph tab is visible, otherwise when it's opened."""
@@ -1339,6 +1385,8 @@ class MainWindow(QMainWindow):
             self._graph_dirty = None
         elif w is self.breaches:
             self._render_breaches()
+        elif w is self.people and self.last_profile is not None:
+            self._show_people(self.last_profile)
         elif w is self.overview and self.last_profile is not None:
             self._render_dossier(self.last_profile)
 
@@ -1514,6 +1562,7 @@ class MainWindow(QMainWindow):
         <tr><td style="color:#8b949e">Status</td><td style="color:{STATUS_COLORS.get(it.status, '#e6edf3')}">{e(it.status)}</td></tr>
         <tr><td style="color:#8b949e">Confidence</td><td>{it.confidence_label}</td></tr>
         <tr><td style="color:#8b949e">Independent evidence</td><td>{it.independent}</td></tr>
+        {f'<tr><td style="color:#8b949e">The subject&#39;s own?</td><td>{int(it.ownership * 100)}% - {e(it.ownership_why)}</td></tr>' if it.ownership is not None else ''}
         {f'<tr><td style="color:#8b949e">Your verdict</td><td>{e(it.verdict)}</td></tr>' if it.verdict else ''}
         <tr><td style="color:#8b949e">Sources</td><td>{e(', '.join(sorted(it.sources)))}</td></tr>
         <tr><td style="color:#8b949e">Found via</td><td>{e(', '.join(sorted(it.targets)))}</td></tr>
@@ -1963,13 +2012,8 @@ class MainWindow(QMainWindow):
     def _set_verdict(self, findings: list[Finding], verdict: str | None):
         """Your own verdict on an item: kept with the case, and measured by `panoptes calibration`."""
         from panoptes.calibration import mark
-        from panoptes.profile import build_profile
         mark(self.report, findings, verdict)
-        if getattr(self, "case_id", None) and getattr(self, "case_report", None) is self.report:
-            storage.update_case(self.case_id, self.report)
-        profile = build_profile(self.report, final=True)
-        self._render_profile(profile)
-        self._render_dossier(profile)
+        self._case_changed()
 
     def extend_case(self, entities: list[Entity], only: set[str] | None = None):
         """Maltego-style: run a search (or a single transform) on an entity and merge it into the open case."""
@@ -2005,7 +2049,10 @@ class MainWindow(QMainWindow):
 
     def _on_link(self, url: QUrl):
         if url.scheme() == "panoptes":
-            q = parse_qs(urlparse(url.toString()).query)
+            q = parse_qs(urlparse(url.toString(QUrl.FullyEncoded)).query)
+            if url.host() == "person":
+                self._answer_person(q["key"][0], q["answer"][0])
+                return
             self.extend_case([Entity(q["kind"][0], q["value"][0])])
         else:
             self.open_url(url.toString())

@@ -9,7 +9,7 @@ from panoptes.models import Finding, Report
 ENOUGH = 50          # verdicts below which the numbers are only a hint
 
 
-def set_verdict(f: Finding, verdict: str | None) -> None:
+def set_verdict(f: Finding, verdict: str | None, stated: float | None = None) -> None:
     """Mark a finding right or wrong about the subject. Its confidence at that moment is kept and never changed by the
     verdict: otherwise the measurement would be grading itself."""
     if verdict not in ("right", "wrong", None):
@@ -18,21 +18,25 @@ def set_verdict(f: Finding, verdict: str | None) -> None:
         f.data.pop("verdict", None)
         f.data.pop("verdict_confidence", None)
         return
-    f.data.setdefault("verdict_confidence", round(f.confidence, 3))
+    f.data.setdefault("verdict_confidence", round(f.confidence if stated is None else stated, 3))
     f.data["verdict"] = verdict
 
 
 def mark(report: Report, findings: list[Finding], verdict: str | None) -> int:
-    """Set a verdict on findings of a report (facts read out of a finding's data become findings of their own)."""
+    """Records the confidence Panoptes stated: that the fact exists times that the page is the subject's.
+    Set a verdict on findings of a report (facts read out of a finding's data become findings of their own)."""
     done = 0
+    from panoptes.identity import resolve
+    who = resolve(report)
     for f in findings:
         if f.kind in ("check", "conclusion"):
             continue
         kept = report.findings.get(f.key())
         if kept is None:
             kept, _ = report.add(f)
+        stated = kept.confidence * (o if (o := who.of(kept)) is not None else 1)
         for x in {id(kept): kept, id(f): f}.values():
-            set_verdict(x, verdict)
+            set_verdict(x, verdict, stated)
         done += 1
     return done
 
