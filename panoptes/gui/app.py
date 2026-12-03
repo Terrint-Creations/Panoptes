@@ -45,8 +45,9 @@ CATEGORY_COLORS = {"account": "#3fb950", "profile": "#58a6ff", "email": "#d2a8ff
                    "sun": "#e3b341", "weather": "#e3b341", "history": "#d2a8ff", "alias": "#ffa657",
                    "record": "#d2a8ff", "news": "#8b949e", "code": "#79c0ff"}
 STATUS_COLORS = {"given": ACCENT, "confirmed": "#3fb950", "likely": "#e3b341", "possible": "#f0883e",
-                 "unverified": "#6e7681"}
-EXPANDED_SECTIONS = {"identity", "insights", "contact", "places", "social", "gaming", "dev"}
+                 "unverified": "#6e7681", "rejected": "#f85149"}
+EXPANDED_SECTIONS = {"identity", "insights", "contact", "places", "social", "gaming", "dev", "accounts", "associates", "work",
+                     "exposure", "finance", "activity"}
 SEV_COLORS = {"high": "#f85149", "medium": "#d29922", "low": "#58a6ff", "info": "#8b949e"}
 NODE_COLORS = {"username": "#3fb950", "email": "#d2a8ff", "domain": "#79c0ff", "ip": "#e3b341", "phone": "#58a6ff",
                "name": "#ffa657", "crypto": "#f778ba", "file": "#a5d6ff", "account": "#2ea043", "breach": "#f85149",
@@ -606,6 +607,7 @@ class InvestigationDialog(QDialog):
         self.perms = QCheckBox("Search usernames generated from the full name")
         self.perms.setChecked(True)
         self.nsfw = QCheckBox("Include NSFW sites")
+        self.nsfw.setChecked(True)
         grid.addWidget(QLabel("Pivot depth"), 0, 0)
         grid.addWidget(self.depth, 0, 1)
         grid.addWidget(QLabel("Site scope"), 0, 2)
@@ -945,6 +947,7 @@ class MainWindow(QMainWindow):
         self.disputed = QCheckBox("Show disputed")
         self.disputed.setToolTip("Include account hits where the databases disagree 50/50")
         self.nsfw = QCheckBox("NSFW sites")
+        self.nsfw.setChecked(True)
         for w in (self.verify, self.disputed, self.nsfw):
             row.addWidget(w)
         row.addSpacing(10)
@@ -1261,8 +1264,6 @@ class MainWindow(QMainWindow):
         limits = {"identity": 12, "insights": 10, "contact": 12, "places": 8, "social": 15, "gaming": 12, "dev": 12,
                   "accounts": 10, "timeline": 15}
         for sec in profile.sections:
-            if sec.key in ("leads",):
-                continue
             n = limits.get(sec.key, 6)
             items = sec.items[-n:] if sec.key == "timeline" else sec.items[:n]
             rows = []
@@ -1270,9 +1271,9 @@ class MainWindow(QMainWindow):
                 if sec.key == "insights":
                     color = SEV_COLORS.get(it.severity or "info", "#8b949e")
                     rows.append(f"<tr><td style='color:{color};font-weight:700;padding-right:10px'>{e((it.severity or 'info').upper())}"
-                                f"</td><td><b>{e(it.label)}</b> - {e(it.value[:300])}</td></tr>")
+                                f"</td><td><b>{e(it.label)}</b> - {e(it.value)}</td></tr>")
                     continue
-                val = e(it.value[:240])
+                val = e(it.value)
                 if it.url:
                     val = f'<a href="{e(it.url)}" style="color:#58a6ff">{val}</a>'
                 dot = STATUS_COLORS.get(it.status, "#8b949e")
@@ -1288,7 +1289,7 @@ class MainWindow(QMainWindow):
             parts.append("<p style='color:#8b949e'>Nothing found yet.</p>")
         parts.append("<p style='color:#6e7681;font-size:11px'>● given · <span style='color:#3fb950'>● confirmed</span> · "
                      "<span style='color:#e3b341'>● likely</span> · <span style='color:#f0883e'>● possible</span> · "
-                     "<span style='color:#6e7681'>● unverified</span></p></div>")
+                     "<span style='color:#6e7681'>● unverified</span> · <span style='color:#f85149'>● rejected by you</span></p></div>")
         bar = self.overview.verticalScrollBar()
         pos = bar.value()
         self.overview.setHtml("".join(parts))
@@ -1437,11 +1438,11 @@ class MainWindow(QMainWindow):
             q.setForeground(0, QColor(SEV_COLORS.get(sev, "#8b949e")))
             q.setForeground(3, QColor(SEV_COLORS.get(sev, "#8b949e")))
         else:
-            q.setText(3, f"{int(it.confidence * 100)}%")
+            q.setText(3, it.confidence_label)
             q.setForeground(3, QColor(STATUS_COLORS.get(it.status, "#8b949e")))
             q.setForeground(0, QColor("#c9d1d9"))
         q.setForeground(1, QColor("#58a6ff" if it.url else "#e6edf3"))
-        q.setToolTip(0, f"{it.status} · found via {', '.join(sorted(it.targets))}")
+        q.setToolTip(0, f"{it.status} · {it.independent} independent piece(s) of evidence · found via {', '.join(sorted(it.targets))}")
         q.setToolTip(1, it.url or it.value[:1000])
         # an account's own facts (name, ID, place, bio, picture, joined...) as rows beneath it
         facts = getattr(it, "facts", None) or []
@@ -1511,7 +1512,9 @@ class MainWindow(QMainWindow):
         {f'<p>{images}</p>' if images else ''}
         <table cellpadding="4">
         <tr><td style="color:#8b949e">Status</td><td style="color:{STATUS_COLORS.get(it.status, '#e6edf3')}">{e(it.status)}</td></tr>
-        <tr><td style="color:#8b949e">Confidence</td><td>{int(it.confidence * 100)}%</td></tr>
+        <tr><td style="color:#8b949e">Confidence</td><td>{it.confidence_label}</td></tr>
+        <tr><td style="color:#8b949e">Independent evidence</td><td>{it.independent}</td></tr>
+        {f'<tr><td style="color:#8b949e">Your verdict</td><td>{e(it.verdict)}</td></tr>' if it.verdict else ''}
         <tr><td style="color:#8b949e">Sources</td><td>{e(', '.join(sorted(it.sources)))}</td></tr>
         <tr><td style="color:#8b949e">Found via</td><td>{e(', '.join(sorted(it.targets)))}</td></tr>
         {f'<tr><td style="color:#8b949e">Note</td><td>{e(it.note)}</td></tr>' if it.note else ''}
@@ -1635,8 +1638,8 @@ class MainWindow(QMainWindow):
         item.setText(0, f.title)
         item.setText(1, display(f))
         item.setText(2, ", ".join(sorted(f.sources)))
-        item.setText(3, f"{conf}%")
-        item.setForeground(3, QColor("#3fb950" if conf >= 80 else "#e3b341" if conf >= 60 else "#f85149"))
+        item.setText(3, f.confidence_label)
+        item.setForeground(3, QColor("#8b949e" if f.is_check else "#3fb950" if conf >= 80 else "#e3b341" if conf >= 60 else "#f85149"))
         item.setForeground(2, QColor("#8b949e"))
         if f.url:
             item.setForeground(1, QColor("#58a6ff"))
@@ -1855,7 +1858,8 @@ class MainWindow(QMainWindow):
         {f'<p>{images}</p>' if images else ''}
         <table cellpadding="4">
         <tr><td style="color:#8b949e">Target</td><td>{e(str(f.target))}</td></tr>
-        <tr><td style="color:#8b949e">Confidence</td><td>{int(f.confidence * 100)}%</td></tr>
+        <tr><td style="color:#8b949e">Confidence</td><td>{f.confidence_label}</td></tr>
+        <tr><td style="color:#8b949e">Independent evidence</td><td>{f.independent}</td></tr>
         <tr><td style="color:#8b949e">Confirmed by</td><td>{e(', '.join(sorted(f.sources)))}</td></tr>
         </table>
         {f'<h4 style="color:{ACCENT}">Pivot from here</h4><ul>{pivots}</ul>' if pivots else ''}
@@ -1932,6 +1936,12 @@ class MainWindow(QMainWindow):
             menu.addAction("Open in Panoptes browser", lambda: self.open_url(f.url, "panoptes"))
             menu.addAction("Open in your default browser", lambda: self.open_url(f.url, "system"))
             menu.addAction("Copy link", lambda: QGuiApplication.clipboard().setText(f.url))
+        behind = [x for x in (f.findings if f is pitem else [f]) if x.kind not in ("check", "conclusion")]
+        if self.report is not None and behind and not (self.worker and self.worker.isRunning()):
+            menu.addAction("This is right", lambda: self._set_verdict(behind, "right"))
+            menu.addAction("This is wrong / someone else", lambda: self._set_verdict(behind, "wrong"))
+            if any(x.data.get("verdict") for x in behind):
+                menu.addAction("Remove my verdict", lambda: self._set_verdict(behind, None))
         menu.addAction("Copy value", lambda: QGuiApplication.clipboard().setText(f.value))
         from panoptes.sources import sources_for
         if f is pitem:
@@ -1949,6 +1959,17 @@ class MainWindow(QMainWindow):
                 sub.addAction(src.name, lambda p=p, s=src.name: self.extend_case([p], only={s}))
             menu.addAction(f"New search for {p.value[:40]}", lambda p=p: self._search_entity(p))
         menu.exec(self.tree.viewport().mapToGlobal(pos))
+
+    def _set_verdict(self, findings: list[Finding], verdict: str | None):
+        """Your own verdict on an item: kept with the case, and measured by `panoptes calibration`."""
+        from panoptes.calibration import mark
+        from panoptes.profile import build_profile
+        mark(self.report, findings, verdict)
+        if getattr(self, "case_id", None) and getattr(self, "case_report", None) is self.report:
+            storage.update_case(self.case_id, self.report)
+        profile = build_profile(self.report, final=True)
+        self._render_profile(profile)
+        self._render_dossier(profile)
 
     def extend_case(self, entities: list[Entity], only: set[str] | None = None):
         """Maltego-style: run a search (or a single transform) on an entity and merge it into the open case."""

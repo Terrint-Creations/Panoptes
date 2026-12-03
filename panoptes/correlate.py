@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from collections import defaultdict
 
+from panoptes.evidence import families
 from panoptes.models import Entity, Finding, Report, combine_confidence
 
 SEVERITY_POINTS = {"info": 0, "low": 3, "medium": 8, "high": 18}
@@ -96,7 +97,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
         if f.category == "location" or (f.category == "profile" and LOCATION_TITLE.search(f.title)):
             if f.category == "location" and "GPS" in f.title:
                 continue
-            for s in f.sources:
+            for s in families(f.sources):        # readers of one page have one vote between them
                 vote(locations, f.value, s)
 
     # A name that appears on the person's own account pages (titles, bios) is corroborated by each of them.
@@ -106,7 +107,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
                 continue
             page = _fold(" ".join(str(f.data.get(k, "")) for k in ("page_title", "page_desc", "display_name")))
             if key and f" {key} " in f" {page} ":
-                srcs.add(f"{f.title} page")
+                srcs.add(f.title)                # the same page that shows the name field: one vote
 
     def emit(bucket, title, limit=5):
         ranked = sorted(bucket.values(), key=lambda v: (-len(v[1]), v[0]))[:limit]

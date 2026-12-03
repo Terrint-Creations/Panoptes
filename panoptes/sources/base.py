@@ -31,7 +31,7 @@ current_run: contextvars.ContextVar[tuple | None] = contextvars.ContextVar("pano
 class SearchOptions:
     depth: int = 1                      # pivot hops to follow after the initial target
     scope: str = "standard"             # username site scope: quick | standard | full
-    nsfw: bool = False
+    nsfw: bool = True                   # adult sites are searched like any other
     verify: bool = True                 # re-check username hits with a random name to drop false positives
     include_disputed: bool = False      # keep account hits where databases split 50/50
     timeout: float = 15.0               # per request (also enforced as a hard wall-clock deadline)

@@ -4,6 +4,8 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+from panoptes.evidence import Evidence, independent, witness
+
 KINDS = ("username", "email", "phone", "domain", "ip", "name", "company", "location", "crypto", "file", "onion", "bssid",
          "hash", "cve", "asn", "vin")
 # lists in a finding's data that grow when another source reports the same thing
@@ -45,6 +47,10 @@ def entity_from_str(s: str) -> Entity:
     return Entity(kind, value)
 
 
+def _lineage(evidence: list[Evidence], category: str) -> set[tuple[str, str | None]]:
+    return {w for e in evidence if (w := witness(e.source, e.url, category))}
+
+
 @dataclass
 class Finding:
     category: str               # account, profile, dns, subdomain, network, geolocation, breach, ...
@@ -58,6 +64,7 @@ class Finding:
     pivots: list[Entity] = field(default_factory=list)
     sources: set[str] = field(default_factory=set)
     timestamp: float = field(default_factory=time.time)
+    evidence: list[Evidence] = field(default_factory=list)   # what was merged in; read it through all_evidence()
 
     def __post_init__(self) -> None:
         if not self.sources:
@@ -70,9 +77,46 @@ class Finding:
             value = _base_domain(value)
         return (self.target.key(), self.category, self.title.strip().lower(), value)
 
+    # ---- evidence
+    def all_evidence(self) -> list[Evidence]:
+        """Who said this and where they read it, one entry per source and page."""
+        known = {e.source for e in self.evidence}
+        return list(self.evidence) + [Evidence(s, self.url, self.confidence) for s in sorted(self.sources - known)]
+
+    def lineage(self) -> set[tuple[str, str | None]]:
+        return _lineage(self.all_evidence(), self.category)
+
+    @property
+    def independent(self) -> int:
+        """How many independent pieces of evidence back this: copies of one page count once."""
+        return independent(self.lineage())
+
+    @property
+    def is_check(self) -> bool:
+        """A place to look rather than something found: a ready-made link for you to open."""
+        return (self.category == "lead" and not self.pivots and bool(self.url) and self.value.strip() == self.url.strip())
+
+    @property
+    def kind(self) -> str:
+        """check (a link to open) | candidate (a guess to test) | conclusion (worked out from findings) | finding"""
+        if self.is_check:
+            return "check"
+        if self.category == "lead" and self.pivots:
+            return "candidate"
+        return "conclusion" if self.category in ("summary", "insight") else "finding"
+
+    @property
+    def confidence_label(self) -> str:
+        return "to check" if self.is_check else f"{int(self.confidence * 100)}%"
+
     def merge(self, other: "Finding") -> None:
-        new_sources = other.sources - self.sources
-        if new_sources:
+        before = self.independent
+        merged = self.all_evidence()
+        have = {(e.source, e.url) for e in merged}
+        merged += [e for e in other.all_evidence() if (e.source, e.url) not in have]
+        self.evidence = merged
+        # Only evidence that is really independent adds up; another copy of the same page doesn't.
+        if independent(_lineage(merged, self.category)) > before:
             self.confidence = combine_confidence(self.confidence, other.confidence)
         else:
             self.confidence = max(self.confidence, other.confidence)
@@ -93,7 +137,8 @@ class Finding:
         return cls(category=d["category"], title=d["title"], value=d["value"], source=(d.get("sources") or ["?"])[0],
                    target=entity_from_str(d["target"]), confidence=d.get("confidence", 0.5), url=d.get("url"),
                    data=d.get("data") or {}, pivots=[entity_from_str(p) for p in d.get("pivots", [])],
-                   sources=set(d.get("sources") or []), timestamp=d.get("timestamp", 0))
+                   sources=set(d.get("sources") or []), timestamp=d.get("timestamp", 0),
+                   evidence=[Evidence(e["source"], e.get("url"), e.get("confidence", 0.0)) for e in d.get("evidence") or []])
 
     def to_dict(self) -> dict:
         return {
@@ -104,6 +149,9 @@ class Finding:
             "url": self.url,
             "confidence": round(self.confidence, 3),
             "sources": sorted(self.sources),
+            "kind": self.kind,
+            "independent": self.independent,
+            "evidence": [e.to_dict() for e in self.all_evidence()],
             "data": self.data,
             "pivots": [str(p) for p in self.pivots],
             "timestamp": self.timestamp,

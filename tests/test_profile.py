@@ -54,7 +54,7 @@ def test_profile_merges_across_entities_and_sources():
     accounts = p.section("dev")
     assert accounts.total == 1                       # two URL spellings, two sources → one account
     acct = accounts.items[0]
-    assert acct.sources == {"accounts", "github"} and acct.status == "confirmed"
+    assert acct.sources == {"accounts", "github"} and acct.status == "likely"    # both read one page
     emails = [i for i in p.section("contact").items if i.label == "Email"]
     assert len(emails) == 1 and emails[0].targets == {"username:jdoe", "email:jane@example.com"}
     assert p.headline["name"] == "Jane Doe"
