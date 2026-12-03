@@ -20,6 +20,7 @@ from panoptes.config import CONFIG_FILE, KNOWN_KEYS, Config
 from panoptes.detect import parse_target
 from panoptes.engine import Engine, Events, investigation_options, make_client
 from panoptes.models import KINDS, Entity, Finding, Report
+from panoptes.planner import MAX_MINUTES, MIN_MINUTES, limit_seconds
 from panoptes.report import category_rank, export
 from panoptes.sources import SOURCES, SearchOptions
 from panoptes.sources import sitedb
@@ -31,6 +32,8 @@ app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="
 config_app = typer.Typer(help="View or change API keys and settings.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
 console = Console(highlight=False)
+TIME_HELP = (f"Minutes the search may take ({MIN_MINUTES}-{MAX_MINUTES}); it plans itself to fit and ends with a finished "
+             "summary. 0 or more than 35: as long as it needs")
 
 BANNER = r"""[bold yellow]
    ___  ___   _  ______  ____  ______________
@@ -246,6 +249,7 @@ def search(
     no_darkweb: bool = typer.Option(False, "--no-darkweb", help="Skip dark-web index lookups"),
     no_websearch: bool = typer.Option(False, "--no-websearch", help="Skip search engines, news and public records"),
     profile: str = typer.Option("balanced", "--profile", "-P", help="Resources: feather | light | balanced | heavy | ultra. Same checks and results, different speed (feather: barely noticeable; ultra: as fast as possible)"),
+    max_time: float = typer.Option(0, "--time", help=TIME_HELP),
     timeout: float = typer.Option(15.0, "--timeout", help="Per-request timeout in seconds"),
     concurrency: int = typer.Option(50, "--concurrency", "-c", min=1, max=500, help="Parallel HTTP requests"),
     show_all: bool = typer.Option(False, "--all", "-a", help="Show every finding in the summary"),
@@ -278,6 +282,7 @@ def search(
     if profile not in PROFILES:
         raise typer.BadParameter(f"profile must be one of: {', '.join(PROFILES)}")
     apply_profile(options, profile)
+    options.time_limit = limit_seconds(max_time)
     if pivot:
         options.pivot_kinds = _split(pivot)
     run_search(entities, options, output, show_all, quiet, verbose, save=not no_save, meta={"case": case} if case else {})
@@ -314,7 +319,7 @@ def run_search(entities, options, output, show_all, quiet, verbose, save=True, m
             console.print(f"[red]{exc}[/]")
     if save and report.findings:
         cid = engine.save()
-        if interrupted:
+        if interrupted or "journal" in report.meta:
             console.print(f"[yellow]Continue later with[/] panoptes cases resume {cid}")
         console.print(f"[dim]Saved as case #{cid} - `panoptes cases show {cid}` / `panoptes cases export {cid} out.html`[/]")
     return report
@@ -341,6 +346,7 @@ def investigate(
     nsfw: bool = typer.Option(True, "--nsfw/--no-nsfw"),
     passive: bool = typer.Option(False, "--passive", help="No active DNS techniques"),
     profile: str = typer.Option("balanced", "--profile", "-P", help="Resources: feather | light | balanced | heavy | ultra"),
+    max_time: float = typer.Option(0, "--time", help=TIME_HELP),
     output: List[Path] = typer.Option([], "--output", "-o", help="Report files (.html .md .json .csv .graphml .stix.json)"),
     show_all: bool = typer.Option(False, "--all", "-a"),
     quiet: bool = typer.Option(False, "--quiet", "-q"),
@@ -377,6 +383,7 @@ def investigate(
     if profile not in PROFILES:
         raise typer.BadParameter(f"profile must be one of: {', '.join(PROFILES)}")
     apply_profile(options, profile)
+    options.time_limit = limit_seconds(max_time)
     if not output:
         slug = re.sub(r"[^A-Za-z0-9_-]+", "_", case or entities[0].value)[:60]
         output = [Path("reports") / f"{slug}_{dt.datetime.now():%Y%m%d_%H%M}.html"]
@@ -745,7 +752,8 @@ def config_unset(key: str):
 
 
 @cases_app.command("resume")
-def cases_resume(case_id: int, show_all: bool = typer.Option(False, "--all", "-a"),
+def cases_resume(case_id: int, max_time: float = typer.Option(0, "--time", help=TIME_HELP),
+                 show_all: bool = typer.Option(False, "--all", "-a"),
                  quiet: bool = typer.Option(False, "--quiet", "-q"), verbose: bool = typer.Option(False, "--verbose", "-v")):
     """Continue a search that was stopped or interrupted: only what hadn't finished is asked."""
     from panoptes.sources.base import options_from
@@ -753,7 +761,9 @@ def cases_resume(case_id: int, show_all: bool = typer.Option(False, "--all", "-a
     if "journal" not in report.meta:
         console.print("That search is complete. `panoptes cases recheck` searches it again.")
         raise typer.Exit(1)
-    run_search(list(report.targets), options_from(report.meta["journal"].get("options")), [], show_all, quiet, verbose,
+    options = options_from(report.meta["journal"].get("options"))
+    options.time_limit = limit_seconds(max_time)
+    run_search(list(report.targets), options, [], show_all, quiet, verbose,
                resume=(case_id, report))
 
 

@@ -14,6 +14,7 @@ import httpx
 from panoptes.config import DATA_DIR, Config
 from panoptes.knowledge import Knowledge, crosscheck
 from panoptes.models import Entity, Finding, Report
+from panoptes.planner import Clock
 from panoptes.sources import SOURCES, Context, SearchOptions, Source
 from panoptes.sources.base import USER_AGENT, current_run
 
@@ -117,6 +118,7 @@ def make_client(config: Config, options: SearchOptions) -> httpx.AsyncClient:
 
 
 AUTOSAVE = 20.0             # seconds between saves of a running search
+ROUNDS = 2                  # how many times a finished search may go back to sources whose facts have changed
 UNVERIFIED_NOTE = "about an unverified lead - may be a different person"
 
 
@@ -139,6 +141,12 @@ class Engine:
         self._done: set[tuple[str, str]] = set()           # (source, entity) finished without a problem
         self._blobs: dict[str, bytes] = {}                 # page captures not written yet
         self._ctx: Context | None = None
+        self._clock: Clock | None = None
+        self._began = time.time()
+        self._early: set[tuple[str, str]] = set()          # started before everything they build on had finished
+        self._read: dict[tuple[str, str], dict[str, frozenset]] = {}    # the facts each run asked for, as they were
+        self._unfinished: set[tuple[str, str]] = set()     # (source, entity) launched and not yet done
+        self._missed: list[str] = []                       # what the time limit left undone
 
     # ---- live snapshots
     def snapshot(self, final: bool = False) -> Snapshot | None:
@@ -222,7 +230,12 @@ class Engine:
                 self.knowledge.add_entity(e, user_supplied=d == 0)
             report.finished = None
         self.report = report
-        report.meta["journal"] = {"done": sorted(map(list, self._done)), "options": self._saved_options()}
+        unfinished = None if resume else report.meta.get("journal")      # extending a stopped case doesn't finish it
+        report.meta["journal"] = {"done": sorted(map(list, self._done)),
+                                  "options": unfinished["options"] if unfinished else self._saved_options()}
+        self._began = time.time()
+        self._clock = Clock(self.options.time_limit) if self.options.time_limit > 0 else None
+        self.knowledge.on_read = self._note_read if self.options.investigate else None
         from panoptes.sources.base import set_process_priority
         set_process_priority(self.options.profile)
         self.events.on_log("info", f"Search started: {', '.join(map(str, targets))} (resource profile: {self.options.profile})")
@@ -232,6 +245,7 @@ class Engine:
             ctx = Context(client, self.config, self.options, self.events)
             ctx.report = report
             ctx.knowledge = self.knowledge
+            ctx.clock = self._clock
             ctx.heavy = {s.name for s in self.sources if s.heavy}
             self._open_memory(ctx)
             live = asyncio.ensure_future(self._live()) if self.events.wants_snapshots else None
@@ -247,10 +261,13 @@ class Engine:
                     for finding in correlate(report):
                         self._add(report, finding)
                 self._across_cases(report)
-                report.meta.pop("journal", None)           # complete: nothing left to continue
+                if not unfinished and not self._missed:
+                    report.meta.pop("journal", None)       # complete: nothing left to continue
             finally:
                 if saving is not None:
                     saving.cancel()
+                if "journal" in report.meta:
+                    report.meta["journal"]["done"] = sorted(map(list, self._done))
                 self._close_memory(ctx)
                 if live is not None:
                     live.cancel()
@@ -258,7 +275,7 @@ class Engine:
                 await browser.release(ctx)
                 report.finished = time.time()
                 self.events.on_log("info", f"Search finished: {len(report.findings)} findings, "
-                                           f"{len(report.entities)} entities, {report.finished - report.started:.0f}s")
+                                           f"{len(report.entities)} entities, {report.finished - self._began:.0f}s")
         self._emit_snapshot(final=True)
         return report
 
@@ -396,7 +413,10 @@ class Engine:
         guesses = len(report.meta.get("speculative", []))
         lines = [f"{len(self._ran)} sources ran {sum(self._ran.values())} checks on {entities} identifiers"
                  + (f" ({guesses} of them guessed handles/leads, checked lightly)" if guesses else "")
-                 + f" in {time.time() - report.started:.0f}s."]
+                 + f" in {time.time() - self._began:.0f}s."]
+        if self._missed:
+            lines.append(f"The {self.options.time_limit / 60:.0f}-minute limit was reached with this still to do: "
+                         f"{_listed(self._missed)}. Continue the case to finish it.")
         used = st.get("used", {})
         if used:
             via = "the local browser" if st.get("local") else "a search API" if st.get("keyed") else "free search engines"
@@ -462,7 +482,10 @@ class Engine:
             if not fin:
                 continue
             try:
-                for f in await asyncio.wait_for(fin(ctx, report), self.options.source_timeout):
+                limit = self.options.source_timeout
+                if self._clock:
+                    limit = max(1.0, min(limit, self._clock.hard_left * 0.6))
+                for f in await asyncio.wait_for(fin(ctx, report), limit):
                     self._add(report, f)
             except Exception as exc:
                 report.errors.append(f"{source.name} (finalize): {exc.__class__.__name__}: {exc}")
@@ -487,8 +510,17 @@ class Engine:
         thousands of sites) no longer holds back every other lead at the same depth. Whenever any search finishes,
         all finished entities are re-scanned, so a finding corroborated by a later search can still become a pivot."""
         running: dict[asyncio.Future, tuple[Entity, int]] = {}
+        clock, rounds, before = self._clock, 0, -1
         finished: dict[int, set] = {}
         launched: dict[int, int] = {}
+
+        def follow(ent: Entity, depth: int, why: str | None) -> None:
+            spec = set(report.meta.get("speculative", []))
+            if clock and not clock.admit(str(ent) in spec):
+                self._missed.append(f"lead {ent}")
+                return
+            self.knowledge.add_entity(ent, confidence=report.meta.get("trust", {}).get(str(ent), 0.7))
+            launch(ent, depth, why)
 
         def launch(ent: Entity, depth: int, why: str | None) -> None:
             self._changes += 1
@@ -517,13 +549,22 @@ class Engine:
                 if depth >= self.options.depth or room <= 0:
                     continue
                 for ent, why in self._next_level(report, depth, only=keys, limit=room, min_conf=EARLY_PIVOT):
-                    self.knowledge.add_entity(ent, confidence=report.meta.get("trust", {}).get(str(ent), 0.7))
-                    launch(ent, depth + 1, why)
+                    follow(ent, depth + 1, why)
+
+        def levels() -> None:
+            for depth in sorted(finished):
+                room = self.options.max_entities_per_level - launched.get(depth + 1, 0)
+                if depth >= self.options.depth or room <= 0:
+                    continue
+                for ent, why in self._next_level(report, depth, only=finished[depth], limit=room):
+                    follow(ent, depth + 1, why)
 
         ticks = 0
         try:
             while running:
-                done, _ = await asyncio.wait(list(running), timeout=3, return_when=asyncio.FIRST_COMPLETED)
+                if clock and clock.up():
+                    break
+                done, _ = await asyncio.wait(list(running), timeout=min(3, clock.left) if clock else 3, return_when=asyncio.FIRST_COMPLETED)
                 for fut in done:
                     ent, depth = running.pop(fut)
                     fut.result()
@@ -537,16 +578,62 @@ class Engine:
                     early()
                     continue
                 self._crosscheck(report)
-                for depth in sorted(finished):
-                    room = self.options.max_entities_per_level - launched.get(depth + 1, 0)
-                    if depth >= self.options.depth or room <= 0:
-                        continue
-                    for ent, why in self._next_level(report, depth, only=finished[depth], limit=room):
-                        self.knowledge.add_entity(ent, confidence=report.meta.get("trust", {}).get(str(ent), 0.7))
-                        launch(ent, depth + 1, why)
+                levels()
+                if not running and not (clock and clock.up()):
+                    # Everything asked has answered. What was learned on the way may change what to ask - as long as
+                    # that keeps finding something. Checks that were cut short are always completed.
+                    more = rounds < ROUNDS and before < len(report.findings)
+                    rounds, before = rounds + 1, len(report.findings)
+                    for ent, depth, again in self._outdated(ctx, report, more):
+                        running[asyncio.ensure_future(self._again(ent, again, ctx, report))] = (ent, depth)
         finally:
+            cut = [e for e, _ in running.values()]
             for fut in running:
                 fut.cancel()
+            if clock and clock.up() and running:
+                await asyncio.wait(list(running), timeout=5)
+                self._missed += [f"{n} on {e}" for n, e in sorted(self._unfinished | ctx.partial) if e in set(map(str, cut))]
+            self._missed = [x for x in dict.fromkeys(self._missed)
+                            if not any(x == f"lead {e}" for e, _, _ in report.entities.values())]
+
+    # ---- asking again
+    def _note_read(self, kind: str) -> None:
+        run = current_run.get()
+        if run is not None and kind not in self._read.setdefault(run, {}):
+            self._read[run][kind] = self._facts(kind)
+
+    def _facts(self, kind: str) -> frozenset:
+        return frozenset(k[1] for k, f in self.knowledge.facts.items() if k[0] == kind and f.trusted(self.knowledge.threshold))
+
+    def _outdated(self, ctx: Context, report: Report, learned: bool = True) -> list[tuple[Entity, int, list[Source]]]:
+        """Sources that would ask something else now: a fact they built their questions on has become known since, or
+        they stopped early to let others have a turn. Guessed leads aren't worth a second visit."""
+        learned = learned and self.options.investigate
+        spec = set(report.meta.get("speculative", []))
+        out = []
+        for ent, depth, _ in list(report.entities.values()):
+            guess = str(ent) in spec
+            again = []
+            for s in self.plan(ent)[0]:
+                key = (s.name, str(ent))
+                read = self._read.get(key, {})
+                new = [] if guess or not learned else [k for k, was in read.items() if self._facts(k) - was]
+                if key in ctx.partial or (new and not s.heavy and key in self._done):
+                    if new and key not in ctx.partial:
+                        self.events.on_log("info", f"{s.name} on {ent}: asking again, knowing more ({', '.join(sorted(new))})")
+                    again.append(s)
+            if again:
+                out.append((ent, depth, again))
+        return out
+
+    async def _again(self, entity: Entity, sources: list[Source], ctx: Context, report: Report) -> None:
+        for stage in STAGES:
+            for s in sources:
+                key = (s.name, str(entity))
+                if s.stage == stage:
+                    self._read.pop(key, None)
+                    ctx.partial.discard(key)
+            await asyncio.gather(*(self._run_source(s, entity, ctx, report) for s in sources if s.stage == stage))
 
     def _next_level(self, report: Report, depth: int, only: set | None = None,
                     limit: int | None = None, min_conf: float | None = None) -> list[tuple[Entity, str | None]]:
@@ -653,14 +740,68 @@ class Engine:
         for s in run:
             if (s.name, str(entity)) in self._done:
                 self._used[s.name] = s               # its global pass at the end still runs
+        run = [s for s in run if (s.name, str(entity)) not in self._done]
+        self._unfinished |= {(s.name, str(entity)) for s in run}
+        if self._clock:
+            await self._search_timed(entity, run, ctx, report)
+            return
         for stage in STAGES:
-            await asyncio.gather(*(self._run_source(s, entity, ctx, report) for s in run
-                                   if s.stage == stage and (s.name, str(entity)) not in self._done))
+            await asyncio.gather(*(self._run_source(s, entity, ctx, report) for s in run if s.stage == stage))
             if stage == "enrich":
                 self._crosscheck(report)  # late-stage sources (aliases, alts, emails) see corroborated accounts
 
-    async def _run_source(self, source: Source, entity: Entity, ctx: Context, report: Report) -> None:
-        """Run one source with a watchdog: stopped if it goes quiet for idle_timeout or exceeds source_timeout."""
+    async def _search_timed(self, entity: Entity, run: list[Source], ctx: Context, report: Report) -> None:
+        """With a time limit, a stage doesn't wait for its slow sources: the next one starts on what there is, and the
+        sources that started too early look again once the slow ones have brought something new."""
+        tasks: dict[asyncio.Task, Source] = {}
+        started: dict[str, float] = {}
+        brought: dict[str, float] = {}           # source -> when it finished, if it brought anything new
+
+        async def one(s: Source) -> None:
+            started[s.name] = time.monotonic()
+            if await self._run_source(s, entity, ctx, report):
+                brought[s.name] = time.monotonic()
+
+        try:
+            for stage in STAGES:
+                # a source that starts beside unfinished ones isn't settled: a continued search asks it again
+                early = any(not t.done() for t in tasks)
+                stage_tasks = {}
+                for s in run:
+                    if s.stage == stage:
+                        if early:
+                            self._early.add((s.name, str(entity)))
+                        stage_tasks[asyncio.ensure_future(one(s))] = s
+                tasks.update(stage_tasks)
+                if stage_tasks and stage != STAGES[-1]:
+                    await asyncio.wait(list(stage_tasks), timeout=self._clock.gate())
+                if stage == "enrich":
+                    self._crosscheck(report)
+            if tasks:
+                await asyncio.gather(*tasks)
+            for stage in STAGES[1:]:
+                again = []
+                for s in run:
+                    key = (s.name, str(entity))
+                    if s.stage != stage or key not in self._early:
+                        continue
+                    self._early.discard(key)
+                    before = [x.name for x in run if STAGES.index(x.stage) < STAGES.index(stage)]
+                    if started[s.name] < max((brought.get(n, 0) for n in before), default=0) \
+                            or f"walled-jobs:{entity.value.lower()}" in ctx.shared and s.name == "walled-accounts":
+                        again.append(s)
+                    else:
+                        self._done.add(key)
+                if again and not self._clock.up():
+                    await asyncio.gather(*(one(s) for s in again))
+                self._crosscheck(report)
+        finally:
+            for t in tasks:
+                t.cancel()
+
+    async def _run_source(self, source: Source, entity: Entity, ctx: Context, report: Report) -> int:
+        """Run one source with a watchdog: stopped if it goes quiet for idle_timeout or exceeds source_timeout.
+        Returns how many new findings it brought."""
         self._used[source.name] = source
         self.events.on_source_start(source.name, entity)
         key = (source.name, str(entity))
@@ -696,9 +837,12 @@ class Engine:
                     break
                 now = time.monotonic()
                 idle = now - ctx.activity.get(key, start)
-                if idle > self.options.idle_timeout or now - start > self.options.source_timeout:
+                patience = self.options.idle_timeout
+                if self._clock:
+                    patience = min(patience, max(30.0, self._clock.limit * 0.25))
+                if idle > patience or now - start > self.options.source_timeout:
                     stopped_by_watchdog = True
-                    error = (f"stopped: no activity for {idle:.0f}s" if idle > self.options.idle_timeout
+                    error = (f"stopped: no activity for {idle:.0f}s" if idle > patience
                              else f"stopped: exceeded {self.options.source_timeout:.0f}s")
                     self.events.on_log("warning", f"{source.name} on {entity} {error} - keeping its {count} results")
                     task.cancel()
@@ -722,8 +866,15 @@ class Engine:
             if error and error != "cancelled":
                 self._failed[source.name] = error
             elif not error:
-                self._done.add((source.name, str(entity)))
+                self._unfinished.discard(key)
+                if key not in self._early and key not in ctx.partial:
+                    self._done.add(key)
             self.events.on_source_done(source.name, entity, count, error)
+        return count
+
+
+def _listed(items: list[str], most: int = 12) -> str:
+    return ", ".join(items[:most]) + (f" and {len(items) - most} more" if len(items) > most else "")
 
 
 def _truncated(name: str, others: set[str]) -> bool:

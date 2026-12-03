@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **Max time.** A slider beside Search (and `--time`) gives a search 5 to 35 minutes, or no limit. With a limit, sources no
+  longer wait for the slowest one before them, long account checks take turns, and the search ends on time with a finished
+  summary that says what was left. Press Search again to continue it. Without a limit nothing is cut or skipped.
+- **Asking again.** Panoptes notes which facts each source used. When one of them becomes known later, only those sources
+  are asked again.
+- Pressing Search on an unfinished case offers to continue it, and extending an unfinished case no longer marks it finished.
 - **Memory.** Cases moved to `memory.db`, with an index of every identifier: `panoptes memory find` says which of your
   cases one appears in, and Settings > Memory can point such links out after a search (off unless you turn it on).
   `cases.db` is imported and kept as it is.

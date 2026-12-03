@@ -244,20 +244,31 @@ class AccountsSource(Source):
         thousands of checks for seven handles at once only slows every one of them down."""
         guessed = bool(ctx.report and str(entity) in ctx.report.meta.get("speculative", []))
         lanes = ctx.shared.setdefault("account-lanes", {"real": asyncio.Semaphore(2), "guess": asyncio.Semaphore(1)})
-        lane = lanes["guess" if guessed else "real"]
+        kind = "guess" if guessed else "real"
+        lane = lanes[kind]
+        waiting = ctx.shared.setdefault("account-waiting", {"real": 0, "guess": 0})
+        waiting[kind] += 1
         while True:
             try:
                 await asyncio.wait_for(lane.acquire(), 5)
+                waiting[kind] -= 1
                 break
+            except asyncio.CancelledError:
+                waiting[kind] -= 1
+                raise
             except asyncio.TimeoutError:
                 ctx.touch()                 # waiting for a turn isn't being stuck
         try:
-            async for f in self._search(entity, ctx):
+            turn = ctx.clock.turn() if ctx.clock else 0.0
+            began = time.monotonic()
+            # with a time limit: one handle's long tail of sites doesn't use up the time of the handles behind it
+            over = (lambda: waiting[kind] > 0 and time.monotonic() - began > turn) if ctx.clock else (lambda: False)
+            async for f in self._search(entity, ctx, over):
                 yield f
         finally:
             lane.release()
 
-    async def _search(self, entity: Entity, ctx: Context):
+    async def _search(self, entity: Entity, ctx: Context, over=lambda: False):
         sites = await self._catalog(ctx)
         if not sites:
             ctx.log("No site databases available - run `panoptes update` with internet access", "error")
@@ -301,6 +312,7 @@ class AccountsSource(Source):
         hits: set[str] = set()
         retry: list[tuple[Site, list[Rule]]] = []
         unanswered: set[str] = set()
+        checked: set[str] = set()
         dead_now = ctx.shared.setdefault("dead-sites", set())   # unreachable for an earlier username this search
         started = time.monotonic()
 
@@ -317,7 +329,7 @@ class AccountsSource(Source):
 
             async def worker():
                 nonlocal position
-                while position < len(order):
+                while position < len(order) and not over():
                     s, r = order[position]
                     position += 1
                     try:
@@ -327,12 +339,19 @@ class AccountsSource(Source):
                     except Exception:
                         res = (s, None, True)
                     await out.put(res)
+                await out.put(None)
 
             tasks = [asyncio.ensure_future(worker()) for _ in range(width)]
             try:
-                for _ in range(len(order)):
-                    site, finding, inconclusive = await out.get()
+                idle = 0
+                while idle < width:
+                    res = await out.get()
+                    if res is None:
+                        idle += 1
+                        continue
+                    site, finding, inconclusive = res
                     done += 1
+                    checked.add(site.key)
                     if done % 25 == 0 or done == total:
                         ctx.progress(self.name, entity, done, total)
                     if finding:
@@ -358,7 +377,11 @@ class AccountsSource(Source):
                 f"{len(retry)} slow/blocked sites" + (" will be re-checked with a longer timeout" if two_pass else ""))
         if not two_pass:
             dead_now.update(unanswered)
-        if two_pass and retry:
+        if over():
+            ctx.partial.add((self.name, str(entity)))
+            ctx.log(f"accounts: '{username}' checked on {len(checked)} of {len(jobs)} sites - other handles get their "
+                    "turn now, the rest follows if there's time")
+        elif two_pass and retry:
             total += len(retry)
             async for f in run_pass(retry, ctx.options.timeout, "thorough"):
                 yield f
@@ -388,6 +411,8 @@ class AccountsSource(Source):
                 st = stats.setdefault(key, {"hits": 0, "checks": 0})
                 st["rested"] = st.get("rested", 0) + 1
             for site, _ in jobs:
+                if site.key not in checked:
+                    continue
                 st = stats.setdefault(site.key, {"hits": 0, "checks": 0})
                 st["checks"] += 1
                 st["hits"] += site.key in hits

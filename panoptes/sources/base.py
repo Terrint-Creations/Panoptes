@@ -66,6 +66,8 @@ class SearchOptions:
     ocr: bool = True                    # read text in images (coordinates, street signs, usernames)
     cache: str = "on"                   # pages fetched in the last day: on | refresh (fetch again) | off
     vault: bool = True                  # keep the page each finding was read from
+    time_limit: float = 0.0             # seconds the whole search may take (0: as long as it needs)
+    investigate: bool = True            # ask sources again when the facts they relied on have changed since
     websearch: bool = True              # run search-engine, news and public-record queries
     idle_timeout: float = 240.0         # a source with no network activity or results this long is stopped
     source_timeout: float = 1800.0      # absolute cap per source run
@@ -150,6 +152,8 @@ class Context:
         self.recent = None              # webcache.Recent, when pages are kept as evidence
         self.modules: dict[str, str] = {}   # source name -> the module it is in
         self.requests = 0               # really sent
+        self.clock = None               # planner.Clock, when the search has a time limit
+        self.partial: set[tuple] = set()    # (source, entity) that stopped early to let others have a turn
         self.heavy: set[str] = set()     # source names that get the big pool
         self._pools: dict[tuple, asyncio.Semaphore] = {}
         self._bulk = asyncio.Semaphore(options.concurrency + 32)  # total in-flight for all bulk sources combined
