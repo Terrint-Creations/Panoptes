@@ -12,6 +12,19 @@ EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
 BTC_RE = re.compile(r"^(?:[13][a-km-zA-HJ-NP-Z1-9]{25,34}|bc1[a-z0-9]{25,62})$")
 ETH_RE = re.compile(r"^0x[a-fA-F0-9]{40}$")
+B58 = "1-9A-HJ-NP-Za-km-z"
+CRYPTO: list[tuple[str, re.Pattern]] = [
+    ("Bitcoin", BTC_RE), ("Ethereum", ETH_RE), ("Tron", re.compile(rf"^T[{B58}]{{33}}$")),
+    ("Litecoin", re.compile(rf"^(?:ltc1[a-z0-9]{{25,62}}|[LM][{B58}]{{33}})$")),
+    ("Dogecoin", re.compile(rf"^D[5-9A-HJ-NP-U][{B58}]{{32}}$")),
+    ("Monero", re.compile(rf"^[48][0-9AB][{B58}]{{93}}$")), ("Solana", re.compile(rf"^[{B58}]{{43,44}}$"))]
+HASH_RE = re.compile(r"^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$")
+CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.I)
+ASN_RE = re.compile(r"^ASN?\s?(\d{1,10})$", re.I)
+VIN_RE = re.compile(r"^[A-HJ-NPR-Z0-9]{17}$", re.I)
+VIN_VALUES = {**{str(i): i for i in range(10)}, **dict(zip("ABCDEFGH", range(1, 9))), **dict(zip("JKLMN", range(1, 6))),
+              "P": 7, "R": 9, **dict(zip("STUVWXYZ", range(2, 10)))}
+VIN_WEIGHTS = (8, 7, 6, 5, 4, 3, 2, 10, 0, 9, 8, 7, 6, 5, 4, 3, 2)
 FILE_EXTS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".heic", ".webp", ".gif", ".pdf", ".docx", ".xlsx",
              ".pptx", ".doc", ".xls", ".odt", ".mp4", ".mov", ".mp3", ".wav")
 PHONE_RE = re.compile(r"^\+?[\d\s().\-]{7,20}$")
@@ -75,6 +88,24 @@ def social_handle(url: str) -> str | None:
     return None
 
 
+def wallet_chain(v: str) -> str | None:
+    """Which blockchain an address belongs to, by its format (the letter mix keeps long plain words out)."""
+    for chain, rx in CRYPTO:
+        if rx.match(v) and (chain in ("Bitcoin", "Ethereum") or v.startswith("ltc1") or (
+                re.search(r"\d", v) and re.search(r"[a-z]", v) and re.search(r"[A-Z]", v))):
+            return chain
+    return None
+
+
+def valid_vin(v: str) -> bool:
+    """A vehicle identification number whose check digit works out - so no 17-character username is taken for one."""
+    v = v.upper()
+    if not VIN_RE.match(v) or not re.search(r"\d", v) or not re.search(r"[A-Z]", v):
+        return False
+    total = sum(VIN_VALUES[c] * w for c, w in zip(v, VIN_WEIGHTS)) % 11
+    return v[8] == ("X" if total == 10 else str(total))
+
+
 def detect_kind(value: str) -> str:
     v = value.strip().strip('"')
     if os.path.isfile(v) and ("/" in v or "\\" in v or v.lower().endswith(FILE_EXTS)):
@@ -88,8 +119,16 @@ def detect_kind(value: str) -> str:
         return "location"
     if EMAIL_RE.match(v):
         return "email"
-    if BTC_RE.match(v) or ETH_RE.match(v):
+    if CVE_RE.match(v):
+        return "cve"
+    if ASN_RE.match(v):
+        return "asn"
+    if HASH_RE.match(v):
+        return "hash"
+    if wallet_chain(v) or re.fullmatch(r"[a-z0-9\-]{3,}(\.[a-z0-9\-]+)*\.eth", v, re.I):
         return "crypto"
+    if valid_vin(v):
+        return "vin"
     try:
         ipaddress.ip_address(v)
         return "ip"
@@ -151,6 +190,10 @@ def _broken_email(v: str) -> InputError | None:
     return None
 
 
+CLEAN = {"cve": str.upper, "vin": str.upper, "hash": str.lower,
+         "asn": lambda v: "AS" + re.sub(r"\D", "", v)}
+
+
 def parse_target(value: str, kind: str | None = None) -> Entity:
     """Turn raw user input into an Entity, auto-detecting the kind if not given."""
     v = clean_input(value)
@@ -163,12 +206,16 @@ def parse_target(value: str, kind: str | None = None) -> Entity:
             raise ValueError(f"Unknown target type '{kind}'. Choose from: {', '.join(KINDS)}")
         if kind == "domain":
             v = normalize_domain(v)
+        elif kind in CLEAN:
+            v = CLEAN[kind](v)
         return Entity(kind, v.lstrip("@") if kind == "username" else v)
     detected = detect_kind(v)
     if detected == "onion":
         return Entity("onion", ONION_RE.match(v).group(1).lower() + ".onion")
     if detected == "bssid":
         return Entity("bssid", v.replace("-", ":").upper())
+    if detected in CLEAN:
+        return Entity(detected, CLEAN[detected](v))
     if detected == "url":
         handle = social_handle(v)
         if handle:

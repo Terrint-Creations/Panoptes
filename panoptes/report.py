@@ -7,9 +7,11 @@ import html
 import io
 import json
 import uuid
+from xml.sax.saxutils import escape as xml_escape, quoteattr
 from pathlib import Path
 
 from panoptes import __version__
+from panoptes.breachintel import display, listed, rows as breach_rows
 from panoptes.models import Entity, Report
 
 CATEGORY_ORDER = ["summary", "insight", "account", "alt-account", "profile", "person", "face-match", "image-link",
@@ -71,12 +73,116 @@ def profile_html(report: Report) -> str:
     return "".join(out)
 
 
+CERTAINTY = {"confirmed": ("#f85149", "Confirmed"), "likely": ("#f0883e", "Likely"), "possible": ("#d29922", "Possible"),
+             "unknown": ("#8b949e", "Not documented"), "reported": ("#8b949e", "Reported")}
+
+
+def breach_html(report: Report, limit: int = 300) -> str:
+    """Every breach as a card: what leaked, where, when, how sure, who says so. Inline styles only, so the same
+    markup works in the HTML report and in the app."""
+    e = html.escape
+    rows = breach_rows(report)
+    if not rows:
+        return ""
+    own = [r for r in rows if r["title"] == "Data breach" and not r["doubtful"]]
+    from panoptes.breachintel import by_type
+    parts = []
+    worst = by_type([r["finding"] for r in own if r["target"].startswith(("email:", "phone:"))])
+    if worst:
+        cells = "".join(
+            f"<tr><td style='padding:3px 12px 3px 0'><b>{e(t)}</b></td><td style='padding:3px 12px 3px 0'>{len(fs)}</td><td>"
+            f"{e(', '.join(dict.fromkeys(f.value for f in fs[:8])))}{f' and {len(fs) - 8} more' if len(fs) > 8 else ''}</td></tr>"
+            for t, fs in list(worst.items())[:20])
+        parts.append("<h3>What has leaked</h3><table><tr><td><small>Kind of data</small></td><td><small>Breaches</small></td>"
+                     f"<td><small>Where</small></td></tr>{cells}</table>")
+    parts.append("<p><small><b style='color:#f85149'>Confirmed</b>: the leaked record was seen. "
+                 "<b style='color:#f0883e'>Likely</b>: the identifier is listed in the breach and the breach is documented "
+                 "to hold these fields. <b style='color:#d29922'>Possible</b>: only an account on a breached service is "
+                 "known. Passwords themselves are never shown or stored.</small></p>")
+    last = None
+    for r in rows[:limit]:
+        group = ("Unverified leads" if r["doubtful"] else "Possible exposure (inferred)" if r["title"] == "Possible exposure"
+                 else "Breaches" if r["title"] == "Data breach" else "Other exposure")
+        if group != last:
+            parts.append(f"<h3>{e(group)}</h3>")
+            last = group
+        color, word = CERTAINTY.get(r["certainty"], CERTAINTY["reported"])
+        name = e(r["breach"])
+        if r["url"]:
+            name = f'<a href="{e(r["url"])}" target="_blank" rel="noopener noreferrer">{name}</a>'
+        lines = []
+        for label, types in (("Leaked", r["confirmed"]), ("Likely leaked", r["likely"]), ("May include", r["possible"])):
+            if types:
+                lines.append(f"<b>{label}:</b> {e(listed(types, r['passwords'], 40))}")
+        if r["where"]:
+            lines.append(f"<b>Where:</b> {e(r['where'])}")
+        if r["accounts"]:
+            lines.append(f"<b>Size:</b> {e(r['accounts'])} accounts")
+        if r["note"]:
+            lines.append(e(r["note"]))
+        if r["about"]:
+            lines.append(f"<small>{e(r['about'][:420])}{'…' if len(r['about']) > 420 else ''}</small>")
+        lines.append(f"<small>{e(r['target'])} · {int(r['confidence'] * 100)}% · {e(', '.join(r['sources']))}"
+                     + ("" if r["title"] == "Data breach" else f" · {e(r['title'])}") + "</small>")
+        parts.append(f"<p style='margin:10px 0'><b style='color:{color}'>{word}</b> &nbsp;<b>{name}</b>"
+                     + (f" &nbsp;{e(r['when'])}" if r["when"] else "") + "<br>" + "<br>".join(lines) + "</p>")
+    if len(rows) > limit:
+        parts.append(f"<p><small>… {len(rows) - limit} more in the full results</small></p>")
+    return "".join(parts)
+
+
+def to_markdown(report: Report) -> str:
+    """The merged profile and the breach explanations as Markdown (for notes, tickets and wikis)."""
+    from panoptes.profile import build_profile
+    p = build_profile(report, final=True)
+    h = p.headline
+
+    def clean(v):
+        return " ".join(str(v).split()).replace("|", "\\|")
+    out = [f"# {clean(report.meta.get('case') or h.get('name') or ', '.join(t.value for t in report.targets))}", "",
+           f"Targets: {', '.join(map(str, report.targets))}  ",
+           f"Searched: {dt.datetime.fromtimestamp(report.started).strftime('%Y-%m-%d %H:%M')} · "
+           f"{len(report.findings)} findings · {len(report.entities)} entities · Panoptes {__version__}", ""]
+    if report.meta.get("notes"):
+        out += [str(report.meta["notes"]), ""]
+    for sec in p.sections:
+        out += [f"## {sec.title} ({sec.total})", ""]
+        if sec.key == "insights":
+            out += [f"- **{(i.severity or 'info').upper()}** {clean(i.label)}: {clean(i.value)}" for i in sec.items]
+        else:
+            out += [f"- **{clean(i.label)}:** {clean(i.value)[:500]}" + (f" <{i.url}>" if i.url and i.url not in i.value else "")
+                    + f" _({int(i.confidence * 100)}% {i.status}; {', '.join(sorted(i.sources))[:80]})_" for i in sec.items[:200]]
+        out.append("")
+    return "\n".join(out)
+
+
+def to_graphml(report: Report) -> str:
+    """The relationship graph for Gephi, yEd or Cytoscape."""
+    g = graph_data(report)
+    out = ['<?xml version="1.0" encoding="UTF-8"?>', '<graphml xmlns="http://graphml.graphdrawing.org/xmlns">',
+           '<key id="label" for="node" attr.name="label" attr.type="string"/>',
+           '<key id="type" for="node" attr.name="type" attr.type="string"/>',
+           '<key id="url" for="node" attr.name="url" attr.type="string"/>',
+           '<key id="rel" for="edge" attr.name="label" attr.type="string"/>', '<graph edgedefault="directed">']
+
+    def text(v):
+        return xml_escape("".join(c for c in str(v or "") if c in "\t\n" or ord(c) >= 32))
+    for n in g["nodes"]:
+        out.append(f'<node id={quoteattr(text(n["id"]))}><data key="label">{text(n["label"])}</data>'
+                   f'<data key="type">{text(n["group"])}</data><data key="url">{text(n.get("url"))}</data></node>')
+    for i, x in enumerate(g["edges"]):
+        out.append(f'<edge id="e{i}" source={quoteattr(text(x["from"]))} target={quoteattr(text(x["to"]))}>'
+                   f'<data key="rel">{text(x.get("label"))}</data></edge>')
+    return "\n".join(out + ["</graph>", "</graphml>"])
+
+
 def to_csv(report: Report) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
     w.writerow(["target", "category", "title", "value", "url", "confidence", "sources"])
     for f in report.to_dict()["findings"]:
-        w.writerow([f["target"], f["category"], f["title"], f["value"], f["url"] or "", f["confidence"],
+        w.writerow([f["target"], f["category"], f["title"], (f["value"] + (" - " + f["data"]["summary"]
+                    if f["category"] == "breach" and f["data"].get("summary") else "")), f["url"] or "", f["confidence"],
                     "; ".join(f["sources"])])
     return buf.getvalue()
 
@@ -169,7 +275,7 @@ def to_html(report: Report) -> str:
             if cat in ("summary", "insight"):
                 continue
             for f in cats[cat]:
-                val = e(f.value)
+                val = e(display(f))
                 if f.url:
                     val = f'<a href="{e(f.url)}" target="_blank" rel="noopener noreferrer">{val}</a>'
                 pct = int(f.confidence * 100)
@@ -186,6 +292,7 @@ def to_html(report: Report) -> str:
                        for ent, d, via in report.entities.values())
     errors = "".join(f"<li>{e(x)}</li>" for x in report.errors)
     gjson = json.dumps(graph_data(report)).replace("</", "<\\/")
+    breaches = breach_html(report)
     case = report.meta.get("case")
     notes = report.meta.get("notes")
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -220,6 +327,7 @@ ul.ins small{{color:var(--mut)}} .sev-high{{border-color:#f85149!important}} .se
 <section><h2>Identity summary</h2><table><tbody>{summary_rows or '<tr><td>No summary</td></tr>'}</tbody></table></section>
 <section><h2>Insights <small>{len(insights)}</small></h2><ul class="ins">{insight_rows or '<li>No notable insights</li>'}</ul></section>
 </div>
+{f'<section><h2>Breaches &amp; exposure <small>what leaked, where and when</small></h2><div style="padding:6px 16px">{breaches}</div></section>' if breaches else ''}
 <section><h2>Relationship graph <small>drag nodes · scroll to zoom · double-click to open</small></h2><canvas id="graph"></canvas></section>
 {''.join(sections) or '<p>No findings.</p>'}
 <section><h2>Entities searched</h2><ul>{entities}</ul></section>
@@ -301,7 +409,8 @@ def to_stix(report: Report) -> str:
     return json.dumps(bundle, indent=2, ensure_ascii=False)
 
 
-EXPORTERS = {".json": to_json, ".csv": to_csv, ".html": to_html, ".htm": to_html, ".stix": to_stix}
+EXPORTERS = {".json": to_json, ".csv": to_csv, ".html": to_html, ".htm": to_html, ".stix": to_stix, ".md": to_markdown,
+             ".graphml": to_graphml}
 
 
 def export(report: Report, path: str | Path) -> Path:
@@ -309,7 +418,7 @@ def export(report: Report, path: str | Path) -> Path:
     name = path.name.lower()
     fn = to_stix if name.endswith((".stix.json", ".stix")) else EXPORTERS.get(path.suffix.lower())
     if fn is None:
-        raise ValueError(f"Unsupported report format '{path.suffix}'. Use .html, .json, .csv or .stix.json")
+        raise ValueError(f"Unsupported report format '{path.suffix}'. Use .html, .md, .json, .csv, .graphml or .stix.json")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(fn(report), encoding="utf-8")
     return path

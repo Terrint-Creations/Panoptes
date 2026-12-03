@@ -16,9 +16,9 @@ import re
 
 import httpx
 
+from panoptes.breachintel import canonical, catalogue, ready
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import API_HEADERS, Context, Source
-from panoptes.sources.breaches import canonical
 
 # record field -> (finding title, category, pivot kind)
 FIELDS = {
@@ -49,10 +49,14 @@ def _values(v) -> list[str]:
 def record_findings(source: str, entity: Entity, db: str, record: dict, date: str | None = None) -> list[Finding]:
     """One leaked record -> a breach finding plus one finding per personal field (never secrets)."""
     trust = QUERY_TRUST.get(entity.kind, 0.5)
-    label = canonical(db or "unknown leak")
+    entry = catalogue().lookup(db, date) if db else None
+    label = entry["title"] if entry else canonical(db or "unknown leak")
     secrets = sorted({k for k, v in record.items() if SECRET.search(k) and _values(v)})
+    leaked = [k for k in record if _values(record[k]) and (k.lower() in FIELDS or k in secrets)]
     out = [Finding(category="breach", title="Data breach", value=label, source=source, target=entity,
                    confidence=trust, data={k: v for k, v in {"date": date, "secrets_leaked": secrets,
+                                                             "catalogue": entry["name"] if entry else None,
+                                                             "leaked_fields": leaked,
                                                              "note": "passwords/hashes withheld by Panoptes" if secrets else None,
                                                              "severity": "high" if secrets else None}.items() if v})]
     own = entity.value.lower()
@@ -105,6 +109,7 @@ class DeHashedSource(Source):
             return
         if r.status_code in (401, 403):
             ctx.log("dehashed: API key rejected (or no credit left)", "warning")
+        await ready(ctx)
         out = []
         for rec in d.get("entries") or []:
             out += record_findings(self.name, entity, rec.get("database_name") or "", rec)
@@ -128,6 +133,7 @@ class SnusbaseSource(Source):
             d = r.json() if r.status_code == 200 else {}
         except (httpx.HTTPError, ValueError):
             return
+        await ready(ctx)
         out = []
         for db, rows in (d.get("results") or {}).items():
             for rec in rows or []:
@@ -150,6 +156,7 @@ class LeakCheckProSource(Source):
             d = r.json() if r.status_code == 200 else {}
         except (httpx.HTTPError, ValueError):
             return
+        await ready(ctx)
         out = []
         for rec in d.get("result") or []:
             src = rec.get("source") or {}
@@ -204,7 +211,7 @@ class IntelXSource(Source):
 
 
 class CombUsernameSource(Source):
-    """Email addresses in the COMB compilation whose user part is this exact handle: korribreki -> korribreki@...
+    """Email addresses in the COMB compilation whose user part is this exact handle: jdoe42 -> jdoe42@...
 
     Finds addresses nobody listed - but a handle can be shared, so they start as low-trust leads. Only the
     addresses are read; the passwords next to them are never stored."""

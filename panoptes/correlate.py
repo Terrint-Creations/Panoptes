@@ -200,11 +200,19 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
             out.append(_insight(Entity("username", user.split(":", 1)[1]), "Username reuse",
                                 f"Same username on {n} sites - accounts are easy to link", "low" if n < 40 else "medium"))
 
+    from panoptes.breachintel import insights as breach_insights, label as breach_label
     breaches = defaultdict(list)
     for f in findings:
         if f.category == "breach" and f.title == "Data breach":
-            breaches[f.target].append(f.value)
-        if f.category == "breach" and f.title == "Leaked data types" and "password" in f.value:
+            breaches[f.target].append(breach_label(f))
+    breaches_said = [f for f in findings if str(f.target) not in excluded]
+    said_rows = breach_insights(breaches_said)
+    for target, title, text, sev, conf in said_rows:
+        out.append(_insight(target, title, text, sev, conf))
+    said = {str(t) for t, title, *_ in said_rows if title.startswith("Passwords")}
+    for f in findings:
+        if f.category == "breach" and f.title == "Leaked data types" and "password" in f.value \
+                and str(f.target) not in said:
             if f.target.kind == "email":
                 out.append(_insight(f.target, "Passwords leaked", "Breach data for this email includes passwords", "high"))
             else:

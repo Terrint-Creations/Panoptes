@@ -316,7 +316,8 @@ def _item_key(section: str, f: Finding) -> tuple[str, str, str]:
     if section == "media" and f.category in ("image", "face"):
         return "img:" + _url_key((f.url or v).split("?")[0]), f.title, v
     if section in ("exposure",) and f.category == "breach":
-        return f"breach:{_fold(f.title)}:{_fold(v)}", f.title, v
+        from panoptes.breachintel import display
+        return f"breach:{_fold(f.title)}:{_fold(v)}", f.title, display(f)
     return f"{section}:{_fold(f.title)}|{_fold(v)}", f.title, v
 
 
@@ -421,6 +422,11 @@ def _timeline(findings: list[Finding], doubtful: set[str]) -> list[ProfileItem]:
         what = f.title if DATE_TITLE.search(f.title) else f"{f.title}: {f.value[:80]}"
         if f.category == "breach" and f.title == "Data breach":
             what = f"Data breach: {f.value[:80]}"
+            lost = (f.data.get("leaked") or []) + (f.data.get("likely_leaked") or [])
+            if lost:
+                what += f" ({'' if f.data.get('leaked') else 'likely '}leaked {', '.join(lost[:5])})"
+        elif f.category == "breach" and f.title in ("Breach of this site", "Ransomware leak-site claim"):
+            what = f"{f.title}: {f.value[:80]}"
         key = (date, _fold(what))
         item = events.get(key)
         if item is None:
@@ -470,9 +476,11 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         if depth != 0 or ent.kind in ("file",):
             continue
         sec = {"email": "contact", "phone": "contact", "location": "places", "company": "work", "crypto": "finance",
-               "domain": "contact", "ip": "infra", "onion": "exposure"}.get(ent.kind, "identity")
+               "domain": "contact", "ip": "infra", "onion": "exposure", "cve": "exposure", "hash": "files", "asn": "infra",
+               "vin": "files", "bssid": "infra"}.get(ent.kind, "identity")
         label = {"name": "Name", "username": "Username", "email": "Email", "phone": "Phone", "domain": "Website / domain",
-                 "location": "Place", "company": "Company"}.get(ent.kind, ent.kind.capitalize())
+                 "location": "Place", "company": "Company", "cve": "Vulnerability", "asn": "Network (AS)", "vin": "Vehicle (VIN)",
+                 "hash": "File hash"}.get(ent.kind, ent.kind.capitalize())
         key = {"email": f"email:{ent.value.lower()}", "phone": f"phone:{_phone_key(ent.value)}",
                "name": f"name:{_fold(ent.value)}", "location": f"place:Place:{_fold(ent.value)}"}.get(
             ent.kind, f"{sec}:{_fold(label)}|{_fold(ent.value)}")

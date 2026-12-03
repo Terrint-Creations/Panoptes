@@ -15,6 +15,7 @@ from rich.table import Table
 from rich.text import Text
 
 from panoptes import __version__
+from panoptes.breachintel import display
 from panoptes.config import CONFIG_FILE, KNOWN_KEYS, Config
 from panoptes.detect import parse_target
 from panoptes.engine import Engine, Events, investigation_options, make_client
@@ -87,7 +88,7 @@ class CLIEvents(Events):
         line = Text("  [+] ", style=style)
         line.append(f"{f.category:<12}", style=style)
         line.append(f"{f.title[:32]:<33}", style="bold")
-        line.append(f.value[:110])
+        line.append(display(f) if f.category == "breach" else f.value[:110])
         if f.category == "account" and len(f.sources) > 1:
             line.append(f"  ({', '.join(sorted(f.sources))})", style="dim")
         self.progress.console.print(line)
@@ -139,9 +140,9 @@ def print_overview(report: Report) -> None:
     if insights:
         t = Table(title="[bold red]Insights[/]", title_justify="left", border_style="red", expand=True)
         t.add_column("Severity", no_wrap=True)
-        t.add_column("Insight", style="bold", no_wrap=True)
+        t.add_column("Insight", style="bold", max_width=26)
         t.add_column("Detail", ratio=3, overflow="fold")
-        t.add_column("About", style="dim")
+        t.add_column("About", style="dim", max_width=24, overflow="fold")
         for f in insights:
             sev = f.data.get("severity", "info")
             t.add_row(Text(sev.upper(), style=SEV_STYLE[sev]), f.title, f.value, str(f.target))
@@ -154,6 +155,7 @@ def print_summary(report: Report, show_all: bool) -> None:
                                                   "associates", "work",
                                                   "exposure", "activity", "timeline"})
     print_overview(report)
+    print_breaches(report, 1000 if show_all else 60)
     for target, cats in report.by_entity().items():
         cats = {k: v for k, v in cats.items() if k not in ("summary", "insight")}
         if not cats:
@@ -171,7 +173,7 @@ def print_summary(report: Report, show_all: bool) -> None:
             for f in items[:limit]:
                 conf = int(f.confidence * 100)
                 cstyle = "green" if conf >= 80 else "yellow" if conf >= 60 else "red"
-                table.add_row(Text(cat, style=CATEGORY_STYLE.get(cat, "")), f.title, f.value,
+                table.add_row(Text(cat, style=CATEGORY_STYLE.get(cat, "")), f.title, display(f),
                               ", ".join(sorted(f.sources)), Text(f"{conf}%", style=cstyle))
             if len(items) > limit:
                 table.add_row("", f"[dim]… {len(items) - limit} more[/]", "[dim]use --all or export a report[/]", "", "")
@@ -185,13 +187,42 @@ def print_summary(report: Report, show_all: bool) -> None:
                         f"entities in {elapsed:.1f}s\n[dim]{breakdown}[/]", border_style="yellow", expand=False))
 
 
+def print_breaches(report: Report, limit: int = 60) -> None:
+    """What leaked, where and when - one line per breach, worst first."""
+    from panoptes.breachintel import listed, rows
+    found = [r for r in rows(report) if not r["doubtful"]]
+    if not found:
+        return
+    t = Table(title=f"[bold red]Breaches & exposure[/] [dim]{len(found)}[/]", title_justify="left", border_style="red",
+              expand=True)
+    t.add_column("Certainty", no_wrap=True)
+    t.add_column("Where", ratio=2, overflow="fold")
+    t.add_column("When", no_wrap=True)
+    t.add_column("What leaked", ratio=4, overflow="fold")
+    t.add_column("About", style="dim", ratio=1, overflow="fold")
+    color = {"confirmed": "bold red", "likely": "dark_orange", "possible": "yellow"}
+    for r in found[:limit]:
+        what = [listed(r["confirmed"], r["passwords"])] if r["confirmed"] else []
+        if r["likely"]:
+            what.append(("also likely " if what else "") + listed(r["likely"], r["passwords"]))
+        if not what and r["possible"]:
+            what.append("may include " + listed(r["possible"], r["passwords"]))
+        where = r["where"] if r["title"] == "Possible exposure" or r["where"] else f"{r['title']}: {r['breach']}"
+        t.add_row(Text(r["certainty"], style=color.get(r["certainty"], "dim")), where, r["when"],
+                  "; ".join(what) or r["note"] or "not documented", r["target"])
+    if len(found) > limit:
+        t.add_row("", f"[dim]… {len(found) - limit} more in the exported report[/]", "", "", "")
+    console.print(t)
+
+
 def _split(value: Optional[str]) -> Optional[set[str]]:
     return {v.strip() for v in value.split(",") if v.strip()} if value else None
 
 
 @app.command()
 def search(
-    targets: List[str] = typer.Argument(..., help="Username, email, phone, domain, IP, URL or \"Full Name\". Several allowed."),
+    targets: Optional[List[str]] = typer.Argument(None, help="Username, email, phone, domain, IP, URL, wallet, VIN, CVE, AS number, file hash or \"Full Name\". Several allowed."),
+    file: Optional[Path] = typer.Option(None, "--file", "-f", help="Read targets from a text file, one per line (# starts a comment)"),
     type: str = typer.Option("auto", "--type", "-t", help=f"Force target type: auto, all, {', '.join(KINDS)}"),
     depth: int = typer.Option(1, "--depth", "-d", min=0, max=4, help="Pivot hops to follow (0 = target only)"),
     scope: str = typer.Option("standard", "--scope", "-s", help="Username site scope: quick | standard | full"),
@@ -201,7 +232,7 @@ def search(
     only: Optional[str] = typer.Option(None, "--only", help="Comma-separated sources to run exclusively"),
     skip: Optional[str] = typer.Option(None, "--skip", help="Comma-separated sources to skip"),
     pivot: Optional[str] = typer.Option(None, "--pivot", help="Entity kinds to pivot into (default: username,email,domain,ip,phone)"),
-    output: List[Path] = typer.Option([], "--output", "-o", help="Write report (.html, .json, .csv, .stix.json). Repeatable."),
+    output: List[Path] = typer.Option([], "--output", "-o", help="Write report (.html, .md, .json, .csv, .graphml, .stix.json). Repeatable."),
     passive: bool = typer.Option(False, "--passive", help="No active DNS (brute force, zone transfer, lookalike resolution)"),
     perms: bool = typer.Option(False, "--name-perms", help="Turn full names into candidate usernames and search them"),
     no_save: bool = typer.Option(False, "--no-save", help="Don't save this search as a case"),
@@ -221,6 +252,15 @@ def search(
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Show per-source status and debug messages"),
 ):
     """Investigate one or more targets across every relevant source."""
+    targets = list(targets or [])
+    if file:
+        try:
+            lines = file.read_text(encoding="utf-8-sig").splitlines()
+        except (OSError, UnicodeDecodeError) as exc:
+            raise typer.BadParameter(f"can't read {file}: {exc}")
+        targets += [x.strip() for x in lines if x.strip() and not x.strip().startswith("#")]
+    if not targets:
+        raise typer.BadParameter("give at least one target, or a --file of them")
     if scope not in ("quick", "standard", "full"):
         raise typer.BadParameter("scope must be quick, standard or full")
     try:
@@ -288,6 +328,7 @@ def investigate(
     company: List[str] = typer.Option([], "--company", help="Company / organisation (repeatable)"),
     location: List[str] = typer.Option([], "--location", help="Place name or 'lat, lon' (repeatable)"),
     onion: List[str] = typer.Option([], "--onion", help=".onion address (needs tor_proxy)"),
+    vin: List[str] = typer.Option([], "--vin", help="Vehicle identification number (repeatable)"),
     case: Optional[str] = typer.Option(None, "--case", help="Case name"),
     notes: str = typer.Option("", "--notes", help="Case notes / context"),
     depth: int = typer.Option(2, "--depth", "-d", min=0, max=4, help="Pivot hops (default 2 for investigations)"),
@@ -295,7 +336,7 @@ def investigate(
     nsfw: bool = typer.Option(False, "--nsfw"),
     passive: bool = typer.Option(False, "--passive", help="No active DNS techniques"),
     profile: str = typer.Option("balanced", "--profile", "-P", help="Resources: feather | light | balanced | heavy | ultra"),
-    output: List[Path] = typer.Option([], "--output", "-o", help="Report files (.html .json .csv .stix.json)"),
+    output: List[Path] = typer.Option([], "--output", "-o", help="Report files (.html .md .json .csv .graphml .stix.json)"),
     show_all: bool = typer.Option(False, "--all", "-a"),
     quiet: bool = typer.Option(False, "--quiet", "-q"),
     verbose: bool = typer.Option(False, "--verbose", "-v"),
@@ -307,7 +348,7 @@ def investigate(
 
     fields = {"name": [name] if name else [], "username": username, "email": email, "phone": phone,
               "domain": domain, "ip": ip, "crypto": wallet, "file": file, "company": company, "location": location,
-              "onion": onion}
+              "onion": onion, "vin": vin}
     if not any(fields.values()):
         console.print(Panel("[bold yellow]◉ Full investigation[/]\nFill in whatever you know - leave blank to skip. "
                             "Separate multiple values with commas.", border_style="yellow"))
@@ -385,7 +426,7 @@ def cases_profile(case_id: int, show_all: bool = typer.Option(False, "--all", "-
 
 @cases_app.command("export")
 def cases_export(case_id: int, path: Path):
-    """Export a saved case (.html .json .csv .stix.json)."""
+    """Export a saved case (.html .md .json .csv .graphml .stix.json)."""
     from panoptes.storage import load_case
     report = load_case(case_id)
     if not report:
@@ -399,6 +440,139 @@ def cases_delete(case_id: int):
     """Delete a saved case."""
     from panoptes.storage import delete_case
     console.print("[green]Deleted[/]" if delete_case(case_id) else f"[red]No case #{case_id}[/]")
+
+
+def _load_or_exit(case_id: int) -> Report:
+    from panoptes.storage import load_case
+    report = load_case(case_id)
+    if not report:
+        console.print(f"[red]No case #{case_id}[/]")
+        raise typer.Exit(1)
+    return report
+
+
+def _show_diff(old: Report, new: Report, output: Optional[Path]) -> None:
+    from rich.markdown import Markdown
+    from panoptes.compare import compare, to_markdown
+    text = to_markdown(compare(old, new))
+    console.print(Markdown(text))
+    if output:
+        output.write_text(text, encoding="utf-8")
+        console.print(f"[green]Written:[/] {output.resolve()}")
+
+
+@cases_app.command("diff")
+def cases_diff(old: int, new: int, output: Optional[Path] = typer.Option(None, "--output", "-o", help="Also write it to a .md file")):
+    """What is new, changed or gone between two saved cases."""
+    _show_diff(_load_or_exit(old), _load_or_exit(new), output)
+
+
+@cases_app.command("breaches")
+def cases_breaches(case_id: int):
+    """What leaked, where and when, for a saved case."""
+    print_breaches(_load_or_exit(case_id), 1000)
+
+
+@cases_app.command("recheck")
+def cases_recheck(case_id: int, depth: int = typer.Option(1, "--depth", "-d", min=0, max=4),
+                  scope: str = typer.Option("standard", "--scope", "-s", help="quick | standard | full"),
+                  only: Optional[str] = typer.Option(None, "--only", help="Comma-separated sources to run exclusively"),
+                  profile: str = typer.Option("balanced", "--profile", "-P"),
+                  output: Optional[Path] = typer.Option(None, "--output", "-o", help="Also write the changes to a .md file")):
+    """Search a saved case's targets again and show only what changed (exit code 3 when something did).
+
+    Run it from Task Scheduler or cron to watch a subject."""
+    from panoptes.compare import compare, to_markdown
+    from panoptes.sources.base import PROFILES, apply_profile
+    from panoptes.storage import save_case
+    if scope not in ("quick", "standard", "full"):
+        raise typer.BadParameter("scope must be quick, standard or full")
+    if profile not in PROFILES:
+        raise typer.BadParameter(f"profile must be one of: {', '.join(PROFILES)}")
+    old = _load_or_exit(case_id)
+    options = apply_profile(SearchOptions(depth=depth, scope=scope, include=_split(only)), profile)
+    with console.status(f"Searching {', '.join(t.value for t in old.targets)} again…"):
+        new = asyncio.run(Engine(Config.load(), options).run(list(old.targets)))
+    new.meta.update({k: v for k, v in old.meta.items() if k in ("case", "notes", "form")})
+    cid = save_case(new)
+    _show_diff(old, new, output)
+    console.print(f"[dim]Saved as case #{cid}[/]")
+    if not compare(old, new).empty:
+        raise typer.Exit(3)
+
+
+BREACH_SOURCES = {"xposedornot", "hibp", "leakcheck", "hudsonrock", "comb", "site-breaches", "ransomware", "dehashed",
+                  "snusbase", "leakcheck-pro", "intelx"}
+
+
+@app.command()
+def breach(target: str = typer.Argument(..., help="An email, username, domain, or the name of a breach or company"),
+           save: bool = typer.Option(False, "--save", help="Save the result as a case")):
+    """What leaked, where and when: for an email, username or domain, or about one breach by name."""
+    from rich.markup import escape
+    from panoptes.breachintel import fold, listed, people, ready, when_text
+    from panoptes.sources.base import Context
+    async def load():
+        cfg, opts = Config.load(), SearchOptions()
+        async with make_client(cfg, opts) as client:
+            return await ready(Context(client, cfg, opts, Events()))
+    entity = parse_target(target)
+    found = []
+    if entity.kind in ("username", "name", "company"):       # also how a breach or service is named
+        with console.status("Loading the breach catalogue…"):
+            found = asyncio.run(load()).search(target)
+        for b in found[:12]:
+            console.print(Panel(
+                f"[bold]{escape(b['title'])}[/]" + (f" ({b['domain']})" if b["domain"] else "")
+                + f" · {when_text(b['date']) or 'date unknown'}"
+                + (f" · {people(b['records'])} accounts" if people(b["records"]) else "")
+                + f"\n[red]Leaked:[/] {escape(listed(b['types'], b['passwords'], 60))}\n[dim]{escape(b['about'][:700])}[/]"
+                + f"\n[dim]{b['url']}[/]", border_style="red", expand=True))
+        if len(found) > 12:
+            console.print(f"[dim]… {len(found) - 12} more match; be more specific[/]")
+    if found and fold(found[0]["title"]) == fold(target):
+        return
+    if entity.kind not in ("email", "username", "domain", "phone", "company"):
+        if not found:
+            console.print(f"No documented breach matches '{target}'.")
+        return
+    with console.status("Checking breach databases…"):
+        report = asyncio.run(Engine(Config.load(), SearchOptions(depth=0, include=BREACH_SOURCES)).run([entity]))
+    print_breaches(report, 1000)
+    print_overview(report)
+    if report.errors:
+        console.print(f"[yellow]Some sources failed:[/] {'; '.join(report.errors)}")
+    if not any(f.category == "breach" for f in report.findings.values()):
+        console.print("No breach found in the databases that answered. That isn't proof there was none.")
+    if save:
+        from panoptes.storage import save_case
+        console.print(f"[dim]Saved as case #{save_case(report)}[/]")
+
+
+@app.command()
+def password():
+    """Check whether a password is in known breaches. It never leaves this computer: only the first 5 characters of its
+    SHA-1 are sent (Pwned Passwords, k-anonymity), and nothing is saved."""
+    import getpass
+    import hashlib
+    import httpx
+    pw = getpass.getpass("Password (not shown, not saved): ")
+    if not pw:
+        raise typer.Exit(1)
+    digest = hashlib.sha1(pw.encode("utf-8")).hexdigest().upper()
+    del pw
+    try:
+        r = httpx.get(f"https://api.pwnedpasswords.com/range/{digest[:5]}", headers={"Add-Padding": "true"}, timeout=20,
+                      proxy=Config.load().get("proxy") or None)
+        r.raise_for_status()
+    except httpx.HTTPError as exc:
+        console.print(f"[red]Couldn't check ({exc.__class__.__name__}).[/]")
+        raise typer.Exit(1)
+    n = next((int(c) for s, _, c in (x.strip().partition(":") for x in r.text.splitlines()) if s == digest[5:]), 0)
+    if n:
+        console.print(f"[bold red]Seen {n:,} times in breaches.[/] Stop using it everywhere it is used.")
+    else:
+        console.print("[green]Not in the Pwned Passwords list.[/] That doesn't make a short or guessable one safe.")
 
 
 @app.command("sources")

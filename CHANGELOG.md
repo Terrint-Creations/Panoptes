@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.4.0
+
+- **Breaches say what leaked, where and when.** Every breach now names the data that leaked or likely leaked, the site,
+  the date, how passwords were stored, how many accounts were hit and how certain that is: *confirmed* (the leaked
+  record was seen), *likely* (listed in a breach documented to hold those fields), *possible* (only an account on a
+  breached service is known) or *not documented*. Details come from the Have I Been Pwned and XposedOrNot catalogues,
+  which need no key. New Breaches tab, report section, CLI table and insights. Saved cases keep the explanations.
+- **Possible exposure**: accounts found on services that were breached are pointed out, unless the account is newer
+  than the breach or the breach database already answered no.
+- **Domains and companies**: breaches of the site itself, ransomware leak-site claims (and what was claimed stolen),
+  infostealer exposure with the affected logins, threat reports (OTX, urlscan), mail and web security.
+- **New things to search**: file hashes, CVEs (known exploitation, EPSS), AS numbers, VINs, MAC vendors, and wallets on
+  more chains with sanctions checks and ENS/Farcaster/Lens identities.
+- **More places**: 20 community sites and archives (Reddit archive, Wikimedia, OpenStreetMap, Stack Overflow, Hugging
+  Face, Kick, iNaturalist, Launchpad, Lemmy, Scratch, PyPI with the names and emails on its packages, and others), publications, nonprofit and research
+  organisation records, and email footprints.
+- **Compare and recheck cases**, `panoptes breach`, `panoptes password`, `search --file`, Markdown and GraphML export.
+
 ## 1.3.0
 
 Safety release: Panoptes must never look like, or be, malware.

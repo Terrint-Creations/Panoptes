@@ -104,7 +104,10 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **IPs** | 3-provider geolocation vote, RDAP, Shodan InternetDB, reverse DNS, Tor / GreyNoise / DNSBL / RIPEstat |
 | **Dark web** | OnionScan-style .onion audits through Tor (status pages, open dirs, clearnet leaks, tracking IDs, wallets) + Ahmia index search |
 | **Namechk** | Registered domains named after the username |
-| **Crypto** | Bitcoin & Ethereum wallet activity |
+| **Crypto** | Wallet activity on Bitcoin, Ethereum and other chains, OFAC sanctions check, ENS / Farcaster / Lens identities |
+| **Domain & company exposure** | Breaches of the site itself, ransomware leak-site claims, infostealer exposure, OTX and urlscan reports, mail and web security posture |
+| **Community profiles** (original) | 20 more platforms and archives through their public APIs: Reddit archive, Wikimedia, OpenStreetMap, Stack Overflow, Hugging Face, Kick, PyPI (with package authors), Scratch, Hypothesis and others |
+| **Hashes, CVEs, networks, vehicles** | Known files and malware, exploited vulnerabilities (KEV, EPSS), AS numbers, VIN decoding and recalls, MAC vendors |
 | **Facebook, LinkedIn, Instagram without login** (original) | Public profile pages read like a browser would: real name, Facebook user ID, LinkedIn city / job / employer / school / About, Instagram name and counts. Full names are tried as the usual vanity URLs and kept only on an exact name match |
 | **Steam & gaming** (original) | Steam community search by persona or real name (real name, location); FACEIT (country, time zone, linked Steam), speedrun.com, Epic Games via Fortnite-API key |
 | **Panoptes browser & Browser tab** (original) | An optional Chromium that only Panoptes uses: searches, bot walls and captchas, shown inside the app (clicks and typing pass through). Links open there, or right-click for your own browser |
@@ -125,7 +128,8 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **Reverse IP** | Other domains on the same server (HackerTarget), skipped for shared hosting |
 | **Correlation** | SpiderFoot-style rules: identity summary, severity-rated insights, exposure score; time-zone fusion of every clock signal (commits, calendar, posting hours, phone, places); associates seen on 2+ platforms |
 | **Profile** (original) | Every finding across every searched entity merged into one sorted dossier: identity, contact, places, accounts, associates, work, photos, exposure, habits and a timeline. Each item shows how many sources confirm it |
-| **Cases & export** | Recon-ng-style saved cases; HTML (with relationship graph), JSON, CSV, STIX 2.1 for OpenCTI/MISP |
+| **Breach explanations** (original) | Each breach says what leaked, where, when, how passwords were stored and how certain that is, from the Have I Been Pwned and XposedOrNot catalogues (no key needed). Passwords are never shown or stored |
+| **Cases & export** | Recon-ng-style saved cases; compare two cases or recheck one to see what changed; HTML (with relationship graph), Markdown, JSON, CSV, GraphML for Gephi/yEd, STIX 2.1 for OpenCTI/MISP |
 
 Not included: **Snoop's** site database is deliberately encrypted, so its coverage comes from the
 other four open databases instead.
@@ -187,6 +191,12 @@ panoptes search jdoe --profile feather          # barely noticeable (feather | l
 panoptes search jdoe --profile ultra            # as fast as possible
 panoptes cases profile 3                        # the merged profile of a saved case (--all, --json)
 panoptes cases list | show 3 | export 3 case.stix.json
+panoptes cases breaches 3                       # what leaked, where and when
+panoptes cases diff 3 7                         # what is new, changed or gone between two cases
+panoptes cases recheck 3                        # search a case again, show only what changed (exit code 3 if anything)
+panoptes breach jdoe42                          # breaches of an email, username or domain, or one breach by name
+panoptes password                               # is a password in known breaches? (it never leaves the computer)
+panoptes search --file targets.txt              # many targets, one per line
 ```
 
 Toggles: `--no-coop --no-faces --no-reverse-image --no-alts --no-discovery --no-darkweb --passive`.

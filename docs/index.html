@@ -16,7 +16,7 @@
 <script type="application/ld+json">
 {"@context":"https://schema.org","@type":"SoftwareApplication","name":"Panoptes","url":"https://www.panoptes.terrint.com/",
  "description":"Free, open source OSINT tool for Windows and Linux. One search runs every relevant technique, then merges, verifies and follows what it finds.",
- "applicationCategory":"SecurityApplication","operatingSystem":"Windows 10, Windows 11, macOS, Linux","softwareVersion":"1.3.0",
+ "applicationCategory":"SecurityApplication","operatingSystem":"Windows 10, Windows 11, macOS, Linux","softwareVersion":"1.4.0",
  "license":"https://www.gnu.org/licenses/gpl-3.0.html","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},
  "downloadUrl":"https://www.panoptes.terrint.com/#download","image":"https://www.panoptes.terrint.com/assets/icon-512.png",
  "publisher":{"@type":"Organization","name":"Terrint Creations","url":"https://www.terrint.com/"}}
@@ -61,7 +61,7 @@
     <h1>A hundred eyes on <em>one</em> question.</h1>
     <p class="lede">Give Panoptes whatever you know about a subject: a username, an email, a phone number, a name, a photo or a domain. It sends that to every technique that can say something about it, then merges what comes back, checks it against itself, scores it and follows the leads.</p>
     <div class="cta">
-      <a class="btn solid" href="#download">Download Panoptes <small data-version>v1.3.0</small></a>
+      <a class="btn solid" href="#download">Download Panoptes <small data-version>v1.4.0</small></a>
       <a class="btn" href="guide.html">Read the guide</a>
     </div>
     <p class="meta-line"><span>GPL-3.0</span><span>Free forever</span><span>No account, no telemetry</span></p>
@@ -105,7 +105,7 @@
       <div class="trust">
         <div><b>Cooperative mode</b><p>Sources share what they learn. A fact is only used when you gave it, a source is very sure of it, or two independent sources agree.</p></div>
         <div><b>Trust that is earned</b><p>A common first name or a generated username can't drag strangers into a case. Weak leads are listed but not followed.</p></div>
-        <div><b>One case, many views</b><p>An overview, per-finding evidence and a relationship graph. Export to HTML, JSON, CSV or STIX 2.1.</p></div>
+        <div><b>One case, many views</b><p>An overview, per-finding evidence and a relationship graph. Export to HTML, Markdown, JSON, CSV, GraphML or STIX 2.1.</p></div>
       </div>
     </div>
   </div>
@@ -123,14 +123,14 @@
           <tr><th>Usernames to accounts</th><td>About 11,400 sites from four open databases, each one voting on every site, with a random-username check to remove false positives.</td><td class="from">Sherlock, WhatsMyName, Maigret, social-analyzer</td></tr>
           <tr><th>Emails</th><td>Which services an address is registered on, Gravatar, PGP keys, public calendars, and likely addresses guessed from a username and then verified.</td><td class="from">Holehe, Blackbird, GHunt-style</td></tr>
           <tr><th>Phone numbers</th><td>Numbering-plan analysis, carrier and region, registrations on Instagram, Snapchat and Amazon, national phone directories (Nordic countries, Germany, Canada) and US reverse lookups, and search leads.</td><td class="from">PhoneInfoga, Moriarty, Ignorant</td></tr>
-          <tr><th>Breaches and leaks</th><td>Which breaches, pastes and infostealer logs mention an address or handle, other addresses that use the same handle, and with a key the leaked records themselves: the name, phone, address and IP stored next to it. Passwords are never shown or stored.</td><td class="from">HIBP, XposedOrNot, LeakCheck, Hudson Rock, DeHashed, Snusbase, Intelligence X</td></tr>
+          <tr><th>Breaches and leaks</th><td>Which breaches, pastes and infostealer logs mention an address or handle, and for each one what leaked, where, when and how certain that is. Also ransomware claims, other addresses that use the same handle, and with a key the leaked records themselves: the name, phone, address and IP stored next to it. Passwords are never shown or stored.</td><td class="from">HIBP, XposedOrNot, LeakCheck, Hudson Rock, DeHashed, Snusbase, Intelligence X</td></tr>
           <tr><th>Profiles and social</th><td>Names, bios, locations, links, posting-hour time zones and the people a profile mentions, on Facebook, LinkedIn, Instagram, X, TikTok, Reddit, Telegram, Mastodon, Steam, GitHub and many more. Facebook, LinkedIn and Instagram are read without a login; a burner login adds people search by name.</td><td class="from">twint forks, Toutatis, Instaloader</td></tr>
           <tr><th>Web search without limits</th><td>Searches run through a browser on your own computer, kept minimized: no API key and no monthly quota. Several engines work in parallel, sites behind bot walls are opened like a person would, and a captcha is something you can solve with one click.</td><td class="from">Original to Panoptes</td></tr>
           <tr><th>Photos and files</th><td>EXIF and GPS, OCR, face matching against collected profile pictures, reverse image search and where-was-this-taken estimates.</td><td class="from">ExifTool, OpenCV, Yandex, Google Lens</td></tr>
           <tr><th>Places</th><td>Geocoding, nearby landmarks, sun position and shadows, historical weather and satellite and street-level links.</td><td class="from">GEOINT toolkits, SunCalc</td></tr>
           <tr><th>Companies and people of record</th><td>National company registers (Iceland, Norway, Denmark, Finland, France, UK) with board members, managers and beneficial owners, officers, sanctions and PEP lists, court records, offshore leaks, US people-search records and public registries.</td><td class="from">OpenCorporates, GLEIF, SEC, ICIJ, LittleSis, Brønnøysund, CVR</td></tr>
-          <tr><th>Domains and IPs</th><td>Subdomains, DNS, certificates, crawled documents, historical URLs, lookalike domains, geolocation and reputation.</td><td class="from">Amass, Subfinder, theHarvester, dnstwist</td></tr>
-          <tr><th>Dark web and crypto</th><td>Onion search and OnionScan-style audits through a built-in Tor connection. Bitcoin and Ethereum wallet activity.</td><td class="from">Ahmia, Torch, OnionScan</td></tr>
+          <tr><th>Domains and IPs</th><td>Subdomains, DNS, certificates, crawled documents, historical URLs, lookalike domains, geolocation, reputation, breaches of the site itself, threat reports, mail and web security, and known vulnerabilities.</td><td class="from">Amass, Subfinder, theHarvester, dnstwist</td></tr>
+          <tr><th>Dark web and crypto</th><td>Onion search and OnionScan-style audits through a built-in Tor connection. Wallet activity on Bitcoin, Ethereum and other chains, with sanctions checks and linked identities.</td><td class="from">Ahmia, Torch, OnionScan</td></tr>
           <tr><th>Correlation</th><td>One merged profile of the person: identity, accounts with what each page says, places, work, breaches and a timeline. Faces, places and shared details tie accounts together; namesakes and guessed handles stay apart until something links them.</td><td class="from">SpiderFoot-style rules</td></tr>
         </tbody>
       </table>

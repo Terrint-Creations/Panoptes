@@ -5,24 +5,23 @@ reported by two providers shows up once with both as sources.
 """
 from __future__ import annotations
 
-import re
 from urllib.parse import quote
 
 import httpx
 
+from panoptes.breachintel import canonical, catalogue, ready, stealer_summary
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import API_HEADERS, Context, Source
 
 
-def canonical(name: str) -> str:
-    n = re.sub(r"\.(com|net|org|io|co|ru|de|fr|uk|me|tv|gg)$", "", name.strip(), flags=re.I)
-    n = re.sub(r"[-_ ]+(scraped|speculated|dump|leak|breach)$", "", n, flags=re.I)
-    return n[:1].upper() + n[1:] if n else name
-
-
 def _breach(entity: Entity, name: str, source: str, conf: float, **data) -> Finding:
-    return Finding(category="breach", title="Data breach", value=canonical(name), source=source, target=entity,
-                   confidence=conf, data={k: v for k, v in data.items() if v not in (None, "", [])})
+    """A breach, under the name the catalogue knows it by - so three providers' spellings are one finding."""
+    entry = catalogue().lookup(name, data.get("date"), data.get("domain"))
+    if entry:
+        data["catalogue"] = entry["name"]
+    return Finding(category="breach", title="Data breach", value=entry["title"] if entry else canonical(name),
+                   source=source, target=entity, confidence=conf,
+                   data={k: v for k, v in data.items() if v not in (None, "", [])})
 
 
 class HIBPSource(Source):
@@ -42,9 +41,11 @@ class HIBPSource(Source):
         if r.status_code == 401:
             ctx.log("hibp: API key rejected", "error")
             return
-        if r.status_code != 200:
+        if r.status_code not in (200, 404):
             return
-        for b in r.json():
+        ctx.shared.setdefault("hibp-checked", set()).add(entity.value.lower())
+        await ready(ctx)
+        for b in (r.json() if r.status_code == 200 else []):
             yield _breach(entity, b.get("Name", ""), self.name, 0.97, date=b.get("BreachDate"), domain=b.get("Domain"),
                           exposed=b.get("DataClasses"), accounts=b.get("PwnCount"))
         try:      # pastes (Pastebin and similar) that published this address
@@ -69,16 +70,21 @@ class XposedOrNotSource(Source):
         try:
             r = await ctx.get("https://api.xposedornot.com/v1/breach-analytics", params={"email": entity.value},
                               headers=API_HEADERS)
+            if r.status_code == 404:             # checked, and in none of their breaches
+                ctx.shared.setdefault("xon-checked", set()).add(entity.value.lower())
             if r.status_code != 200:
                 return
             d = r.json()
         except (httpx.HTTPError, ValueError):
             return
+        ctx.shared.setdefault("xon-checked", set()).add(entity.value.lower())
+        await ready(ctx)
         details = ((d.get("ExposedBreaches") or {}).get("breaches_details")) or []
         for b in details:
             yield _breach(entity, b.get("breach", ""), self.name, 0.9, date=b.get("xposed_date"),
                           domain=b.get("domain"), exposed=(b.get("xposed_data") or "").split(";"),
-                          accounts=b.get("xposed_records"), password_risk=b.get("password_risk"))
+                          accounts=b.get("xposed_records"), password_risk=b.get("password_risk"),
+                          reference=b.get("references"), industry=b.get("industry"))
         risk = (d.get("BreachMetrics") or {}).get("risk") or []
         if risk and isinstance(risk[0], dict) and risk[0].get("risk_label"):
             yield Finding(category="breach", title="Exposure risk (XposedOrNot)",
@@ -114,7 +120,7 @@ class InfostealerSource(Source):
                           url="https://www.hudsonrock.com/free-tools",
                           data={k: s.get(k) for k in ("computer_name", "malware_path", "antiviruses", "top_logins",
                                                        "total_user_services", "total_corporate_services") if s.get(k)}
-                               | {"severity": "high"})
+                               | {"severity": "high", "date": when, "summary": stealer_summary(s)})
 
 
 async def _hudson_domain(self, entity: Entity, ctx: Context):
@@ -124,13 +130,10 @@ async def _hudson_domain(self, entity: Entity, ctx: Context):
         d = r.json() if r.status_code == 200 else {}
     except (httpx.HTTPError, ValueError):
         return
-    emp, users = d.get("employees") or 0, d.get("users") or 0
-    if emp or users:
-        yield Finding(category="breach", title="Infostealer exposure (domain)",
-                      value=f"{emp} employee and {users} user computer(s) infected with info-stealer malware held "
-                            f"{entity.value} logins", source=self.name, target=entity, confidence=0.85,
-                      url="https://www.hudsonrock.com/free-tools",
-                      data={"third_parties": d.get("third_parties"), "severity": "high" if emp else "medium"})
+    from panoptes.sources.exposure import hudson_domain
+    f = hudson_domain(entity, d, self.name)
+    if f:
+        yield f
 
 InfostealerSource._domain = _hudson_domain
 
@@ -154,7 +157,8 @@ class CombSource(Source):
         if exact:
             yield Finding(category="breach", title="Data breach", value="COMB (Compilation of Many Breaches)",
                           source=self.name, target=entity, confidence=0.85,
-                          data={"credential_pairs": exact, "note": "passwords withheld by Panoptes"})
+                          data={"credential_pairs": exact, "leaked_fields": ["email", "password"],
+                                "note": "passwords withheld by Panoptes"})
 
 
 class LeakCheckSource(Source):
@@ -171,9 +175,14 @@ class LeakCheckSource(Source):
         if not d.get("success") or not d.get("found"):
             return
         conf = 0.85 if entity.kind == "email" else 0.6   # usernames collide between people
-        for src in d.get("sources") or []:
-            yield _breach(entity, src.get("name", ""), self.name, conf, date=src.get("date"))
-        if d.get("fields"):
-            yield Finding(category="breach", title="Leaked data types", value=", ".join(sorted(d["fields"])),
+        await ready(ctx)
+        fields = sorted(d.get("fields") or [])
+        leaks = d.get("sources") or []
+        for src in leaks:
+            yield _breach(entity, src.get("name", ""), self.name, conf, date=src.get("date"), provider_fields=fields)
+        if fields:
+            yield Finding(category="breach", title="Leaked data types", value=", ".join(fields),
                           source=self.name, target=entity, confidence=conf,
-                          data={"total_records": d.get("found")})
+                          data={"total_records": d.get("found"),
+                                "summary": f"every kind of data in the {len(leaks)} leak(s) LeakCheck lists, taken "
+                                           "together; it doesn't say which leak held which"})
