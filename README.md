@@ -107,7 +107,7 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **Crypto** | Wallet activity on Bitcoin, Ethereum and other chains, OFAC sanctions check, ENS / Farcaster / Lens identities |
 | **Domain & company exposure** | Breaches of the site itself, ransomware leak-site claims, infostealer exposure, OTX and urlscan reports, mail and web security posture |
 | **Community profiles** (original) | 20 more platforms and archives through their public APIs: Reddit archive, Wikimedia, OpenStreetMap, Stack Overflow, Hugging Face, Kick, PyPI (with package authors), Scratch, Hypothesis and others |
-| **Hashes, CVEs, networks, vehicles** | Known files and malware, exploited vulnerabilities (KEV, EPSS), AS numbers, VIN decoding and recalls, MAC vendors |
+| **Hashes, CVEs, networks, vehicles** | Which known file a hash is, exploited vulnerabilities (KEV, EPSS), AS numbers, VIN decoding and recalls, MAC vendors |
 | **Facebook, LinkedIn, Instagram without login** (original) | Public profile pages read like a browser would: real name, Facebook user ID, LinkedIn city / job / employer / school / About, Instagram name and counts. Full names are tried as the usual vanity URLs and kept only on an exact name match |
 | **Steam & gaming** (original) | Steam community search by persona or real name (real name, location); FACEIT (country, time zone, linked Steam), speedrun.com, Epic Games via Fortnite-API key |
 | **Panoptes browser & Browser tab** (original) | An optional Chromium that only Panoptes uses: searches, bot walls and captchas, shown inside the app (clicks and typing pass through). Links open there, or right-click for your own browser |
