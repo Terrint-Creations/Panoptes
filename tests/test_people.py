@@ -100,3 +100,10 @@ def test_answer_links_carry_the_page():
     who = resolve(case(("a", [ANNA]), ("b", [PETER])))
     links = re.findall(r"href='(panoptes://person[^']+)'", people_html(who, links=True))
     assert links and all({"key", "answer"} <= set(parse_qs(urlparse(x).query)) for x in links)
+
+
+def test_a_page_with_only_a_place_is_not_a_rival():
+    r = case(("a", [ANNA, OSLO]), ("b", [("location", "location", "Bergen")]), given=[Entity("name", "Anna Smith")])
+    assert own(r, "a") > 0.8 and 0.3 < own(r, "b") < 0.9          # people move; nothing says it is somebody else
+    r = case(("a", [("location", "location", "Oslo")]), ("b", [("location", "location", "Porto")]))
+    assert own(r, "a") > 0.4 and own(r, "b") > 0.4
