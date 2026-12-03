@@ -29,6 +29,8 @@ DATA_KEYS = {"place": ("city", "location", "lives_in", "hometown"),
 AGREE = {"email": 6.0, "phone": 5.0, "born": 3.0, "link": 4.0, "avatar": 4.0, "work": 2.2, "place": 1.0, "name": 3.0}
 DIFFER = {"born": -4.0, "place": -0.7, "work": -0.4, "name": -4.0}
 JOIN = 1.0                  # evidence needed to put a page with a group
+IDENTIFYING = ("name", "email", "phone", "born")    # facts that say who somebody is
+CONTRADICTS = -1.2          # below this two groups are different people
 MANUAL = 8.0                # your own answer outweighs anything computed
 TOP, FLOOR = 0.97, 0.03
 WORDS = {"email": "email", "phone": "phone number", "born": "birth date", "link": "a link between them",
@@ -344,13 +346,14 @@ def resolve(report: Report) -> Resolution:
     given = _given(report)
     roots = {e.key() for e, d, _ in list(report.entities.values()) if d == 0} | {t.key() for t in report.targets}
     trust = report.meta.get("trust", {})
-    logits = []
+    logits, priors = [], []
     for g in res.people:
         lo, why = compare(g.facts, given, handles)
         own_handle = any(p.target.key() in roots for p in g.pages)
         lo += 1.2 * math.log(len(g.pages))
         if len(g.pages) > 1:
             why.append(f"{len(g.pages)} pages agree")
+        start = lo
         if own_handle:
             h = max((handle_prior(p.target.value) for p in g.pages if p.target.key() in roots and p.target.kind == "username"),
                     default=0.5)
@@ -358,6 +361,7 @@ def resolve(report: Report) -> Resolution:
         else:
             t = max(trust.get(str(p.target), 0.6) for p in g.pages)      # reached through a lead: as sure as the lead
             lo += math.log(min(0.95, max(0.05, t)) / (1 - min(0.95, max(0.05, t)))) - 0.8
+        priors.append(lo - start)
         votes = [decided[p.key] for p in g.pages if p.key in decided]
         if votes:
             g.answered = votes[0]
@@ -365,16 +369,34 @@ def resolve(report: Report) -> Resolution:
             why.insert(0, "you said it is them" if votes[0] == "right" else "you said it is someone else")
         g.why = why
         logits.append(lo)
-    # Who is the subject? The candidates compete with each other and with "none of these".
+    # Who is the subject? Candidates that say who they are compete with each other and with "none of these". A group
+    # that only names a place or shows a picture is nobody in particular: it isn't a rival.
     if logits:
-        top = max(0.0, *logits)
-        weights = [math.exp(max(-30, x - top)) for x in logits]
+        rivals = [any(g.facts.get(k) for k in IDENTIFYING) for g in res.people]
+        top = max([0.0] + [x for x, r in zip(logits, rivals) if r])
+        weights = [math.exp(max(-30, x - top)) if r else 0.0 for x, r in zip(logits, rivals)]
         total = sum(weights) + math.exp(-top)
-        confirmed = [g for g in res.people if g.answered == "right"]
-        for g, w in zip(res.people, weights):
-            p = w / total
-            # pages you confirmed are all the subject's, even if nothing on them connects the groups
-            g.probability = TOP if g in confirmed else min(TOP, max(FLOOR, p))
+        shares = [w / total for w in weights]
+        lead = max(range(len(shares)), key=shares.__getitem__) if any(rivals) else None
+        for i, g in enumerate(res.people):
+            p = shares[i]
+            if g.answered == "right":
+                p = TOP                    # pages you confirmed are all the subject's, even if nothing connects the groups
+            elif g.answered == "wrong":
+                p = FLOOR
+            elif lead is None:
+                p = 1 / (1 + math.exp(-logits[i]))
+            elif i != lead:
+                alone = 0.0 if rivals[i] else (1 - shares[lead]) / (1 + math.exp(-logits[i]))
+                # Not contradicted by the likely subject: perhaps simply more of their pages.
+                fit, why = compare(g.facts, res.people[lead].facts, handles)
+                if fit > CONTRADICTS:
+                    with_lead = shares[lead] / (1 + math.exp(-(priors[i] + fit + min(0.0, logits[i] - priors[i])))) + alone
+                    if with_lead > p:
+                        p = with_lead
+                        g.why += [f"{w} as the likely subject" for w in why]
+                p = max(p, alone)
+            g.probability = min(TOP, max(FLOOR, p))
         res.people.sort(key=lambda g: (-g.probability, -len(g.pages), g.label))
     for g in res.people:
         for p in g.pages:
