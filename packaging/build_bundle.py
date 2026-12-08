@@ -2,16 +2,19 @@
 
     python packaging/build_bundle.py
 
-Windows -> dist/Panoptes-windows-x64.zip
+Windows -> dist/Panoptes-Setup-windows-<arch>.exe and dist/Panoptes-windows-<arch>.zip
     Panoptes.exe (desktop app), panoptes-cli.exe (terminal) and a private copy of the official embeddable
-    Python from python.org in runtime\\. No installer, no Python needed on the user's PC.
-Linux   -> dist/Panoptes-linux-x64.tar.gz
-    panoptes-gui and panoptes launchers plus a relocatable Python (python-build-standalone) in runtime/.
+    Python from python.org in runtime\\. The installer (Inno Setup, per user, no admin prompt) is what the
+    website offers; the zip is the same folder for people who'd rather not install.
+Linux   -> dist/Panoptes-linux-<arch>.AppImage and dist/Panoptes-linux-<arch>.tar.gz
+    One file that runs as it is (the website's download), plus the same app as a folder. Both use a
+    relocatable Python (python-build-standalone).
 macOS   -> dist/Panoptes-macos-arm64.dmg (Apple Silicon) or dist/Panoptes-macos-x64.dmg (Intel)
     Panoptes.app with its own relocatable Python inside Contents/Resources/runtime; drag it to Applications.
 
-Both contain only what's needed to run Panoptes, not the project sources. The Windows build must run on the
-same Python version it bundles (it reads it from the interpreter running this script).
+<arch> is x64 or arm64, the architecture of the machine running this script. The downloads contain only what's
+needed to run Panoptes, not the project sources. The Windows build must run on the same Python version it bundles
+(it reads it from the interpreter running this script).
 """
 from __future__ import annotations
 
@@ -35,6 +38,7 @@ PKG = ROOT / "packaging"
 DIST = ROOT / "dist"
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 UA = {"User-Agent": "panoptes-build"}
+ARCH = "arm64" if platform.machine().lower() in ("arm64", "aarch64") else "x64"
 
 README = """Panoptes {version}
 ==================
@@ -73,18 +77,32 @@ def fetch(url: str, tries: int = 4) -> bytes:
     raise RuntimeError("unreachable")
 
 
+OPTIONAL = ("faces", "ocr")     # extras whose packages don't publish wheels for every platform (e.g. Windows on ARM)
+
+
 def pip_install(python: list[str], extra: list[str], site_of) -> None:
     env = {**os.environ, "PIP_USER": "0"}
-    base = [*python, "-m", "pip", "install", "--disable-pip-version-check", "--no-warn-script-location", *extra]
-    subprocess.run([*base, f"{ROOT}[all]"], check=True, env=env)
+    base = [*python, "-m", "pip", "install", "--disable-pip-version-check", "--no-warn-script-location",
+            "--prefer-binary", *extra]
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+    required = [e for e in extras if e not in ("all", *OPTIONAL)]
+    subprocess.run([*base, f"{ROOT}[{','.join(required)}]"], check=True, env=env)
+    # Face matching and OCR are optional: where a package has no ready-made wheel, Panoptes ships without that
+    # feature (and says so in Settings) instead of failing the whole build.
+    for name in OPTIONAL:
+        r = subprocess.run([*base, "--upgrade", "--only-binary=:all:", *extras[name]], env=env)
+        if r.returncode:
+            print(f"::warning::optional feature '{name}' has no wheels for this platform; building without it")
+    site = site_of()
+    if not (site / "cv2").exists():
+        return
     # rapidocr pulls in the full opencv-python next to opencv-python-headless. Both install the same cv2 package,
     # and the full one adds GUI/video libraries (a whole Qt 5 on Linux) that Panoptes never uses. Keep headless only.
-    site = site_of()
     shutil.rmtree(site / "cv2", ignore_errors=True)
     for d in list(site.glob("opencv_python-*.dist-info")) + list(site.glob("opencv_python_headless-*.dist-info")):
         shutil.rmtree(d, ignore_errors=True)
     shutil.rmtree(site / "opencv_python.libs", ignore_errors=True)
-    subprocess.run([*base, "--no-deps", "opencv-python-headless>=4.8"], check=True, env=env)
+    subprocess.run([*base, "--no-deps", "--only-binary=:all:", "opencv-python-headless>=4.8"], check=True, env=env)
 
 
 def trim(site: Path) -> None:
@@ -138,7 +156,7 @@ def build_windows() -> Path:
     runtime.mkdir(parents=True)
 
     print(f"[1/4] Embeddable Python {ver}")
-    zipfile.ZipFile(io.BytesIO(fetch(f"https://www.python.org/ftp/python/{ver}/python-{ver}-embed-amd64.zip"))).extractall(runtime)
+    zipfile.ZipFile(io.BytesIO(fetch(f"https://www.python.org/ftp/python/{ver}/python-{ver}-embed-{'arm64' if ARCH == 'arm64' else 'amd64'}.zip"))).extractall(runtime)
     (runtime / f"python{tag}._pth").write_text(f"python{tag}.zip\n.\nLib\\site-packages\nimport site\n", encoding="ascii")
 
     print("[2/4] Panoptes and its dependencies")
@@ -176,14 +194,33 @@ def build_windows() -> Path:
         "Windows may show \"Windows protected your PC\" the first time, because Panoptes is a new, unsigned\n"
         "app. Click \"More info\" and then \"Run anyway\".")).replace("\n", "\r\n"), encoding="utf-8")
 
-    print("[4/4] Archive")
-    archive = DIST / "Panoptes-windows-x64.zip"
+    print("[4/4] Installer and archive")
+    archive = DIST / f"Panoptes-windows-{ARCH}.zip"
     archive.unlink(missing_ok=True)
     with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for f in sorted(out.rglob("*")):
             if f.is_file():
                 z.write(f, Path("Panoptes") / f.relative_to(out))
-    return archive
+    iscc = find_iscc()
+    if not iscc:
+        print("::warning::Inno Setup (ISCC.exe) not found - built the zip only")
+        return archive
+    setup = DIST / f"Panoptes-Setup-windows-{ARCH}.exe"
+    setup.unlink(missing_ok=True)
+    subprocess.run([str(iscc), "/Q", f"/DAppVersion={VERSION}", f"/DArch={ARCH}", f"/DSource={out}",
+                    f"/DOutDir={DIST}", f"/DIcon={icon}", str(PKG / "windows" / "panoptes.iss")], check=True)
+    return setup
+
+
+def find_iscc() -> Path | None:
+    found = shutil.which("ISCC") or shutil.which("iscc")
+    if found:
+        return Path(found)
+    for base in (os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles"), os.environ.get("LOCALAPPDATA")):
+        for sub in ("Inno Setup 6", r"Programs\Inno Setup 6"):
+            if base and (Path(base) / sub / "ISCC.exe").exists():
+                return Path(base) / sub / "ISCC.exe"
+    return None
 
 
 # ----------------------------------------------------------------------------- Linux
@@ -198,17 +235,18 @@ def standalone_python_url(minor: str = "3.12", triple: str = "x86_64-unknown-lin
 
 
 def build_linux() -> Path:
+    triple = "aarch64-unknown-linux-gnu" if ARCH == "arm64" else "x86_64-unknown-linux-gnu"
     out = DIST / "panoptes"
     shutil.rmtree(out, ignore_errors=True)
     out.mkdir(parents=True)
 
-    print("[1/4] Relocatable Python")
-    with tarfile.open(fileobj=io.BytesIO(fetch(standalone_python_url())), mode="r:gz") as t:
+    print(f"[1/5] Relocatable Python ({triple})")
+    with tarfile.open(fileobj=io.BytesIO(fetch(standalone_python_url(triple=triple))), mode="r:gz") as t:
         t.extractall(out, filter="data")
     (out / "python").rename(out / "runtime")
     py = out / "runtime" / "bin" / "python3"
 
-    print("[2/4] Panoptes and its dependencies")
+    print("[2/5] Panoptes and its dependencies")
     site_of = lambda: next((out / "runtime" / "lib").glob("python3.*")) / "site-packages"
     pip_install([str(py)], [], site_of)
     site = site_of()
@@ -217,7 +255,7 @@ def build_linux() -> Path:
         if p.name.startswith("panoptes"):
             p.unlink()
 
-    print("[3/4] Launchers")
+    print("[3/5] Launchers")
     for name, module in (("panoptes", "panoptes"), ("panoptes-gui", "panoptes.gui")):
         f = out / name
         f.write_text('#!/bin/sh\nHERE="$(dirname "$(readlink -f "$0")")"\n'
@@ -235,12 +273,50 @@ def build_linux() -> Path:
         "panoptes-gui commands on your PATH (~/.local/bin). Nothing is installed system-wide.\n"
         "If the desktop app reports a Qt \"xcb\" error, install libxcb-cursor0 (Debian / Ubuntu).")), encoding="utf-8")
 
-    print("[4/4] Archive")
-    archive = DIST / "Panoptes-linux-x64.tar.gz"
+    print("[4/5] Archive")
+    archive = DIST / f"Panoptes-linux-{ARCH}.tar.gz"
     archive.unlink(missing_ok=True)
     with tarfile.open(archive, "w:gz", compresslevel=9) as t:
         t.add(out, arcname="panoptes")
-    return archive
+
+    print("[5/5] AppImage")
+    return build_appimage(out)
+
+
+def build_appimage(folder: Path) -> Path:
+    """One self-contained file: double-click it for the desktop app, or run it with arguments as the terminal tool."""
+    machine = "aarch64" if ARCH == "arm64" else "x86_64"
+    appdir = DIST / "Panoptes.AppDir"
+    shutil.rmtree(appdir, ignore_errors=True)
+    (appdir / "usr").mkdir(parents=True)
+    shutil.copytree(folder / "runtime", appdir / "usr" / "runtime", symlinks=True)
+    shutil.copy(PKG / "linux" / "AppRun", appdir / "AppRun")
+    (appdir / "AppRun").chmod(0o755)
+    desktop = (PKG / "linux" / "panoptes.desktop").read_text(encoding="utf-8").replace("@@EXEC@@", "panoptes")
+    (appdir / "panoptes.desktop").write_text(desktop.replace(" %F", " --gui %F"), encoding="utf-8")
+    shutil.copy(PKG / "panoptes.svg", appdir / "panoptes.svg")
+    eye_png(256).save(appdir / "panoptes.png")
+    shutil.copy(appdir / "panoptes.png", appdir / ".DirIcon")
+    shutil.copy(ROOT / "LICENSE", appdir / "LICENSE.txt")
+
+    tool = DIST / f"appimagetool-{machine}.AppImage"
+    if not tool.exists():
+        rel = json.loads(fetch("https://api.github.com/repos/AppImage/appimagetool/releases/tags/continuous"))
+        url = next(a["browser_download_url"] for a in rel["assets"] if a["name"] == f"appimagetool-{machine}.AppImage")
+        tool.write_bytes(fetch(url))
+        tool.chmod(0o755)
+    image = DIST / f"Panoptes-linux-{ARCH}.AppImage"
+    image.unlink(missing_ok=True)
+    env = {**os.environ, "ARCH": machine, "APPIMAGE_EXTRACT_AND_RUN": "1", "VERSION": VERSION}
+    for k in ("GITHUB_ACTIONS", "GITHUB_REPOSITORY"):     # no update-information guessing from the CI environment
+        env.pop(k, None)
+    subprocess.run([str(tool), "--no-appstream", str(appdir), str(image)], check=True, env=env)
+    for z in DIST.glob("*.zsync"):
+        z.unlink()
+    image.chmod(0o755)
+    shutil.rmtree(appdir, ignore_errors=True)
+    tool.unlink(missing_ok=True)
+    return image
 
 
 # ----------------------------------------------------------------------------- macOS
@@ -337,7 +413,9 @@ def main() -> None:
         archive = build_macos()
     else:
         raise SystemExit("Ready-to-run bundles are built on Windows, macOS and Linux")
-    print(f"Built {archive} ({archive.stat().st_size / 1e6:.0f} MB)")
+    for f in sorted(DIST.glob("Panoptes-*")):
+        if f.is_file():
+            print(f"Built {f} ({f.stat().st_size / 1e6:.0f} MB)")
 
 
 if __name__ == "__main__":

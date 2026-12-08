@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Downloads that run straight away.** Windows gets a proper installer (`Panoptes-Setup-windows-*.exe`): it installs
+  for your account without an administrator prompt, adds Start Menu and Desktop shortcuts, can put `panoptes-cli` on
+  your PATH, and uninstalls from Settings > Apps. Linux gets a single-file AppImage (`Panoptes-linux-*.AppImage`):
+  double-click it for the desktop app, run it with arguments as the terminal tool, or use `--install` to add it to the
+  app menu. Your cases and settings stay in `~/.panoptes` as before.
+- **ARM support.** Windows on ARM (Snapdragon laptops and similar) and 64-bit ARM Linux (Raspberry Pi 4/5, ARM
+  servers, Asahi) now have native downloads. Face matching and OCR are included wherever their libraries publish
+  builds for that platform.
+- The folder downloads (`.zip` for Windows, `.tar.gz` for Linux) are still published with every release.
 - **Max time.** A slider beside Search (and `--time`) gives a search 5 to 35 minutes, or no limit. With a limit, sources no
   longer wait for the slowest one before them, long account checks take turns, and the search ends on time with a finished
   summary that says what was left. Press Search again to continue it. Without a limit nothing is cut or skipped.
