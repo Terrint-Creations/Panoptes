@@ -45,15 +45,15 @@ open for everyone who comes after.
 
 | | Download | Run |
 |---|---|---|
-| **Windows 10/11** (64-bit) | `Panoptes-windows-x64.zip` | Unzip, open `Panoptes.exe` (desktop) or `panoptes-cli.exe` (terminal). `Add shortcuts.cmd` adds Desktop and Start Menu shortcuts. |
+| **Windows 10/11** (x64 / ARM) | `Panoptes-Setup-windows-x64.exe` / `-arm64.exe` | Run the installer (per user, no admin), then open Panoptes from the Start Menu. Tick the PATH option for `panoptes-cli` in a terminal. No-install option: `Panoptes-windows-x64.zip` / `-arm64.zip`. |
 | **macOS 11+** (Apple Silicon / Intel) | `Panoptes-macos-arm64.dmg` / `Panoptes-macos-x64.dmg` | Drag Panoptes into Applications. Terminal: `Panoptes.app/Contents/MacOS/panoptes-cli`. |
-| **Linux** (x86-64) | `Panoptes-linux-x64.tar.gz` | Unpack, run `./panoptes/panoptes-gui` or `./panoptes/panoptes`. `./panoptes/install.sh` adds a menu entry and puts both on your PATH. |
+| **Linux** (x86-64 / ARM64) | `Panoptes-linux-x64.AppImage` / `-arm64.AppImage` | `chmod +x` it, then double-click it (desktop) or run `./Panoptes-linux-x64.AppImage search jdoe42`. `--install` adds a menu entry and `panoptes` on your PATH. Folder version: `Panoptes-linux-x64.tar.gz` / `-arm64.tar.gz`. |
 
 Each download contains only the app and a private Python runtime. Windows may show a SmartScreen
 warning the first time because Panoptes isn't code-signed: choose *More info*, then *Run anyway*.
 Every download is scanned with Microsoft Defender and ClamAV before it is published (a detection stops the
 release), and `SHA256SUMS.txt` in each release lists its checksums: compare with
-`Get-FileHash Panoptes-windows-x64.zip` or `sha256sum`. Only download Panoptes from this repository's releases or
+`Get-FileHash Panoptes-Setup-windows-x64.exe` or `sha256sum`. Only download Panoptes from this repository's releases or
 panoptes.terrint.com. See [SECURITY.md](SECURITY.md) if your antivirus flags it.
 Panoptes isn't notarized by Apple yet: the first time, Control-click it in Applications and choose *Open*.
 For the dark-web sources, install the Tor component (Windows: Settings > Components), install Tor with your

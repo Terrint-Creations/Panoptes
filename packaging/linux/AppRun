@@ -1,0 +1,45 @@
+#!/bin/sh
+# Entry point of the Panoptes AppImage.
+#
+#   ./Panoptes-linux-x64.AppImage                 open the desktop app
+#   ./Panoptes-linux-x64.AppImage search jdoe42   use it as the terminal tool (any panoptes command works)
+#   ./Panoptes-linux-x64.AppImage --install       add Panoptes to the app menu and put `panoptes` on PATH
+#   ./Panoptes-linux-x64.AppImage --uninstall     remove the menu entry and the command again
+#
+# Cases and settings live in ~/.panoptes, so replacing the AppImage with a newer one keeps them.
+HERE="$(dirname "$(readlink -f "$0")")"
+PY="$HERE/usr/runtime/bin/python3"
+SELF="${APPIMAGE:-$0}"
+BIN="$HOME/.local/bin"
+DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
+
+case "${1:-}" in
+  --install)
+    mkdir -p "$BIN" "$DATA/applications" "$DATA/icons/hicolor/scalable/apps"
+    ln -sf "$SELF" "$BIN/panoptes"
+    cp "$HERE/panoptes.svg" "$DATA/icons/hicolor/scalable/apps/panoptes.svg"
+    sed "s|^Exec=.*|Exec=\"$SELF\" --gui %F|" "$HERE/panoptes.desktop" > "$DATA/applications/panoptes.desktop"
+    command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$DATA/applications" >/dev/null 2>&1
+    echo "Panoptes is in your applications menu, and \`panoptes\` runs it in a terminal."
+    case ":$PATH:" in
+      *":$BIN:"*) ;;
+      *) echo "Note: $BIN is not on your PATH. Add this to ~/.bashrc or ~/.profile:"
+         echo "  export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
+    esac
+    echo "Keep this AppImage where it is; the menu entry and the command point to it."
+    exit 0 ;;
+  --uninstall)
+    rm -f "$BIN/panoptes" "$DATA/applications/panoptes.desktop" "$DATA/icons/hicolor/scalable/apps/panoptes.svg"
+    echo "Removed the Panoptes menu entry and command. Your cases in ~/.panoptes are kept."
+    exit 0 ;;
+  --gui)
+    shift
+    exec "$PY" -P -m panoptes.gui "$@" ;;
+esac
+
+# Started as `panoptes` (the command --install creates) or with arguments: the terminal tool.
+# Started with nothing, e.g. double-clicked in a file manager: the desktop app.
+if [ "$(basename "${ARGV0:-$0}")" = "panoptes" ] || [ $# -gt 0 ]; then
+  exec "$PY" -P -m panoptes "$@"
+fi
+exec "$PY" -P -m panoptes.gui

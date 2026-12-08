@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false          # one platform's failure shouldn't cancel the others
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-15, macos-15-intel]   # Apple Silicon and Intel Macs
+        # x64 and ARM64 for Windows and Linux; Apple Silicon and Intel Macs
+        os: [windows-latest, windows-11-arm, ubuntu-latest, ubuntu-24.04-arm, macos-15, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -22,6 +23,12 @@ jobs:
           python-version: "3.12"
       - name: Build tools
         run: python -m pip install pillow
+      - name: Inno Setup (Windows installer)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { Write-Output "::error::Inno Setup did not install"; exit 1 }
       - name: Build the ready-to-run app
         shell: bash
         env:
@@ -37,11 +44,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          Expand-Archive dist/Panoptes-windows-x64.zip -DestinationPath smoke
-          ./smoke/Panoptes/panoptes-cli.exe version
+          # Install with the real installer, exactly as a user would (silently), then run what it installed.
+          $setup = (Get-Item dist/Panoptes-Setup-windows-*.exe).FullName
+          $dir = Join-Path $PWD "smoke"
+          Start-Process $setup -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$dir`"", "/TASKS=" -Wait
+          & "$dir/panoptes-cli.exe" version
           if ($LASTEXITCODE -ne 0) { exit 1 }
           $env:QT_QPA_PLATFORM = "offscreen"
-          ./smoke/Panoptes/runtime/python.exe -c "import PySide6.QtWidgets, panoptes.gui.app; print('gui imports ok')"
+          & "$dir/runtime/python.exe" -c "import PySide6.QtWidgets, panoptes.gui.app; print('gui imports ok')"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Start-Process "$dir/unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES" -Wait
       - name: Virus scan (Microsoft Defender)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -50,7 +62,7 @@ jobs:
           $mp = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
           if (-not (Test-Path $mp)) { Write-Output "::warning::Microsoft Defender is not available on this runner"; exit 0 }
           & $mp -SignatureUpdate | Out-Host
-          foreach ($p in @((Resolve-Path dist/Panoptes-windows-x64.zip).Path, (Resolve-Path smoke).Path)) {
+          foreach ($p in @((Get-ChildItem dist -File).FullName)) {
             $out = & $mp -Scan -ScanType 3 -File $p -DisableRemediation | Out-String
             Write-Output $out
             if ($out -match 'found [1-9]\d* threats' -or $out -match '(?m)^Threat\s*:') {
@@ -62,9 +74,11 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
-          mkdir smoke && tar xzf dist/Panoptes-linux-x64.tar.gz -C smoke
+          mkdir smoke && tar xzf dist/Panoptes-linux-*.tar.gz -C smoke
           ./smoke/panoptes/panoptes version
           QT_QPA_PLATFORM=offscreen ./smoke/panoptes/runtime/bin/python3 -c "import PySide6.QtWidgets, panoptes.gui.app; print('gui imports ok')"
+          # The AppImage, run the way a user runs it (extract-and-run in case the runner has no FUSE)
+          APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Panoptes-linux-*.AppImage version
       - name: Smoke test (macOS)
         if: runner.os == 'macOS'
         run: |
