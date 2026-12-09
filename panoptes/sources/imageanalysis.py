@@ -179,7 +179,8 @@ class ImageTextSource(Source):
         for h in sorted(set(HANDLE.findall(full))):
             yield Finding(category="lead", title="@handle in image", value=h, source=self.name, target=entity,
                           confidence=0.7, pivots=[Entity("username", h)])
-        for p in sorted(set(PHONE.findall(full))):
+        from panoptes.phones import valid as _phone_valid
+        for p in sorted(p for p in set(PHONE.findall(full)) if _phone_valid(p.strip())):
             yield Finding(category="phone", title="Phone number in image", value=p.strip(), source=self.name,
                           target=entity, confidence=0.75, pivots=[Entity("phone", p.strip())])
         for url in sorted(set(re.findall(r"(?:https?://|www\.)[^\s]+", full)))[:10]:

@@ -131,7 +131,9 @@ class Knowledge:
         try:
             import phonenumbers
             for ph in self.trusted_values("phone"):
-                num = phonenumbers.parse(ph, None if ph.startswith("+") else "US")
+                if not ph.strip().startswith("+"):
+                    continue                       # a number without a country code doesn't say which country
+                num = phonenumbers.parse(ph, None)
                 cc = phonenumbers.region_code_for_number(num)
                 if cc:
                     return cc

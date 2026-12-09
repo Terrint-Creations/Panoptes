@@ -210,7 +210,12 @@ class WebSearchSource(Source):
                     continue
                 seen.add(url)
                 text = f"{res['title']} {res['snippet']}"
-                exact = _mentions(text, entity.value) or _mentions(url, entity.value.replace(" ", ""))
+                if entity.kind == "phone":
+                    # the number on its own, in any writing of it: not inside a product code, an order number or a link ID
+                    from panoptes.phones import mentions as _number_in
+                    exact = _number_in(text, entity.value, country)
+                else:
+                    exact = _mentions(text, entity.value) or _mentions(url, entity.value.replace(" ", ""))
                 if not exact:
                     continue  # engines silently drop quotes when throttled - a result without the term is noise
                 handle = social_handle(url)
