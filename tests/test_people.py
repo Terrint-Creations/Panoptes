@@ -185,3 +185,12 @@ def test_a_number_you_gave_says_which_country():
 def test_benchmark_with_lookalike_strangers():
     res = benchmark.run(20, seed=31, lookalike=True)         # strangers share the first name or the surname
     assert res.precision("confirmed") >= 0.9 and benchmark.calibration_error(res.pairs) <= 0.15
+
+
+def test_a_shorter_form_of_a_name_rules_nothing_out():
+    assert name_evidence("gunnar svanberg skulason", "gunnar svanberg", []) > 0
+    from panoptes.identity import compare
+    group = {"name": {"gunnar skulason": 1, "gunnar svanberg skulason": 1}}
+    assert compare(group, {"name": {"gunnar svanberg": 1}}, [])[0] > 0
+    fuller = {"name": {"birkir jonsson": 1, "birkir orn jonsson": 1}}
+    assert compare(fuller, {"name": {"birkir ingi jonsson": 1}}, [])[0] < 0

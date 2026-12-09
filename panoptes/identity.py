@@ -265,8 +265,11 @@ def compare(a: dict, b: dict, handles: list[str], made: frozenset = frozenset())
         pairs = [(name_evidence(x, y, handles, made), x, y) for x in a["name"] for y in b["name"]]
         s, x, y = max(pairs)
         clash = min(pairs)
-        if s > 0 and clash[0] <= -2.0:
-            s, x, y = clash          # 'Birkir Jónsson' fits, but the fuller 'Birkir Örn Jónsson' rules it out
+        shorter = set(clash[1].split()) <= set(x.split()) and set(clash[2].split()) <= set(y.split())
+        if s > 0 and clash[0] <= -2.0 and not shorter:
+            # 'Birkir Jónsson' fits, but the fuller 'Birkir Örn Jónsson' rules it out. A shorter form of the matching
+            # name ('Gunnar Skúlason' beside 'Gunnar Svanberg Skúlason') rules nothing out.
+            s, x, y = clash
         step("name", s, x if s > 0 else f"{x} / {y}")
     _clue_steps(a, b, step)
     _clue_steps(b, a, step)
@@ -576,6 +579,9 @@ def resolve(report: Report) -> Resolution:
                         g.why += [f"{w} as the likely subject" for w in why]
                 p = max(p, alone)
             g.probability = min(TOP, max(FLOOR, p))
+            unexplained = not any(w.startswith(("different", "you said")) for w in g.why)
+            if g.probability < 0.2 and unexplained and lead is not None and i != lead:
+                g.why.append(f"less supported than {res.people[lead].label}, the likely subject")
         res.people.sort(key=lambda g: (-g.probability, -len(g.pages), g.label))
     for g in res.people:
         for p in g.pages:
