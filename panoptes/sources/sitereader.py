@@ -78,9 +78,13 @@ def describe(text: str) -> list[tuple[str, str, str]]:
     return list(dict.fromkeys(out))
 
 
-def phones(html: str, text: str) -> set[str]:
-    found = {re.sub(r"[^\d+]", "", t) for t in re.findall(r'href=["\']tel:([^"\']+)', html, re.I)}
-    found |= {re.sub(r"[^\d+]", "", m) for m in PHONE_LABEL.findall(text)}
+def phones(html: str, text: str, region: str | None = None) -> set[str]:
+    """Numbers a page gives as phone numbers: tel: links, and numbers after a 'Phone:' label that the numbering plan
+    allows. A bare number in running text is a product code, an order number or a date as often as a phone."""
+    from panoptes import phones as ph
+    found = {re.sub(r"[^\d+]", "", t) for t in re.findall(r'href=["\']tel:([^"\']+)', html, re.I)
+             if ph.valid(t, region, lenient=True)}
+    found |= {re.sub(r"[^\d+]", "", m) for m in ph.find(text, region, labelled_only=True)}
     found = {p for p in found if 7 <= len(p.lstrip("+")) <= 15}
     # the same number with and without its country code is one number: keep the fuller form
     return {p for p in found if not any(q != p and q.endswith(p.lstrip("+")) for q in found)}

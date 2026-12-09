@@ -93,6 +93,9 @@ class HarvesterSource(Source):
                 for e in extract_emails(page):
                     emails.setdefault(e, url)
                 for t in TEL.findall(page):
+                    from panoptes.phones import valid as _phone_valid
+                    if not _phone_valid(t, None, lenient=True):
+                        continue
                     phones.setdefault(re.sub(r"\s+", " ", t.strip()), url)
                 for link in HREF.findall(page):
                     absu = urljoin(url, link.strip())

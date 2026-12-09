@@ -22,14 +22,30 @@ def parse(value: str, region: str | None):
         return None
 
 
+def region_hints(ctx: Context) -> list[str | None]:
+    """Where a number written without a country code probably is: the configured region, the subject's country,
+    the countries of the other numbers in the case, and only then the US."""
+    hints = [ctx.config.get("default_region"), ctx.knowledge.country_code() if ctx.knowledge else None,
+             ctx.shared.get("likely-country")]
+    if ctx.knowledge:
+        hints.append(ctx.knowledge.phone_country())
+    return hints + ["US"]
+
+
+def parse_for(value: str, ctx: Context):
+    """Parse in the first hinted country where the number is a real one; failing that, the first hint."""
+    from panoptes.phones import region_for
+    hints = region_hints(ctx)
+    return parse(value, region_for(value, hints) or next((h for h in hints if h), None))
+
+
 class PhoneInfoSource(Source):
     name = "phone-info"
     kinds = ("phone",)
     description = "Validity, country, region, carrier, line type and time zones from numbering-plan data"
 
     async def search(self, entity: Entity, ctx: Context):
-        region = ctx.config.get("default_region") or (ctx.knowledge.country_code() if ctx.knowledge else None)
-        num = parse(entity.value, region)
+        num = parse_for(entity.value, ctx)
         base = dict(source=self.name, target=entity)
         if num is None:
             yield Finding(category="phone", title="Parse", value="Could not parse as a phone number", confidence=0.9, **base)
@@ -57,7 +73,7 @@ class PhoneLeadsSource(Source):
     description = "Ready-made search engine and reverse-lookup links for every format of the number"
 
     async def search(self, entity: Entity, ctx: Context):
-        num = parse(entity.value, ctx.config.get("default_region"))
+        num = parse_for(entity.value, ctx)
         if num is None:
             return
         fmts = {phonenumbers.format_number(num, f) for f in (
@@ -77,6 +93,9 @@ class PhoneLeadsSource(Source):
             url = f"https://www.google.com/search?q={quote_plus(q)}"
             yield Finding(category="lead", title=title, value=url, url=url, source=self.name, target=entity,
                           confidence=0.5)
+        if not phonenumbers.is_valid_number(num):
+            ctx.log(f"phone-leads: {entity.value} is not a valid number in any likely country - no app checks", "debug")
+            return
         for title, url in (("WhatsApp", f"https://wa.me/{e164.lstrip('+')}"),
                            ("Telegram", f"https://t.me/{e164}"),
                            ("Sync.me", f"https://sync.me/search/?number={quote_plus(e164)}")):
@@ -103,9 +122,8 @@ class PhoneRegistrationSource(Source):
 
         import httpx as _httpx
 
-        region = ctx.config.get("default_region") or (ctx.knowledge.country_code() if ctx.knowledge else None)
-        num = parse(entity.value, region)
-        if num is None:
+        num = parse_for(entity.value, ctx)
+        if num is None or not phonenumbers.is_valid_number(num):
             return
         funcs = []
         for mod, fn in (("ignorant.modules.shopping.amazon", "amazon"), ("ignorant.modules.social_media.instagram", "instagram"),
@@ -139,7 +157,7 @@ class NumverifySource(Source):
     requires = ("numverify_api_key",)
 
     async def search(self, entity: Entity, ctx: Context):
-        num = parse(entity.value, ctx.config.get("default_region"))
+        num = parse_for(entity.value, ctx)
         if num is None:
             return
         e164 = phonenumbers.format_number(num, phonenumbers.PhoneNumberFormat.E164)

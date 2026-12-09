@@ -729,6 +729,11 @@ class GamingSource(Source):
 
 FB_STOP = re.compile(r"^(photos|see all( photos)?|posts|reels|friends|about|mentions|reviews|followers|following|"
                      r"information about page insights data|privacy|log in|forgot account\?)$", re.I)
+def _phone_plausible(line: str) -> bool:
+    from panoptes.phones import plausible
+    return plausible(line, before="phone: ")      # a line of its own in a page's contact box
+
+
 PHONE_ONLY = re.compile(r"^\+?[\d][\d \-()]{5,18}\d$")
 EMAIL_ONLY = re.compile(r"^[\w.+\-]+@[\w\-]+(\.[\w\-]+)+$")
 SITE_ONLY = re.compile(r"^(https?://)?([\w\-]+\.)+[a-z]{2,24}(/\S*)?$", re.I)
@@ -750,7 +755,7 @@ def facebook_intro(text: str) -> dict:
     for line in block:
         if FB_STOP.match(line):
             break
-        if PHONE_ONLY.match(line) and 7 <= len(re.sub(r"\D", "", line)) <= 15:
+        if PHONE_ONLY.match(line) and 7 <= len(re.sub(r"\D", "", line)) <= 15 and _phone_plausible(line):
             out["phones"].append(line)
         elif EMAIL_ONLY.match(line):
             out["emails"].append(line.lower())
