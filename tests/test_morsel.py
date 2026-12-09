@@ -48,3 +48,10 @@ def test_candidates_are_ranked_against_every_clue():
     order = [p.label for p in resolve(r).people]
     assert order[0] == "Anna Kvalheim" and order.index("Anna Berg") < order.index("Maria Holm")
     assert len(order) == 3                                       # nobody is dropped: all are ranked
+
+
+def test_descriptions_in_other_languages():
+    c = read("Anna, býr í Reykjavík, vinnur hjá Marel, fædd um 1990, spilar handbolta", year=2026)
+    assert c.places == ["Reykjavík"] and c.work == ["Marel"] and c.born == (1988, 1992) and "handball" in c.hobbies
+    c = read("Lars, bor i Bergen, studerer ved NTNU, født 1995, klatring", year=2026)
+    assert c.places == ["Bergen"] and c.schools == ["NTNU"] and c.born == (1995, 1995) and "climbing" in c.hobbies

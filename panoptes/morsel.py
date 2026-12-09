@@ -15,15 +15,25 @@ from panoptes.models import Entity
 CUES = re.compile(r"\b(maybe|probably|perhaps|possibly|around|about|approx|lives?|living|works?|working|went to|studies|"
                   r"studied|goes to|plays?|likes?|loves?|into|from|born|aged?|years? old|named|called|handle|username|"
                   r"nickname|email|phone|number|her|his|their|she|he|they)\b", re.I)
-PLACE_CUE = re.compile(r"\b(?:in|around|near|from|lives? in|living in|based in|moved to|grew up in)\s+"
+# cue words in English and in the languages Panoptes' users most often write in (Icelandic, Norwegian/Danish,
+# Swedish, German, Spanish, French)
+PLACE_CUE = re.compile(r"\b(?:in|around|near|from|lives? in|living in|based in|moved to|grew up in|"
+                       r"býr í|býr á|frá|ólst upp í|bor i|bor på|fra|från|wohnt in|aus|vive en|de|habite à|habite a)\s+"
                        r"([A-ZÀ-Þ][\w'’\-]+(?:[ \-][A-ZÀ-Þ][\w'’\-]+){0,2})")
-SCHOOL_CUE = re.compile(r"\b(?:went to|goes to|studie[sd] at|studying at|student at|graduated from|attended|alumn\w* of)\s+"
+SCHOOL_CUE = re.compile(r"\b(?:went to|goes to|studie[sd] at|studying at|student at|graduated from|attended|alumn\w* of|"
+                        r"lærði í|lærði við|stundar nám við|nemi í|nemandi í|var í|studerer ved|studerte ved|"
+                        r"studerar vid|studerade vid|studiert an|studierte an|estudia en|estudió en|étudie à|"
+                        r"a étudié à)\s+"
                         r"([A-ZÀ-Þ0-9][\w&'’.\-]+(?:\s+(?:[A-ZÀ-Þ][\w&'’.\-]*|of|and|for)){0,5})")
-WORK_CUE = re.compile(r"\b(?:works? (?:at|for)|working (?:at|for)|employed (?:at|by)|job at|employee of|interns? at)\s+"
+WORK_CUE = re.compile(r"\b(?:works? (?:at|for)|working (?:at|for)|employed (?:at|by)|job at|employee of|interns? at|"
+                      r"vinnur hjá|vinnur á|vinnur í|starfar hjá|arbeider i|arbeider hos|arbejder i|arbejder hos|"
+                      r"jobbar på|jobbar hos|arbetar på|arbeitet bei|trabaja en|trabaja para|travaille chez|"
+                      r"travaille à)\s+"
                       r"([A-ZÀ-Þ0-9][\w&'’.\-]+(?:\s+(?:[A-ZÀ-Þ][\w&'’.\-]*|of|and|for)){0,5})")
 JOB_CUE = re.compile(r"\b(?:is an?|works as an?|job:?|occupation:?)\s+([a-z][a-z \-]{2,40}?)"
                      r"(?=[,.;]|$| and | who | in | at | from | near | around )", re.I)
-YEAR = re.compile(r"\b(?:born(?: in)?|b\.|class of|year)\s*(?:about|around|~|circa|c\.)?\s*((?:19|20)\d\d)\b", re.I)
+YEAR = re.compile(r"\b(?:born(?: in)?|b\.|class of|year|fædd(?:ur)?(?: árið)?|f\.|født|född|geboren|nació en|"
+                  r"née? en)\s*(?:about|around|~|circa|c\.|um|ca\.?|omkring|etwa)?\s*((?:19|20)\d\d)\b", re.I)
 AGE = re.compile(r"\b(?:aged?|about|around|~)?\s*(\d{2})\s*(?:years? old|y/?o|yrs?)\b|\b(?:in (?:her|his|their) )(\d)0s\b",
                  re.I)
 MASKED = re.compile(r"[\w.*+\-]*\*[\w.*+\-]*@[\w.*\-]+\.\w+|[\w.+\-]+@[\w\-]*\*[\w.*\-]*\.?\w*")
@@ -49,6 +59,16 @@ HOBBIES = {
     "book": "books", "film": "film", "movie": "film", "anime": "anime", "cosplay": "cosplay", "code": "programming",
     "program": "programming", "robot": "robotics", "hackathon": "hackathon", "olympiad": "olympiad", "debate": "debate",
     "theatre": "theatre", "theater": "theatre", "volunteer": "volunteering", "scout": "scouting", "dog": "dogs",
+    # the same pursuits in Icelandic, Scandinavian, German, Spanish and French
+    "handbolt": "handball", "handboll": "handball", "fótbolt": "football", "fotball": "football",
+    "fotboll": "football", "fußball": "football", "fussball": "football", "fútbol": "football", "klatr": "climbing",
+    "klätt": "climbing", "klett": "climbing", "escalad": "climbing", "skák": "chess", "sjakk": "chess",
+    "schack": "chess", "schach": "chess", "ajedrez": "chess", "échecs": "chess", "hlaup": "running",
+    "løping": "running", "löpning": "running", "laufen": "running", "skíð": "skiing", "hjólreið": "cycling",
+    "sykl": "cycling", "cykl": "cycling", "radfahr": "cycling", "ciclis": "cycling", "sundi": "swimming",
+    "svømm": "swimming", "simning": "swimming", "schwimm": "swimming", "nataci": "swimming", "körfubolt": "basketball",
+    "blak": "volleyball", "golfi": "golf", "tónlist": "music", "ljósmynd": "photography", "fotograf": "photography",
+    "tölvuleik": "gaming", "forritun": "programming", "programmer": "programming",
 }
 NOT_PLACES = {"January", "February", "March", "April", "May", "June", "July", "August", "September", "October",
               "November", "December", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"}
@@ -157,7 +177,7 @@ def read(text: str, year: int | None = None) -> Clues:
     m = YEAR.search(t)
     if m:
         y = int(m.group(1))
-        fuzzy = re.search(r"about|around|~|circa|c\.", m.group(0), re.I)
+        fuzzy = re.search(r"about|around|~|circa|c\.|\bum\b|\bca\.?|omkring|etwa", m.group(0), re.I)
         c.born = (y - 2, y + 2) if fuzzy else (y, y)
     else:
         m = AGE.search(t)
