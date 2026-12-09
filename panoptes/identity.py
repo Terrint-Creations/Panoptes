@@ -29,6 +29,9 @@ DATA_KEYS = {"place": ("city", "location", "lives_in", "hometown"),
 AGREE = {"email": 6.0, "phone": 5.0, "born": 3.0, "link": 4.0, "avatar": 4.0, "work": 2.2, "place": 1.0, "name": 3.0}
 DIFFER = {"born": -4.0, "place": -0.7, "work": -0.4, "name": -4.0}
 JOIN = 1.0                  # evidence needed to put a page with a group
+LOOSE = 0.5                 # a page that only shares the name it was searched by: listed with them, proving nothing
+MADE_TRUST = 0.45           # a handle guessed from a name ('janedoe'): whose it is, nobody knows
+INITIAL_TRUST = 0.12        # ... and a guess like 'jdoe' belongs to every Jane, John and Jakob Doe
 IDENTIFYING = ("name", "email", "phone", "born")    # facts that say who somebody is
 CONTRADICTS = -1.2          # below this two groups are different people
 MANUAL = 8.0                # your own answer outweighs anything computed
@@ -83,6 +86,12 @@ class Person:
     probability: float = 0.0
     why: list[str] = field(default_factory=list)
     answered: str | None = None
+    loose: int = 0                  # pages here only because they show the same name
+
+    @property
+    def tied(self) -> int:
+        """Pages actually tied together by evidence."""
+        return len(self.pages) - self.loose
 
     def take(self, p: Page) -> None:
         self.pages.append(p)
@@ -146,26 +155,99 @@ class Resolution:
         return best if best and 0.05 < best.probability < 0.95 else None
 
 
-def name_evidence(a: str, b: str, handles: list[str]) -> float:
-    """Two folded names: the same person's, or not? A name the handle spells out says less: namesakes share it too."""
+def _initial_of(a: str, b: str) -> bool:
+    """'j' and 'jane': one is the other's initial."""
+    return (len(a) == 1 and b.startswith(a)) or (len(b) == 1 and a.startswith(b))
+
+
+def _token_same(a: str, b: str) -> bool:
+    return a == b or _initial_of(a, b)
+
+
+def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozenset()) -> float:
+    """Two folded names: the same person's, or not?
+
+    The first name and the surname must both agree ('Jane Doe' / 'Jane Mary Doe' / 'J. Doe' yes; 'Jane Doe' /
+    'Jake Doe' or 'Jane Dove' no: sharing one part of a name is what strangers do). Middle names may be missing on one
+    side but must not differ when both show them. A name the handle spells out says much less: every page found by
+    searching for 'janedoe' shows a Jane Doe, whoever she is, so it can't tie two such pages together on its own."""
     x, y = a.split(), b.split()
     if len(x) < 2 or len(y) < 2:
-        return 0.0 if not set(x) & set(y) else 0.5                       # a nickname or a single word proves little
-    same = x == y or set(x) <= set(y) or set(y) <= set(x)
-    if not same and x[-1] == y[-1] and x[0][0] == y[0][0] and 1 in (len(x[0]), len(y[0])):
+        # a single word ('Gunnar', a nickname) is shared by thousands of people
+        return 0.2 if set(x) & set(y) and len((x + y)[0]) > 3 else 0.0
+    first = _token_same(x[0], y[0])
+    last = x[-1] == y[-1]
+    if not (first and last):
+        # 'Jane Doe' and 'Doe Jane'; a surname written first
+        if set(x) == set(y):
+            return AGREE["name"] - 1.0
+        # 'Jane Doe Smith' and 'Jane Smith': first name and surname both there, one side has an extra surname
+        if first and (y[-1] in x or x[-1] in y):
+            last = True
+        else:
+            return DIFFER["name"]
+    mx, my = x[1:-1], y[1:-1]
+    if mx and my and not any(_token_same(m, n) for m in mx for n in my):
+        return -2.0                                                      # 'Jane Mary Doe' and 'Jane Ruth Doe'
+    if _initial_of(x[0], y[0]):
         return 1.0                                                       # 'J. Doe' and 'Jane Doe'
-    if not same:
-        return -1.5 if x[0] == y[0] and set(x[1:]) & set(y[1:]) else DIFFER["name"]
+    extra = 0.5 * sum(1 for m in mx for n in my if m == n)               # a shared middle name is telling
+    if any(x[-1] in h or x[0] in h for h in made):
+        return 0.6 + extra       # found by searching a handle made from this very name: anyone of that name shows it
     spelled = any(x[-1] in h or x[0] in h for h in handles)
-    return (1.5 if spelled else AGREE["name"]) + 0.5 * (min(len(x), len(y)) - 2)
+    return (1.5 if spelled else AGREE["name"]) + extra
 
 
-def _place_same(a: str, b: str) -> bool | None:
-    x, y = {t for t in a.split() if len(t) > 2}, {t for t in b.split() if len(t) > 2}
-    return bool(x & y) if x and y else None
+GENERIC = {"university", "college", "school", "high", "academy", "institute", "the", "of", "and", "inc", "ltd", "llc",
+           "group", "company", "co", "corp", "corporation", "gmbh", "ehf", "hf", "as", "ab", "plc", "services", "service",
+           "international", "global", "team", "club", "city", "county", "state", "district", "region", "north", "south",
+           "east", "west", "new", "saint", "st", "upper", "lower", "greater", "area", "metro", "former", "student",
+           "self", "employed", "freelance", "freelancer", "remote", "home", "world", "earth", "internet", "online"}
 
 
-def compare(a: dict, b: dict, handles: list[str]) -> tuple[float, list[str]]:
+def _place_tokens(v: str) -> set[str]:
+    from panoptes.knowledge import COUNTRIES
+    t = " " + v + " "
+    for name in COUNTRIES:
+        t = t.replace(f" {name} ", " ")
+    return {w for w in t.split() if len(w) > 2 and w not in GENERIC}
+
+
+def _country(v: str) -> str | None:
+    from panoptes.knowledge import country_of
+    v = v.strip()
+    if re.fullmatch(r"[a-z]{2}", v):
+        return v.upper()
+    return country_of(v)
+
+
+def place_relation(a: str, b: str) -> float | None:
+    """How two places bear on one owner: the same town says something, the same country very little, different
+    countries count against. None when they can't be compared ('Earth', a blank)."""
+    ta, tb = _place_tokens(a), _place_tokens(b)
+    ca, cb = _country(a), _country(b)
+    if ta & tb:
+        return AGREE["place"]
+    if ca and cb:
+        if ca != cb:
+            return DIFFER["place"]
+        return 0.3 if not (ta and tb) else -0.2                         # same country; different towns in it
+    if ta and tb:
+        return DIFFER["place"] * 0.6                                     # two towns, country unknown
+    return None
+
+
+def work_relation(a: str, b: str) -> float | None:
+    """'Northwind' and 'Northwind Labs' agree; 'Reykjavik University' and 'Oslo University' don't just because both
+    are universities."""
+    ta = {w for w in a.split() if len(w) > 1 and w not in GENERIC}
+    tb = {w for w in b.split() if len(w) > 1 and w not in GENERIC}
+    if not ta or not tb:
+        return None
+    return AGREE["work"] if ta & tb else DIFFER["work"]
+
+
+def compare(a: dict, b: dict, handles: list[str], made: frozenset = frozenset()) -> tuple[float, list[str]]:
     """Log-odds that two sets of facts describe one person, with the reasons."""
     total, why = 0.0, []
 
@@ -179,15 +261,31 @@ def compare(a: dict, b: dict, handles: list[str]) -> tuple[float, list[str]]:
         if hit:
             step(kind, AGREE[kind], "" if kind in ("avatar", "link") else sorted(hit)[0])
     if a.get("name") and b.get("name"):
-        s, x, y = max(((name_evidence(x, y, handles), x, y) for x in a["name"] for y in b["name"]))
+        pairs = [(name_evidence(x, y, handles, made), x, y) for x in a["name"] for y in b["name"]]
+        s, x, y = max(pairs)
+        clash = min(pairs)
+        if s > 0 and clash[0] <= -2.0:
+            s, x, y = clash          # 'Birkir Jónsson' fits, but the fuller 'Birkir Örn Jónsson' rules it out
         step("name", s, x if s > 0 else f"{x} / {y}")
     for kind in ("work", "born", "place"):
         if a.get(kind) and b.get(kind):
-            same = (any(_place_same(x, y) for x in a[kind] for y in b[kind]) if kind in ("place", "work")
-                    else bool(set(a[kind]) & set(b[kind])))
-            step(kind, AGREE[kind] if same else DIFFER[kind],
-                 sorted(a[kind])[0] if same else f"{sorted(a[kind])[0]} / {sorted(b[kind])[0]}")
+            if kind == "born":
+                same = bool(set(a[kind]) & set(b[kind]))
+                step(kind, AGREE[kind] if same else DIFFER[kind],
+                     sorted(set(a[kind]) & set(b[kind]))[0] if same else f"{sorted(a[kind])[0]} / {sorted(b[kind])[0]}")
+                continue
+            rel = place_relation if kind == "place" else work_relation
+            scored = [(r, x, y) for x in a[kind] for y in b[kind] if (r := rel(x, y)) is not None]
+            if scored:
+                r, x, y = max(scored)
+                step(kind, r, x if r > 0 else f"{x} / {y}")
     return total, why
+
+
+def _names_clash(a: dict, b: dict, handles: list[str], made: frozenset) -> bool:
+    """Does any name on one side rule out any name on the other ('Jane Mary Doe' / 'Jane Ruth Doe')? A page that only
+    shares a name may join a group only if it fits every name already there."""
+    return any(name_evidence(x, y, handles, made) < 0 for x in a.get("name", ()) for y in b.get("name", ()))
 
 
 def _pages(report: Report) -> dict[str, Page]:
@@ -271,6 +369,11 @@ def _given(report: Report) -> dict[str, dict[str, str]]:
     for e in report.targets:
         if e.kind in kinds:
             known.add(kinds[e.kind], e.value)
+    for e in [e for e, d, _ in list(report.entities.values()) if d == 0] + list(report.targets):
+        if e.kind == "phone" and e.value.strip().startswith("+"):
+            country = _phone_country(e.value)        # a number you gave says which country, if nothing finer
+            if country:
+                known.add("place", country)
     for f in list(report.findings.values()):
         if f.data.get("verdict") == "right":
             if f.category in ("email", "phone", "location"):
@@ -278,6 +381,16 @@ def _given(report: Report) -> dict[str, dict[str, str]]:
             elif f.category == "profile" and NAME_TITLE.search(f.title) and looks_like_name(f.value):
                 known.add("name", f.value)
     return known.facts
+
+
+def _phone_country(number: str) -> str | None:
+    try:
+        import phonenumbers
+        from panoptes.knowledge import COUNTRIES
+        cc = phonenumbers.region_code_for_number(phonenumbers.parse(number, None))
+    except Exception:
+        return None
+    return next((name for name, code in COUNTRIES.items() if code == cc), None)
 
 
 def _verdicts(report: Report) -> dict[str, str]:
@@ -303,6 +416,19 @@ def answer(report: Report, person: Person, verdict: str | None) -> None:
         answers[verdict] += person.keys
 
 
+def _trust(trust: dict, target: Entity, made: frozenset, words: frozenset = frozenset()) -> float:
+    """How far a lead is the subject's own, before its pages are read."""
+    t = trust.get(str(target), 0.6)
+    h = re.sub(r"[^a-z0-9]", "", fold(target.value)) if target.kind == "username" else ""
+    if h and h in words:
+        t = min(t, MADE_TRUST)     # just a first name or a surname ('sindradottir'): half the people called that use it
+    if h in made:
+        # 'jdoe' / 'j.doe' / 'doej': an initial and a surname. 'janedoe': the whole name, still anybody's of that name
+        initial = h[1:] in words or h[:-1] in words
+        t = min(t, INITIAL_TRUST if initial else MADE_TRUST)
+    return t
+
+
 def resolve(report: Report) -> Resolution:
     pages = _pages(report)
     res = Resolution()
@@ -311,6 +437,10 @@ def resolve(report: Report) -> Resolution:
     decided = _verdicts(report)
     handles = sorted({re.sub(r"[^a-z0-9]", "", fold(e.value)) for e, _, _ in list(report.entities.values())
                       if e.kind == "username"})
+    words = frozenset(w for e, _, _ in list(report.entities.values()) if e.kind == "name"
+                      for w in fold(e.value).split() if len(w) > 2)
+    made = frozenset(re.sub(r"[^a-z0-9]", "", fold(e.value)) for e, d, via in list(report.entities.values())
+                     if e.kind == "username" and d > 0 and str(via or "").startswith("name:"))
     told = sorted((p for p in pages.values() if p.facts), key=lambda p: (-sum(map(len, p.facts.values())), p.key))
     res.blank = [p for p in pages.values() if not p.facts]
 
@@ -319,14 +449,17 @@ def resolve(report: Report) -> Resolution:
         return not (v and have and v not in have)
     for p in told:
         v = decided.get(p.key)
-        best, score = None, JOIN
+        best, score = None, LOOSE
         for g in res.people:
-            s, _ = compare(p.facts, g.facts, handles)
-            if s >= score and joinable(g, v):
+            s, why = compare(p.facts, g.facts, handles, made)
+            if s >= score and joinable(g, v) and not any(w.startswith("different") for w in why)                     and (s >= JOIN or set(p.facts.get("name", ())) <= set(g.facts.get("name", ()))
+                         and not _names_clash(p.facts, g.facts, handles, made)):
                 best, score = g, s
         if best is None:
             best = Person()
             res.people.append(best)
+        elif score < JOIN:
+            best.loose += 1
         best.take(p)
     merged = True
     while merged and len(res.people) <= 120:                              # groups that turn out to be one person
@@ -334,7 +467,7 @@ def resolve(report: Report) -> Resolution:
         for i, a in enumerate(res.people):
             for b in res.people[i + 1:]:
                 va = next((decided[p.key] for p in a.pages if p.key in decided), None)
-                if compare(a.facts, b.facts, handles)[0] >= JOIN and joinable(b, va):
+                if compare(a.facts, b.facts, handles, made)[0] >= JOIN and joinable(b, va):
                     for p in b.pages:
                         a.take(p)
                     res.people.remove(b)
@@ -348,18 +481,21 @@ def resolve(report: Report) -> Resolution:
     trust = report.meta.get("trust", {})
     logits, priors = [], []
     for g in res.people:
-        lo, why = compare(g.facts, given, handles)
+        lo, why = compare(g.facts, given, handles, made)
         own_handle = any(p.target.key() in roots for p in g.pages)
-        lo += 1.2 * math.log(len(g.pages))
-        if len(g.pages) > 1:
-            why.append(f"{len(g.pages)} pages agree")
+        lo += 1.2 * math.log(max(1, g.tied))
+        if g.tied > 1:
+            why.append(f"{g.tied} pages agree")
+        if g.loose:
+            why.append(f"{g.loose + 1 if g.tied == 1 else g.loose} page(s) only share the name: "
+                       f"they may be different people called that")
         start = lo
         if own_handle:
             h = max((handle_prior(p.target.value) for p in g.pages if p.target.key() in roots and p.target.kind == "username"),
                     default=0.5)
             lo += math.log(h / (1 - h))
         else:
-            t = max(trust.get(str(p.target), 0.6) for p in g.pages)      # reached through a lead: as sure as the lead
+            t = max(_trust(trust, p.target, made, words) for p in g.pages)      # reached through a lead: as sure as the lead
             lo += math.log(min(0.95, max(0.05, t)) / (1 - min(0.95, max(0.05, t)))) - 0.8
         priors.append(lo - start)
         votes = [decided[p.key] for p in g.pages if p.key in decided]
@@ -389,7 +525,7 @@ def resolve(report: Report) -> Resolution:
             elif i != lead:
                 alone = 0.0 if rivals[i] else (1 - shares[lead]) / (1 + math.exp(-logits[i]))
                 # Not contradicted by the likely subject: perhaps simply more of their pages.
-                fit, why = compare(g.facts, res.people[lead].facts, handles)
+                fit, why = compare(g.facts, res.people[lead].facts, handles, made)
                 if fit > CONTRADICTS:
                     with_lead = shares[lead] / (1 + math.exp(-(priors[i] + fit + min(0.0, logits[i] - priors[i])))) + alone
                     if with_lead > p:
@@ -411,7 +547,7 @@ def resolve(report: Report) -> Resolution:
         seen = by_target.get(p.target.key(), [])
         prior = handle_prior(p.target.value) if p.target.kind == "username" else 0.6
         if p.target.key() not in roots:
-            prior *= min(1.0, trust.get(str(p.target), 0.6))
+            prior *= min(1.0, _trust(trust, p.target, made, words))
         own = (2 * prior + sum(seen)) / (2 + len(seen))
         why = f"the page says nothing about its owner; judged by the handle and its {len(seen)} other telling page(s)"
         if p.key in decided:

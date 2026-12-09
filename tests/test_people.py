@@ -107,3 +107,76 @@ def test_a_page_with_only_a_place_is_not_a_rival():
     assert own(r, "a") > 0.8 and 0.3 < own(r, "b") < 0.9          # people move; nothing says it is somebody else
     r = case(("a", [("location", "location", "Oslo")]), ("b", [("location", "location", "Porto")]))
     assert own(r, "a") > 0.4 and own(r, "b") > 0.4
+
+
+def test_sharing_one_part_of_a_name_is_not_the_same_person():
+    # a first name, or a surname, is what strangers share
+    assert name_evidence("gunnar jonsson", "gunnar sigurdsson", []) < 0
+    assert name_evidence("peter levy", "piotr denshank", []) < 0
+    assert name_evidence("bjarki jonsson", "birkir jonsson", []) < 0
+    assert name_evidence("gunnar", "gunnar svanberg", []) < 0.5            # a single word proves next to nothing
+    # different middle names: two people, even with the same first name and surname
+    assert name_evidence("birkir orn jonsson", "birkir ingi jonsson", []) < 0
+    # a missing middle name, an initial, or an extra surname still fit
+    assert name_evidence("birkir jonsson", "birkir ingi jonsson", []) > 0
+    assert name_evidence("j doe", "jane doe", []) > 0 and name_evidence("jane doe smith", "jane smith", []) > 0
+
+
+def test_a_name_found_by_searching_that_name_proves_little():
+    made = frozenset({"janedoe"})
+    assert 0 < name_evidence("jane doe", "jane doe", ["janedoe"], made) < 1.0 < name_evidence("jane doe", "jane doe", [])
+
+
+def test_broad_places_and_workplaces():
+    from panoptes.identity import place_relation, work_relation
+    assert place_relation("reykjavik iceland", "akureyri iceland") <= 0 < place_relation("iceland", "reykjavik iceland")
+    assert place_relation("reykjavik iceland", "reykjavik") > 0.5
+    assert place_relation("portland oregon united states", "iceland") < 0
+    assert place_relation("se", "is") < 0 and place_relation("earth", "internet") is None
+    assert work_relation("reykjavik university", "university of oslo") < 0 < work_relation("northwind", "northwind labs")
+
+
+def _named_case(name, pages):
+    """A name search: pages found through handles made from the name, each showing a name (or nothing)."""
+    root = Entity("name", name)
+    r = Report(targets=[root])
+    r.entities[root.key()] = (root, 0, None)
+    for handle, site, shown, extra in pages:
+        h = Entity("username", handle)
+        r.entities[h.key()] = (h, 1, f"name:{name} → Username candidate")
+        r.meta.setdefault("trust", {})[str(h)] = 0.6
+        url = f"https://{site}.example/{handle}"
+        r.add(Finding("account", site, url, "accounts", h, 0.95, url))
+        if shown:
+            r.add(Finding("profile", f"{site} name", shown, "platform-intel", h, 0.9, url))
+        for cat, title, value in extra:
+            r.add(Finding(cat, f"{site} {title}", value, "platform-intel", h, 0.9, url))
+    return r
+
+
+def test_namesakes_found_through_the_name_are_not_piled_onto_one_person():
+    r = _named_case("Birkir Ingi Jonsson", [
+        ("birkirjonsson", "a", "Birkir Jonsson", []), ("birkirjonsson", "b", "Birkir Jonsson", []),
+        ("birkirjonsson", "c", "Birkir Jonsson", []), ("birkirjonsson", "d", "Birkir Jonsson", []),
+        ("birkir.jonsson", "e", "Birkir Orn Jonsson", []), ("birkir_jonsson", "f", "Birkir Jakob Jonsson", []),
+        ("bjonsson", "g", "Bjarki Jonsson", []), ("bjonsson", "h", "Bradley Jonsson", []),
+        ("bjonsson", "i", "", [("location", "location", "Sweden")])])
+    who = resolve(r)
+    plain = next(p for p in who.people if p.label == "Birkir Jonsson")
+    assert plain.tied == 1 and plain.loose == 3 and plain.probability < 0.6     # four pages of a name, not proof
+    assert next(p for p in who.people if p.label == "Birkir Orn Jonsson").probability < 0.1
+    assert all(p.probability < 0.1 for p in who.people if p.label in ("Bjarki Jonsson", "Bradley Jonsson"))
+    assert own_url(who, "i.example/bjonsson") < 0.2          # an initial + surname handle with nothing to say
+    labels = [p.label for p in who.people]
+    assert labels.count("Birkir Jonsson") == 1 and "Bradley Jonsson" in labels       # everyone is still listed
+
+
+def own_url(who, key):
+    return who.ownership[key]
+
+
+def test_a_number_you_gave_says_which_country():
+    r = _named_case("Jane Doe", [("janedoe", "a", "", [("location", "location", "Portland, Oregon, United States")])])
+    phone = Entity("phone", "+354 555 1234")
+    r.entities[phone.key()] = (phone, 0, None)
+    assert "iceland" in str(resolve(r).people[0].why) or resolve(r).people[0].probability < 0.3
