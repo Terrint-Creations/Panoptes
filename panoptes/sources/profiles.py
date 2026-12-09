@@ -83,12 +83,12 @@ class PlatformIntelSource(Source):
     name = "platform-intel"
     kinds = ("username",)
     description = ("Reads profile data (real name, location, email, avatar, links) from Duolingo, Codewars, LeetCode, "
-                   "Codeforces, Lichess, Twitch, Docker Hub, Minecraft, Roblox, Bluesky, YouTube, Steam, npm, Gravatar, "
+                   "Codeforces, AtCoder, Lichess, Twitch, Docker Hub, Minecraft, Roblox, Bluesky, YouTube, Steam, npm, Gravatar, "
                    "GitHub GPG/SSH keys")
 
     async def search(self, entity: Entity, ctx: Context):
         u = entity.value
-        parsers = [self._pinterest, self._spotify, self._duolingo, self._codewars, self._leetcode, self._codeforces, self._lichess, self._twitch,
+        parsers = [self._pinterest, self._spotify, self._duolingo, self._codewars, self._leetcode, self._codeforces, self._atcoder, self._lichess, self._twitch,
                    self._dockerhub, self._minecraft, self._roblox, self._bluesky, self._youtube, self._steam, self._npm,
                    self._gravatar, self._github_keys]
 
@@ -230,6 +230,26 @@ class PlatformIntelSource(Source):
         o.field("organisation", x.get("organization"), conf=0.8)
         if x.get("titlePhoto") and "no-avatar" not in x["titlePhoto"]:
             o.avatar(x["titlePhoto"])
+        return o.items
+
+    async def _atcoder(self, u, e, ctx):
+        """AtCoder: programming contests. The profile table gives country, birth year, school or employer and rating."""
+        if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", u):
+            return []
+        r = await ctx.get(f"https://atcoder.jp/users/{u}", headers={"Accept-Language": "en"})
+        if r.status_code != 200 or "Birth Year" not in r.text and "Country/Region" not in r.text:
+            return []
+        rows = {re.sub(r"<[^>]+>|\s+", " ", k).strip(): re.sub(r"<[^>]+>|\s+", " ", v).strip()
+                for k, v in re.findall(r"<th[^>]*>(.*?)</th>\s*<td[^>]*>(.*?)</td>", r.text, re.S)}
+        o = _Out(self.name, e, "AtCoder", f"https://atcoder.jp/users/{u}")
+        o.account(rating=rows.get("Rating", "").split(" ")[0], rank=rows.get("Rank"))
+        o.location(rows.get("Country/Region"))
+        o.field("born", rows.get("Birth Year"), conf=0.8)
+        o.field("school / employer", rows.get("Affiliation"), conf=0.8)
+        for k, site in (("X(Twitter) ID", "x"), ("Codeforces ID", "codeforces"), ("TopCoder ID", "topcoder")):
+            h = rows.get(k, "").lstrip("@")
+            if h and h.lower() != u.lower() and re.fullmatch(r"[A-Za-z0-9_.\-]{2,30}", h):
+                o.field(f"linked {site} handle", h, cat="alias", conf=0.85, pivots=[Entity("username", h)])
         return o.items
 
     async def _lichess(self, u, e, ctx):
