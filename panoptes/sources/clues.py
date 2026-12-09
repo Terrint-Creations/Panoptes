@@ -71,6 +71,9 @@ class ClueSearchSource(Source):
                 if who:
                     named[who] = named.get(who, 0) + 1 + len(hits)
                     pivots.append(Entity("name", who))
+                    if ctx.report is not None:          # what the clue search saw beside this name, for the resolver
+                        seen = ctx.report.meta.setdefault("clue_hits", {}).setdefault(who, [])
+                        seen += [h for h in hits if h not in seen]
                 if handle and (who or hits):
                     pivots.append(Entity("username", handle))
                 conf = min(0.6, 0.3 + 0.1 * len(hits) + (0.1 if who else 0))
@@ -82,5 +85,5 @@ class ClueSearchSource(Source):
         # rest are listed for you to judge
         for i, (who, score) in enumerate(sorted(named.items(), key=lambda x: -x[1])[:8]):
             yield Finding(category="lead", title="Candidate from the clues", value=who,
-                          confidence=0.6 if i < 5 and score >= 2 else 0.4,
+                          confidence=0.6 if i < 5 else 0.4,
                           pivots=[Entity("name", who)], data={"score": score}, **base)
