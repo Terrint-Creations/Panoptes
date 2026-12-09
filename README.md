@@ -88,6 +88,8 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **Instagram** | Toutatis + Instaloader: profile, business contacts, post locations/mentions/tags; with a session, hidden contact fields + obfuscated recovery email/phone |
 | **TikTok, Telegram, Reddit** | Public profile parsing; Reddit (app keys) adds top communities and an activity-hour timezone |
 | **Email → accounts** | Holehe (121 modules) + Blackbird email checks; Gravatar, GitHub, PGP keyservers, public Google Calendar (GHunt-style) |
+| **Descriptions** | Type what you know in your own words; exact identifiers are searched, loose clues (first name, town, school, hobby, age, partial email) are searched together and every candidate is ranked against them |
+| **Competitions & hobbies** | FIDE chess ratings, World Cube Association, professional athletes (TheSportsDB), iNaturalist, plus searches by field: sport, competitions, school and research, hobbies, work |
 | **Phone** | PhoneInfoga + Moriarty: numbering-plan analysis, **Ignorant** (Instagram / Snapchat / Amazon registration), numverify, search leads |
 | **Breaches & leaks** | HIBP + XposedOrNot + LeakCheck + Hudson Rock infostealer logs + COMB (presence only, passwords never stored) |
 | **Reverse image search** | Yandex (URL or uploaded file - **local photos are sent to Yandex**; turn off with `--no-reverse-image`), Google Lens via SerpAPI, plus TinEye / Bing / PimEyes / FaceCheck.ID / Search4faces / Lenso links |
@@ -182,6 +184,8 @@ panoptes search johndoe                         # type auto-detected
 panoptes search jane@x.com -d 2 -o report.html
 panoptes search "40.6892, -74.0445"             # GEOINT for coordinates
 panoptes search "Acme Holdings Ltd"             # company
+panoptes search "Anna, climbs, around Bergen, born about 1992"   # a description: clues searched together, candidates ranked
+panoptes cases brief 3                          # who it most likely is, how sure, who else, what's missing
 panoptes search photo.jpg                       # metadata, GPS → GEOINT, faces, reverse search
 panoptes investigate                            # interactive full-investigation form
 panoptes investigate --name "Jane Doe" -u jdoe -e jane@x.com --company "Acme Ltd" --location "Oslo" -f photo.jpg

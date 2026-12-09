@@ -109,13 +109,17 @@
       <tr><td><code>1HGCM82633A004352</code></td><td>A vehicle (VIN): make, model, where it was built and recalls</td></tr>
       <tr><td>An MD5, SHA-1 or SHA-256 hash</td><td>A file hash: which known file it is, with a link to check it on VirusTotal</td></tr>
       <tr><td>A photo or document</td><td>A file: metadata, GPS, faces, text and reverse image search</td></tr>
+      <tr><td><code>Anna, climbs, around Bergen, born about 1992</code></td><td>A description: read into clues, searched together, and everyone found ranked against all of them</td></tr>
     </table>
+    <h3 id="describe">When you only know a little</h3>
+    <p>Type what you know in your own words: a first name, a town, a school or workplace, a job, hobbies, an age, a handle you half remember, or a partial email such as <code>j***@g***.com</code>. Panoptes searches any email, number, handle or full name in it as usual. The other clues are searched together ("Anna" Bergen climbing), and every person found is scored against all of them. You get a ranked list of candidates in the People tab, never one forced answer.</p>
     <p>Separate several targets with <code>;</code>. If Panoptes guesses the wrong type, pick it from the type box or use <code>all</code> to try every reading.</p>
     <p>Results stream in as each source finishes. A first quick pass shows the most likely accounts within seconds, then a thorough pass re-checks slow and blocked sites. Press <b>Stop</b> whenever you like: everything found so far is kept and summarised.</p>
 
     <h2 id="reading">Reading a case</h2>
     <h3>Overview</h3>
-    <p>An identity summary built from every finding: likely real name, aliases, emails, phones, locations, accounts and an exposure score, with the sources that back up each value. Below it are insights rated by severity, such as leaked passwords or a home address visible in a photo.</p>
+    <p>A case opens on a short <b>brief</b>: who it most likely is and how sure Panoptes is, how it knows, who else it could be, what is still missing, and the one question whose answer would settle the most.</p>
+    <p>Below it is an identity summary built from every finding: likely real name, aliases, emails, phones, locations, accounts and an exposure score, with the sources that back up each value. Below it are insights rated by severity, such as leaked passwords or a home address visible in a photo.</p>
     <h3>Details</h3>
     <p>Every finding with its evidence. The confidence column matters:</p>
     <ul>
@@ -124,6 +128,8 @@
       <li><b>Below 50%:</b> a lead or a guess. Panoptes lists it but doesn't follow it unless something else backs it up.</li>
     </ul>
     <p>Each finding also shows what <em>corroborated</em> it and what <em>conflicts</em> with it. A profile whose real name contradicts the confirmed one is flagged so you don't merge two different people.</p>
+    <h3>People</h3>
+    <p>Pages found for a search can belong to different people. The People tab groups them into candidates, shown as cards: probably the subject, could be the subject, and other people with this name or handle. Each card shows what its pages say (name, place, workplace, birth year), how many pages are tied together by evidence and how many only share the name, and why it is rated as it is. Two people are only treated as one when first name and surname both agree, or something harder such as an email ties them. Answer <b>This is them</b> or <b>Someone else</b> on any card and the whole case is re-weighed.</p>
     <h3>Breaches</h3>
     <p>What leaked, where, when, how the passwords were stored and how many accounts were hit. Every breach says how certain that is:</p>
     <ul>
