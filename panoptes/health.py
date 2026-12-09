@@ -1,0 +1,86 @@
+"""Source health: does each source still answer? Every source is asked once about a public test target of a kind it
+handles (a well-known open-source developer's handle, a public institution's email and phone, example.com), with a
+time limit, and the outcome is reported: working, nothing found, failed, slow, or not set up.
+
+Sites change their pages and APIs all the time; this shows which sources need attention before a real search runs
+into them. Nothing about the user is sent anywhere."""
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+
+from panoptes.models import Entity
+
+# public test targets: people and bodies who publish these themselves
+PROBES = {
+    "username": "torvalds", "email": "press@nasa.gov", "phone": "+1 202 456 1111", "name": "Linus Torvalds",
+    "domain": "example.com", "ip": "1.1.1.1", "company": "Mozilla Corporation", "location": "Reykjavik, Iceland",
+    "crypto": "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "cve": "CVE-2021-44228", "asn": "AS13335",
+    "vin": "1HGCM82633A004352", "hash": "44d88612fea8a8f36de82e1278abb02f",
+    "clues": "Linus, Linux kernel developer, from Helsinki, Finland, born 1969",
+}
+# sources that check thousands of sites: too heavy for a quick health check, run with --all
+HEAVY = {"accounts", "walled-accounts", "registrations", "site-discovery", "alt-accounts", "darkweb-search",
+         "darkweb-index", "social-analyzer"}
+
+
+@dataclass
+class Health:
+    source: str
+    kind: str
+    status: str            # working | empty | failed | slow | not set up | skipped
+    findings: int = 0
+    seconds: float = 0.0
+    note: str = ""
+
+
+async def check(names: set[str] | None = None, everything: bool = False, limit: float = 45.0,
+                parallel: int = 6, progress=None) -> list[Health]:
+    from panoptes.config import Config
+    from panoptes.engine import Events, make_client
+    from panoptes.sources import SOURCES
+    from panoptes.sources.base import Context, SearchOptions
+    cfg = Config.load()
+    opts = SearchOptions(depth=0, scope="quick", verify=False)
+    out: list[Health] = []
+    gate = asyncio.Semaphore(parallel)
+
+    async def one(s, ctx) -> Health:
+        kind = next((k for k in s.kinds if k in PROBES), None)
+        if kind is None:
+            return Health(s.name, ",".join(s.kinds), "skipped", note="no public test target for this kind")
+        ok, why = s.available(cfg)
+        if not ok:
+            return Health(s.name, kind, "not set up", note=why)
+        if s.name in HEAVY and not everything:
+            return Health(s.name, kind, "skipped", note="checks thousands of sites: run with --all")
+        async with gate:
+            t0, n = time.monotonic(), 0
+            try:
+                async def run():
+                    nonlocal n
+                    async for _ in s.search(Entity(kind, PROBES[kind]), ctx):
+                        n += 1
+                await asyncio.wait_for(run(), limit)
+                h = Health(s.name, kind, "working" if n else "empty", n,
+                           note="" if n or s.stage == "primary" else
+                           "works on what other sources found, so a test on its own may find nothing")
+            except asyncio.TimeoutError:
+                h = Health(s.name, kind, "slow" if n else "failed", n, note=f"no answer within {int(limit)}s")
+            except Exception as exc:          # a broken source is exactly what this reports
+                h = Health(s.name, kind, "failed", n, note=f"{type(exc).__name__}: {str(exc)[:120]}")
+            h.seconds = round(time.monotonic() - t0, 1)
+        if progress:
+            progress(h)
+        return h
+
+    async with make_client(cfg, opts) as client:
+        from panoptes.knowledge import Knowledge
+        from panoptes.models import Report
+        ctx = Context(client, cfg, opts, Events())
+        ctx.report, ctx.knowledge = Report(targets=[]), Knowledge()      # as in a real search, minus the history
+        chosen = [s for s in SOURCES if names is None or s.name in names]
+        out = await asyncio.gather(*(one(s, ctx) for s in chosen))
+    order = {"failed": 0, "slow": 1, "empty": 2, "not set up": 3, "working": 4, "skipped": 5}
+    return sorted(out, key=lambda h: (order.get(h.status, 9), h.source))
