@@ -192,24 +192,26 @@
       <div class="dl">
         <div>
           <h3>Windows</h3>
-          <p class="req">Windows 10 or 11 · 64-bit · nothing else to install</p>
+          <p class="req">Windows 10 or 11 · x64 or ARM · nothing else to install</p>
           <ol>
-            <li>Unzip the download into a folder you'll keep, like Documents.</li>
-            <li>Open <code>Panoptes.exe</code> for the desktop app, or run <code>panoptes-cli.exe</code> in a terminal.</li>
-            <li>Optional: run <code>Add shortcuts.cmd</code> to put Panoptes on your Desktop and in the Start Menu.</li>
+            <li>Open the downloaded installer. It installs for you only, so no administrator password is needed.</li>
+            <li>Start Panoptes from the Start Menu or the Desktop.</li>
+            <li>For the terminal, tick <em>panoptes-cli</em> during setup, then run <code>panoptes-cli</code> anywhere.</li>
           </ol>
           <p class="note" style="margin:0 0 22px">Panoptes is new and unsigned, so Windows may say it protected your PC the first time. Choose <em>More info</em>, then <em>Run anyway</em>. Every download is virus-scanned before it is published, and its SHA-256 checksum is listed in <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>.</p>
-          <a class="btn solid" href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-windows-x64.zip">Download for Windows <small>.zip</small></a>
+          <a class="btn solid" data-arch-dl="windows" href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-Setup-windows-x64.exe">Download for Windows <small>.exe</small></a>
+          <a class="btn" data-arch-alt="windows" href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-Setup-windows-arm64.exe">Windows on ARM <small>.exe</small></a>
         </div>
         <div>
           <h3>Linux</h3>
-          <p class="req">x86-64 · most distros from 2018 on · nothing else to install</p>
+          <p class="req">x86-64 or ARM64 · most distros from 2018 on · nothing else to install</p>
           <ol>
-            <li>Unpack it: <code>tar xzf Panoptes-linux-x64.tar.gz</code></li>
-            <li>Start <code>./panoptes/panoptes-gui</code> for the desktop app, or <code>./panoptes/panoptes</code> in a terminal.</li>
-            <li>Optional: run <code>./panoptes/install.sh</code> to add it to your app menu and your PATH.</li>
+            <li>Allow the file to run: right-click it, then <em>Properties › Allow executing</em>, or <code>chmod +x Panoptes-linux-*.AppImage</code>.</li>
+            <li>Double-click it for the desktop app, or run it in a terminal: <code>./Panoptes-linux-x64.AppImage search jdoe42</code>.</li>
+            <li>Optional: run it once with <code>--install</code> to add it to your app menu and put <code>panoptes</code> on your PATH.</li>
           </ol>
-          <a class="btn solid" href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-linux-x64.tar.gz">Download for Linux <small>.tar.gz</small></a>
+          <a class="btn solid" data-arch-dl="linux" href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-linux-x64.AppImage">Download for Linux <small>.AppImage</small></a>
+          <a class="btn" data-arch-alt="linux" href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-linux-arm64.AppImage">Linux on ARM <small>.AppImage</small></a>
         </div>
         <div>
           <h3>macOS</h3>
@@ -224,7 +226,7 @@
         </div>
       </div>
       <div class="dl-more">
-        <span>These are the ready-to-run apps with the desktop app and the terminal tool. Want the project files instead? <a href="https://github.com/Terrint-Creations/Panoptes">Get the source on GitHub</a>.</span>
+        <span>These are the ready-to-run apps with the desktop app and the terminal tool. Prefer a plain folder? Every release also has <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest">.zip and .tar.gz versions</a>. Want the project files instead? <a href="https://github.com/Terrint-Creations/Panoptes">Get the source on GitHub</a>.</span>
       </div>
       <div class="dl-more">
         <a href="https://github.com/Terrint-Creations/Panoptes/releases">All releases</a>
