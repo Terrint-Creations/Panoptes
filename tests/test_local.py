@@ -71,3 +71,22 @@ def test_websocket_frames_roundtrip():
         return await _WebSocket(reader, sink).recv()
 
     assert asyncio.run(run()) == '{"id": 1, "method": "Page.navigate"}' * 200
+
+
+def test_engines_learn_their_patience_and_remember_it(tmp_path, monkeypatch):
+    from panoptes import config, search
+    monkeypatch.setattr(config, "CACHE_DIR", tmp_path)
+    for name in ("_recent", "_limit", "_breaker", "_strikes"):
+        monkeypatch.setattr(search, name, {})
+    monkeypatch.setattr(search, "_health_loaded", True)
+    for _ in range(10):
+        search._asked("browser:x")
+    search._breaker["browser:x"] = 9e12
+    search._learn_block("browser:x")                     # a captcha after 10 queries in a quarter-hour
+    assert search._limit["browser:x"] == 7 and search._full("browser:x")
+    assert not search._full("browser:y")                 # an engine that never refused has no limit
+    monkeypatch.setattr(search, "_limit", {})
+    monkeypatch.setattr(search, "_breaker", {})
+    monkeypatch.setattr(search, "_health_loaded", False)
+    search._health_load()                                # a restart remembers both
+    assert search._limit["browser:x"] == 7 and search._breaker["browser:x"] == 9e12

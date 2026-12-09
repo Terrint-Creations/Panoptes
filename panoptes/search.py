@@ -211,6 +211,75 @@ def _parse_rss(text: str) -> list[dict]:
 
 
 _bnext: dict[str, float] = {}     # browser engine -> monotonic time it may take its next query
+WINDOW = 900.0                     # an engine's patience is counted over 15 minutes
+_recent: dict[str, list[float]] = {}   # engine -> when it was last asked (wall clock), within WINDOW
+_limit: dict[str, int] = {}        # engine -> queries per WINDOW it has taken without a captcha (learned)
+_health_loaded = False
+
+
+def _health_file():
+    from panoptes.config import CACHE_DIR
+    return CACHE_DIR / "search-health.json"
+
+
+def _health_load() -> None:
+    """What the engines taught earlier runs: who is resting, who asks for captchas, and how many queries each takes
+    in a quarter of an hour. A restart shouldn't send the next query straight to the engine that just refused."""
+    global _health_loaded
+    if _health_loaded:
+        return
+    _health_loaded = True
+    import json
+    try:
+        d = json.loads(_health_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    now, age = time.time(), time.time() - float(d.get("saved", 0))
+    for k, t in (d.get("breaker") or {}).items():
+        if float(t) > now:
+            _breaker[k] = max(_breaker.get(k, 0), float(t))
+    calm = int(age // (6 * 3600))                       # strikes fade: one every six hours
+    for k, n in (d.get("strikes") or {}).items():
+        if int(n) - calm > 0:
+            _strikes[k] = max(_strikes.get(k, 0), int(n) - calm)
+    if age < 7 * 24 * 3600:
+        for k, n in (d.get("limit") or {}).items():
+            _limit.setdefault(k, int(n))
+
+
+def _health_save() -> None:
+    import json
+    try:
+        f = _health_file()
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({"saved": time.time(), "breaker": {k: v for k, v in _breaker.items() if v > time.time()},
+                                 "strikes": {k: v for k, v in _strikes.items() if v}, "limit": _limit}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _asked(name: str) -> int:
+    """How many queries the engine took in the last WINDOW, counting this one."""
+    now = time.time()
+    _recent[name] = [t for t in _recent.get(name, []) if now - t < WINDOW] + [now]
+    return len(_recent[name])
+
+
+def _full(name: str) -> bool:
+    """Has the engine had as many queries lately as it took before it last asked for a captcha?"""
+    now = time.time()
+    return name in _limit and len([t for t in _recent.get(name, []) if now - t < WINDOW]) >= _limit[name]
+
+
+def _learn_block(name: str) -> None:
+    n = len(_recent.get(name, []))
+    _limit[name] = max(3, int(n * 0.7)) if n else max(3, _limit.get(name, 12) // 2)
+    _health_save()
+
+
+def _learn_success(name: str) -> None:
+    if name in _limit and len(_recent.get(name, [])) >= _limit[name] - 1:
+        _limit[name] += 1                                 # it took a full quarter-hour without trouble: trust it more
 _chrome: dict[str, set[str]] = {}   # browser engine -> links its pages always carry (footer, apps, blog...)
 
 
@@ -244,7 +313,9 @@ async def _browser(ctx, query: str) -> list[dict] | None:
     tried: set[str] = set()
     while True:
         now = time.monotonic()
-        healthy = [e for e in BROWSER_ENGINES if _breaker.get("browser:" + e[0], 0) <= time.time() and e[0] not in tried]
+        _health_load()
+        healthy = [e for e in BROWSER_ENGINES if _breaker.get("browser:" + e[0], 0) <= time.time() and e[0] not in tried
+                   and not _full("browser:" + e[0])]
         if not healthy:
             return None
         # the engine free soonest (ties: the preferred order) - queries fan out across engines in parallel
@@ -268,6 +339,7 @@ async def _browser(ctx, query: str) -> list[dict] | None:
         _bnext[name] = max(now, _bnext.get(name, 0)) + spacing * random.uniform(0.85, 1.6)   # human-ish rhythm
         if wait > 0:
             await _patient_sleep(ctx, wait)
+        _asked("browser:" + name)
         got = await b._visit(url.format(q=quote_plus(query)), 0.4, 20, RESULTS_READY,
                              "(document.body ? document.body.innerText : '').slice(0, 4000)")
         ctx.touch()
@@ -309,6 +381,7 @@ async def _browser(ctx, query: str) -> list[dict] | None:
             _strikes[name] = _strikes.get(name, 0) + 1
             # browser captchas are rate-based: 5 minutes the first time, then 15, then 45
             _breaker["browser:" + name] = time.time() + (REST / 3) * 3 ** min(_strikes[name] - 1, 2)
+            _learn_block("browser:" + name)
             if "browser:" + name not in st["blocked"]:
                 st["blocked"].append("browser:" + name)
                 rest = int((REST / 180) * 3 ** min(_strikes[name] - 1, 2))
@@ -322,6 +395,8 @@ async def _browser(ctx, query: str) -> list[dict] | None:
             st["local"] = True
             if _strikes.get(name):
                 _strikes[name] = max(0, _strikes[name] - 1)      # good answers calm the pacing back down
+                _health_save()
+            _learn_success("browser:" + name)
             return found
         return []                       # the engine answered: there simply are no results
 
@@ -412,8 +487,9 @@ async def _search(ctx, query: str, cache: dict, ckey: str) -> list[dict]:
         cache[ckey] = results
         return results
     results: list[dict] = []
+    _health_load()
     for name, fn in KEYLESS:
-        if _breaker.get(name, 0) > time.time():
+        if _breaker.get(name, 0) > time.time() or _full(name):
             continue
         lock = ctx.lock(f"search-{name}")
         while True:                       # queueing behind other searches isn't idleness
@@ -426,6 +502,7 @@ async def _search(ctx, query: str, cache: dict, ckey: str) -> list[dict]:
             wait = SPACING.get(name, 2.0) - (time.monotonic() - _last.get(name, 0))
             if wait > 0:
                 await asyncio.sleep(wait)
+            _asked(name)
             try:
                 r, host = await fn(ctx, query)
             except httpx.HTTPError:
@@ -439,12 +516,14 @@ async def _search(ctx, query: str, cache: dict, ckey: str) -> list[dict]:
         blocked = r.status_code in (202, 403, 429, 503) or (not found and BLOCK_WORDS.search(text[:20000] or ""))
         if blocked:
             _breaker[name] = time.time() + REST
+            _learn_block(name)
             if name not in st["blocked"]:
                 st["blocked"].append(name)
                 ctx.log(f"search: {name} is blocking automated queries - resting it for {int(REST / 60)} minutes",
                         "warning")
             continue
         if found:
+            _learn_success(name)
             results = found
             for x in results:
                 x["engine"] = name
