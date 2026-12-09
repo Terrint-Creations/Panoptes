@@ -37,7 +37,8 @@ class PursuitsSource(_Named):
         return out
 
     async def _on_fide(self, e: Entity, ctx) -> list[Finding]:
-        parts = e.value.split()
+        from panoptes.sources.works import _fold
+        parts = _fold(e.value).split()            # FIDE writes names without accents: 'Gretarsson, Hjorvar'
         if len(parts) < 2:
             return []
         q = f"{parts[-1]}, {parts[0]}"
