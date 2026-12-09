@@ -108,6 +108,9 @@ def valid_vin(v: str) -> bool:
 
 def detect_kind(value: str) -> str:
     v = value.strip().strip('"')
+    from panoptes.morsel import is_morsel
+    if is_morsel(v) and not os.path.isfile(v):
+        return "clues"
     if os.path.isfile(v) and ("/" in v or "\\" in v or v.lower().endswith(FILE_EXTS)):
         return "file"
     if ONION_RE.match(v):
@@ -196,6 +199,9 @@ CLEAN = {"cve": str.upper, "vin": str.upper, "hash": str.lower,
 
 def parse_target(value: str, kind: str | None = None) -> Entity:
     """Turn raw user input into an Entity, auto-detecting the kind if not given."""
+    from panoptes.morsel import is_morsel
+    if kind == "clues" or (kind in (None, "auto") and is_morsel(value)):
+        return Entity("clues", " ".join(value.split()))       # a description: read as clues, not cleaned as an ID
     v = clean_input(value)
     if not kind or kind == "auto" or kind == "email":
         broken = _broken_email(v)
@@ -238,6 +244,9 @@ def normalize_domain(value: str) -> str:
 
 def parse_all(value: str) -> list[Entity]:
     """Target type 'all': every plausible reading of the input (a handle, a person's name, the detected type…)."""
+    from panoptes.morsel import expand, is_morsel
+    if is_morsel(value):
+        return expand([Entity("clues", " ".join(value.split()))])
     v = clean_input(value)
     broken = _broken_email(v)
     if broken:

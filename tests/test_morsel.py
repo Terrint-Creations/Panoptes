@@ -1,0 +1,50 @@
+"""Morsels: a description read into clues, searched together, and every candidate scored against all of them."""
+from panoptes.detect import parse_all, parse_target
+from panoptes.identity import resolve
+from panoptes.models import Entity, Finding, Report
+from panoptes.morsel import expand, handle_guesses, is_morsel, masked_match, queries, read
+
+
+def test_a_description_is_read_into_clues():
+    c = read("Anna, climbs, around Bergen, went to NTNU, maybe annak_92, born about 1992", year=2026)
+    assert c.first == ["Anna"] and c.places == ["Bergen"] and c.schools == ["NTNU"] and c.handles == ["annak_92"]
+    assert "climbing" in c.hobbies and c.born == (1990, 1994)
+    assert ('Clues: name + hobby', '"Anna" climbing "Bergen"') in queries(c) and "anna1992" in handle_guesses(c)
+    c = read("Jonas Weber works at Northwind in Leeds, plays chess, email j***@g***.com, phone +44 20 7946 0958")
+    assert c.names == ["Jonas Weber"] and c.work == ["Northwind"] and c.places == ["Leeds"]
+    assert c.masked == ["j***@g***.com"] and c.phones and "chess" in c.hobbies
+    assert {e.kind for e in c.entities()} == {"name", "phone"}
+
+
+def test_names_and_companies_are_not_descriptions():
+    for v in ("Jane Mary Doe", "Bank of America", "jane@example.com", "https://x.com/jdoe", "Peter Novak"):
+        assert not is_morsel(v) and parse_target(v).kind != "clues"
+    v = "she is a nurse in Porto, about 30, handle clara.runs"
+    assert parse_target(v).kind == "clues"
+    assert {str(e) for e in parse_all(v)} >= {"username:clara.runs"} and parse_all(v)[0].kind == "clues"
+    assert [e.kind for e in expand([Entity("clues", "maybe jdoe_77 from Oslo")])] == ["clues", "username"]
+
+
+def test_partial_emails():
+    assert masked_match("j***@g***.com", "jane@gmail.com") and not masked_match("j***@g***.com", "jane@yahoo.com")
+
+
+def test_candidates_are_ranked_against_every_clue():
+    clues = Entity("clues", "Anna, around Bergen, born about 1992")
+    r = Report(targets=[clues])
+    r.entities[clues.key()] = (clues, 0, None)
+    r.meta["clues"] = read(clues.value, year=2026).to_dict()
+    people = {"a": [("profile", "name", "Anna Kvalheim"), ("location", "location", "Bergen, Norway"),
+                    ("profile", "born", "1992")],
+              "b": [("profile", "name", "Anna Berg"), ("location", "location", "Lisbon, Portugal")],
+              "c": [("profile", "name", "Maria Holm"), ("location", "location", "Bergen")]}
+    for site, facts in people.items():
+        h = Entity("name", facts[0][2])
+        r.entities[h.key()] = (h, 1, "clues → Candidate from the clues")
+        url = f"https://{site}.example/{site}"
+        r.add(Finding("account", site, url, "accounts", h, 0.9, url))
+        for cat, title, value in facts:
+            r.add(Finding(cat, f"{site} {title}", value, "platform-intel", h, 0.9, url))
+    order = [p.label for p in resolve(r).people]
+    assert order[0] == "Anna Kvalheim" and order.index("Anna Berg") < order.index("Maria Holm")
+    assert len(order) == 3                                       # nobody is dropped: all are ranked

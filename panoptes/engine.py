@@ -702,7 +702,8 @@ class Engine:
                 elif p.kind != "name" or f.confidence >= 0.9 or f.data.get("corroborated_by"):
                     settled.add(p.key())
                 if p.kind == "name" and f.confidence < 0.9 and not f.data.get("corroborated_by"):
-                    if f.confidence < 0.75 or min_conf is not None:
+                    # a candidate a description points to is followed as an unverified lead: that is the search
+                    if (f.confidence < 0.75 and not (f.source == "clue-search" and f.confidence >= 0.6))                             or min_conf is not None:
                         continue
                     unsettled.add(p.key())  # one page's word for it: searched, but as an unverified lead
                 prev = candidates.get(p.key())

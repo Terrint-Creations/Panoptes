@@ -1140,6 +1140,8 @@ class MainWindow(QMainWindow):
             from panoptes.detect import parse_all
             kind = self.kind.currentText()
             targets = [e for t in raw for e in (parse_all(t) if kind == "all" else [parse_target(t, kind)])]
+            from panoptes.morsel import expand
+            targets = expand(targets)          # a description's exact identifiers are searched as typed
         except ValueError as exc:
             fix = self._input_problem(exc)
             if fix:
