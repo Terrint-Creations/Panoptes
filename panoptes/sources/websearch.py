@@ -60,6 +60,46 @@ def _mentions(text: str, term: str) -> bool:
     return term.lower() in t
 
 
+def _central(entity: Entity, ctx: Context) -> bool:
+    """Worth a round of field searches: something you searched for, or a lead already tied to the subject. Every
+    query costs engine patience, and namesakes' hobbies are nobody's business here."""
+    if ctx.report is None:
+        return True
+    depth = next((d for e, d, _ in list(ctx.report.entities.values()) if e.key() == entity.key()), 0)
+    return depth == 0 or ctx.report.meta.get("trust", {}).get(str(entity), 0) >= 0.8
+
+
+def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
+    """Where a person's pursuits show up, one short query per field (engines mangle long OR-lists): sport and results,
+    competitions, school and research, hobbies, work, and the people around them."""
+    if kind == "name":
+        return [("Sports & results", f'{q} (results OR ranking OR "personal best" OR tournament OR league OR roster)'),
+                ("Sports sites", f'{q} (site:worldathletics.org OR site:transfermarkt.com OR site:eliteprospects.com '
+                                 f'OR site:procyclingstats.com OR site:parkrun.com OR site:strava.com)'),
+                ("Competitions", f'{q} (site:chess-results.com OR site:ratings.fide.com OR site:worldcubeassociation.org '
+                                 f'OR site:kaggle.com OR site:devpost.com OR olympiad OR hackathon)'),
+                ("School & research", f'{q} (site:researchgate.net OR site:academia.edu OR site:orcid.org OR '
+                                      f'site:scholar.google.com OR thesis OR dissertation)'),
+                ("Hobbies", f'{q} (site:goodreads.com OR site:letterboxd.com OR site:inaturalist.org OR '
+                            f'site:boardgamegeek.com OR site:flickr.com OR site:deviantart.com)'),
+                ("Work", f'{q} (site:linkedin.com/in OR site:xing.com OR site:theorg.com OR site:crunchbase.com OR '
+                         f'staff OR employee OR team)'),
+                ("People around them", f'{q} (obituary OR wedding OR "son of" OR "daughter of" OR married OR '
+                                       f'members OR committee OR board)')]
+    if kind == "username":
+        return [("Competition profile", f'{q} (site:codeforces.com OR site:atcoder.jp OR site:kaggle.com OR '
+                                        f'site:leetcode.com OR site:lichess.org OR site:chess.com OR site:speedrun.com)'),
+                ("Hobby profile", f'{q} (site:goodreads.com OR site:letterboxd.com OR site:myanimelist.net OR '
+                                  f'site:discogs.com OR site:last.fm OR site:boardgamegeek.com OR site:strava.com)'),
+                ("Sports / results mention", f'{q} (results OR ranking OR tournament OR league OR team)')]
+    if kind == "email":
+        return [("Lists, rosters & results", f'{q} (members OR participants OR results OR roster OR committee OR '
+                                             f'attendees)'),
+                ("School & research", f'{q} (site:researchgate.net OR site:academia.edu OR site:orcid.org OR '
+                                      f'filetype:pdf)')]
+    return []
+
+
 LEGAL_SUFFIXES = ["ehf", "hf", "Ltd", "Inc", "LLC", "GmbH", "AB", "AS", "ApS", "Oy", "BV", "SARL", "SRL", "Pty"]
 # The company forms people in each country actually use - one short query each beats one long OR-query, which
 # search engines quietly mangle.
@@ -167,6 +207,13 @@ class WebSearchSource(Source):
                                         f'"@icloud.com" OR phone OR contact)'),
                     ("Gaming / community", f'{q} (site:steamcommunity.com OR site:discord.com OR site:twitch.tv OR '
                                            f'site:reddit.com OR site:fandom.com)')]
+            out += FIELD_QUERIES(q, "name") if _central(entity, ctx) else []
+        if entity.kind in ("username", "email") and _central(entity, ctx):
+            out += FIELD_QUERIES(q, entity.kind)
+        elif entity.kind == "phone":
+            from panoptes.phones import writings
+            forms = " OR ".join(f'"{w}"' for w in writings(v, ctx.knowledge.country_code() if ctx.knowledge else None)[:3])
+            out += [("Clubs, teams & listings", f'({forms}) (club OR team OR coach OR association OR listing OR contact)')]
         return out
 
     async def search(self, entity: Entity, ctx: Context):
