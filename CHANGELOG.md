@@ -29,6 +29,9 @@
 - **Fewer captchas.** Each search engine learns how many queries it takes in a quarter of an hour before asking for a
   captcha, and Panoptes keeps below that, spreading the rest across other engines. What the engines taught is kept
   between runs, so a restart doesn't go straight back to an engine that just refused.
+- `panoptes benchmark --vague` measures descriptions on invented people (six people per first name): with a first name
+  and one clue the subject is among the top three candidates 73% of the time, with two 92%, with three 100%.
+  `--lookalike` makes the strangers share the subject's first name or surname.
 - **Source health check.** `panoptes sources --check` asks every source about a public test target and lists which
   work, find nothing, are slow or fail, problems first.
 - AtCoder profiles: country, birth year, school or employer, rating and linked handles.

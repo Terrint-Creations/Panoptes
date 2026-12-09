@@ -521,6 +521,11 @@ def resolve(report: Report) -> Resolution:
     for g in res.people:
         lo, why = compare(g.facts, given, handles, made)
         own_handle = any(p.target.key() in roots for p in g.pages)
+        hits = sorted({h for p in g.pages if p.target.kind == "name"
+                       for h in report.meta.get("clue_hits", {}).get(p.target.value, [])})
+        if hits:      # a search of your clues found this name beside them (a snippet, not their page: worth less)
+            lo += 0.6 * len(hits)
+            why.append(f"found beside your clues ({', '.join(hits)})")
         lo += 1.2 * math.log(max(1, g.tied))
         if g.tied > 1:
             why.append(f"{g.tied} pages agree")

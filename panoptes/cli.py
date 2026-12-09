@@ -961,11 +961,23 @@ def calibration(as_json: bool = typer.Option(False, "--json")):
 def benchmark(worlds: int = typer.Option(100, "--worlds", "-n", min=1), seed: int = typer.Option(1, "--seed"),
               hard: bool = typer.Option(False, "--hard", help="Contested handles, terse pages, people who moved"),
               answers: int = typer.Option(0, "--answers", help="How many 'Is this them?' questions get answered"),
+              lookalike: bool = typer.Option(False, "--lookalike", help="Strangers share the first name or surname"),
+              vague: bool = typer.Option(False, "--vague", help="Descriptions instead of identifiers: is the subject "
+                                                                 "among the top candidates?"),
               as_json: bool = typer.Option(False, "--json")):
     """Test the reasoning on invented people with known answers (offline; for comparing versions)."""
     import json
-    from panoptes.benchmark import run
-    res = run(worlds, seed, hard, answers)
+    from panoptes.benchmark import run, run_vague
+    if vague:
+        rows = {k: run_vague(worlds, seed, k) for k in (1, 2, 3)}
+        if as_json:
+            print(json.dumps({k: {"worlds": n, "top3": t3, "top1": t1} for k, (n, t3, t1) in rows.items()}))
+            return
+        for k, (n, t3, t1) in rows.items():
+            console.print(f"First name + {k} clue(s): subject in the top 3 in {t3 / n:.0%}, first in {t1 / n:.0%} "
+                          f"({n} invented descriptions, six people of that first name each)")
+        return
+    res = run(worlds, seed, hard, answers, lookalike)
     d = res.to_dict()
     if as_json:
         print(json.dumps(d, indent=2))

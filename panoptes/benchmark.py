@@ -252,3 +252,66 @@ def run(worlds: int = 200, seed: int = 1, hard: bool = False, answers: int = 0, 
         return asyncio.run(_run(worlds, seed, hard, answers, lookalike))
     finally:
         _random.setstate(state)
+
+
+# ----------------------------------------------------------------------------- vague descriptions (Morsels)
+
+async def _run_vague(worlds: int, seed: int, clues: int = 3) -> tuple[int, int, int]:
+    """A description with a first name and `clues` of: town, workplace, birth year, hobby. Six people share the first
+    name; a search of the clues finds all of them (as engines do), and each one's page says what it says. How often
+    is the subject among the top three candidates, and top one? Returns (worlds, in top 3, top 1)."""
+    from panoptes.config import Config
+    from panoptes.engine import Engine
+    from panoptes.identity import resolve
+    from panoptes.sources import clues as clue_mod
+    from panoptes.sources.base import SearchOptions, Source
+    hobbies = ["climbing", "chess", "running", "photography", "tennis", "cycling"]
+    top3 = top1 = 0
+    for i in range(worlds):
+        r = random.Random(seed * 10_000 + i)
+        first = r.choice(FIRST)
+        lasts = r.sample(LAST, 6)
+        people = [{"name": f"{first} {last}", "city": r.choice(CITIES), "firm": r.choice(FIRMS),
+                   "born": r.randint(1970, 2004), "hobby": r.choice(hobbies)} for last in lasts]
+        me = people[0]
+        kinds = r.sample(["city", "firm", "born", "hobby"], clues)
+        said = {"city": f"lives in {me['city']}", "firm": f"works at {me['firm']}", "born": f"born {me['born']}",
+                "hobby": f"likes {me['hobby']}"}
+        text = ", ".join([first] + [said[k] for k in kinds])
+        order = people[:]
+        r.shuffle(order)
+
+        async def fake_search(ctx, query, order=order):
+            return [{"title": f"{p['name']} - {p['city']} | Profile", "url": f"https://profiles.example/{p['name'].replace(' ', '-').lower()}",
+                     "snippet": f"{p['name']} · {p['city']} · {p['hobby']}", "engine": "test"} for p in order]
+
+        class Pages(Source):
+            name, kinds = "pages", ("name",)
+
+            async def search(self, entity, ctx, people=people, rnd=r):
+                p = next((x for x in people if x["name"] == entity.value), None)
+                if p is None:
+                    return
+                url = f"https://social.example/{p['name'].replace(' ', '').lower()}"
+                yield Finding("account", "Social", url, self.name, entity, 0.9, url, data={"display_name": p["name"]})
+                for cat, title, value in (("location", "Social location", p["city"]), ("profile", "Social employer", p["firm"]),
+                                          ("profile", "Social born", str(p["born"]))):
+                    if rnd.random() < 0.7:                # pages don't say everything
+                        yield Finding(cat, title, value, self.name, entity, 0.85, url)
+
+        import panoptes.sources.websearch as ws
+        saved = ws.web_search
+        ws.web_search = fake_search
+        try:
+            report = await Engine(Config({}), SearchOptions(depth=1),
+                                  sources=[clue_mod.ClueSearchSource(), Pages()]).run([Entity("clues", text)])
+        finally:
+            ws.web_search = saved
+        ranked = [p.label for p in resolve(report).people if p.label]
+        top3 += me["name"] in ranked[:3]
+        top1 += bool(ranked) and ranked[0] == me["name"]
+    return worlds, top3, top1
+
+
+def run_vague(worlds: int = 100, seed: int = 1, clues: int = 3) -> tuple[int, int, int]:
+    return asyncio.run(_run_vague(worlds, seed, clues))

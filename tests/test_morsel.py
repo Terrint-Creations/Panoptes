@@ -55,3 +55,9 @@ def test_descriptions_in_other_languages():
     assert c.places == ["Reykjavík"] and c.work == ["Marel"] and c.born == (1988, 1992) and "handball" in c.hobbies
     c = read("Lars, bor i Bergen, studerer ved NTNU, født 1995, klatring", year=2026)
     assert c.places == ["Bergen"] and c.schools == ["NTNU"] and c.born == (1995, 1995) and "climbing" in c.hobbies
+
+
+def test_vague_benchmark_floor():
+    from panoptes.benchmark import run_vague
+    n, top3, top1 = run_vague(20, seed=41, clues=2)
+    assert top3 / n >= 0.75 and top1 / n >= 0.5
