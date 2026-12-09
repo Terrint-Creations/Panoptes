@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+- **Tell me what you know.** Type a description instead of an identifier: "Anna, climbs, around Bergen, went to NTNU,
+  maybe annak_92, born about 1992". Panoptes reads it into clues. Emails, numbers, handles, links and full names in it
+  are searched as usual. The loose clues (first name, town, school or workplace, job, hobbies, age, a half-remembered
+  `j***@g***.com`) are searched together, and everyone found is scored against all of them. What comes back is a ranked
+  list of candidates, never one forced answer. In the app, type it in the search box; on the command line, `panoptes search
+  "..."` or the guided form's new last question.
+- **Cases open on the answer.** A brief at the top of the Overview, of exported reports and of command-line results
+  says who it most likely is and how sure, how we know, who else it could be, what is still missing, and the question
+  whose answer settles the most. `panoptes cases brief` prints it for a saved case.
+- **Candidate board.** The People tab shows each candidate as a card, grouped into probably the subject, could be the
+  subject, and other people with this name or handle. Every page and every reason is still shown.
+- **Fewer wrong people.** Two names now have to agree on both the first name and the surname: sharing only "Gunnar" or
+  only a surname no longer joins two people, and different middle names ("Birkir Örn" / "Birkir Ingi") keep them apart.
+  Pages found by searching a handle made from the name itself ("janedoe", and especially "jdoe") prove little, so a
+  pile of them no longer adds up to a confident match. Pages that only share a name are listed with the person, marked
+  as possibly someone else. A shared country counts for little, and "university" or "Ltd" in two workplaces counts for
+  nothing. A phone number you give tells Panoptes which country to expect.
+- **Phone numbers are phone numbers.** Product codes, order and invoice numbers, barcodes, ISBNs, dates, prices and
+  IDs in links are no longer read as phone numbers. A search for a number only counts pages showing it on its own. A
+  number without a country code is placed in a country where it exists, never assumed to be American.
+- **Looks in more places.** By name: FIDE chess ratings, World Cube Association competitors, professional athletes
+  (TheSportsDB) and iNaturalist observers, each with its country and birth year where shown. Searches by field
+  (sport and results, competitions, school and research, hobbies, work, people around them) for names, handles, emails
+  and numbers you searched for or that are tied to the subject.
+- **Fewer captchas.** Each search engine learns how many queries it takes in a quarter of an hour before asking for a
+  captcha, and Panoptes keeps below that, spreading the rest across other engines. What the engines taught is kept
+  between runs, so a restart doesn't go straight back to an engine that just refused.
+- Guessed handles from a name now start with the telling ones (full name, middle names) and leave initials for last.
+
 - **Downloads that run straight away.** Windows gets a proper installer (`Panoptes-Setup-windows-*.exe`): it installs
   for your account without an administrator prompt, adds Start Menu and Desktop shortcuts, can put `panoptes-cli` on
   your PATH, and uninstalls from Settings > Apps. Linux gets a single-file AppImage (`Panoptes-linux-*.AppImage`):
