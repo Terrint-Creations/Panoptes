@@ -231,10 +231,10 @@ def place_relation(a: str, b: str) -> float | None:
         return AGREE["place"]
     if ca and cb:
         if ca != cb:
-            return DIFFER["place"]
-        return 0.3 if not (ta and tb) else -0.2                         # same country; different towns in it
+            return DIFFER["place"] - 0.2                                 # different countries
+        return 0.3 if not (ta and tb) else DIFFER["place"] + 0.2         # same country, different towns in it
     if ta and tb:
-        return DIFFER["place"] * 0.6                                     # two towns, country unknown
+        return DIFFER["place"]                                           # two towns, country unknown
     return None
 
 
@@ -484,8 +484,14 @@ def resolve(report: Report) -> Resolution:
         best, score = None, LOOSE
         for g in res.people:
             s, why = compare(p.facts, g.facts, handles, made)
-            if s >= score and joinable(g, v) and not any(w.startswith("different") for w in why)                     and (s >= JOIN or set(p.facts.get("name", ())) <= set(g.facts.get("name", ()))
-                         and not _names_clash(p.facts, g.facts, handles, made)):
+            if s < score or not joinable(g, v):
+                continue
+            # Evidence enough (people move, so a different town alone doesn't part them) - or only the same name, which
+            # lists the page with them as long as nothing at all speaks against it.
+            loose_ok = (set(p.facts.get("name", ())) <= set(g.facts.get("name", ()))
+                        and not any(w.startswith("different") for w in why)
+                        and not _names_clash(p.facts, g.facts, handles, made))
+            if s >= JOIN or loose_ok:
                 best, score = g, s
         if best is None:
             best = Person()
