@@ -904,8 +904,10 @@ class MainWindow(QMainWindow):
         row.addSpacing(12)
         self.target = QLineEdit()
         self.target.setObjectName("target")
-        self.target.setPlaceholderText("username, email, phone, domain, IP, URL, wallet, place, company or \"Full Name\""
-                                       "  -  separate several with ;")
+        self.target.setPlaceholderText("username, email, phone, domain, IP, URL, wallet, company, \"Full Name\" - or "
+                                       "what you know: \"Anna, climbs, around Bergen, born about 1992\"")
+        self.target.setToolTip("Separate several targets with ;\nA description is read into clues: exact identifiers "
+                               "in it are searched, and everyone found is scored against the rest")
         self.target.returnPressed.connect(self.start_search)
         row.addWidget(self.target, 1)
         browse = QToolButton()
