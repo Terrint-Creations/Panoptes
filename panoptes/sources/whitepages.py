@@ -80,8 +80,8 @@ def parse_entry(text: str, name: str) -> dict:
     return out
 
 
-BUSINESS_WORD = re.compile(r"(gmbh|ag|kg|vertretung|versicherung|praxis|kanzlei|agentur|büro|buero|service|"
-                           r"consult|ltd|inc|llc|direktion|shop|immobilien|bau|handel)", re.I)
+BUSINESS_WORD = re.compile(r"(gmbh|\bag\b|\bkg\b|vertretung|versicherung|praxis|kanzlei|agentur|büro|buero|service|"
+                           r"consult|\bltd\b|\binc\b|\bllc\b|direktion|\bshop\b|immobilien|bau\b|handel)", re.I)
 
 
 def business_listing(shown: str, searched: str) -> bool:

@@ -37,7 +37,8 @@ CONTRADICTS = -1.2          # below this two groups are different people
 MANUAL = 8.0                # your own answer outweighs anything computed
 TOP, FLOOR = 0.97, 0.03
 WORDS = {"email": "email", "phone": "phone number", "born": "birth date", "link": "a link between them",
-         "avatar": "picture", "work": "workplace or school", "place": "place", "name": "name"}
+         "avatar": "picture", "work": "workplace or school", "place": "place", "name": "name",
+         "first": "first name", "years": "age", "masked": "partial email"}
 
 
 def fold(s: str) -> str:
@@ -267,6 +268,8 @@ def compare(a: dict, b: dict, handles: list[str], made: frozenset = frozenset())
         if s > 0 and clash[0] <= -2.0:
             s, x, y = clash          # 'Birkir Jónsson' fits, but the fuller 'Birkir Örn Jónsson' rules it out
         step("name", s, x if s > 0 else f"{x} / {y}")
+    _clue_steps(a, b, step)
+    _clue_steps(b, a, step)
     for kind in ("work", "born", "place"):
         if a.get(kind) and b.get(kind):
             if kind == "born":
@@ -280,6 +283,25 @@ def compare(a: dict, b: dict, handles: list[str], made: frozenset = frozenset())
                 r, x, y = max(scored)
                 step(kind, r, x if r > 0 else f"{x} / {y}")
     return total, why
+
+
+def _clue_steps(a: dict, b: dict, step) -> None:
+    """What a description says (a first name, an age, a half-remembered email) against what a page shows."""
+    if b.get("first") and a.get("name"):
+        firsts = list(b["first"])
+        fits = [n for n in a["name"] if any(_token_same(n.split()[0], f) for f in firsts)]
+        step("first", 1.0 if fits else -1.5, (fits or [f"{sorted(a['name'])[0]} / {firsts[0]}"])[0])
+    if b.get("years") and a.get("born"):
+        lo, hi = (int(x) for x in sorted(b["years"])[0].split("-"))
+        years = [int(y) for v in a["born"] for y in re.findall(r"\b(?:19|20)\d\d\b", v)]
+        if years:
+            off = min(0 if lo <= y <= hi else min(abs(y - lo), abs(y - hi)) for y in years)
+            step("years", 2.0 if off == 0 else -0.5 if off <= 2 else -3.0, f"born {years[0]}")
+    if b.get("masked") and a.get("email"):
+        from panoptes.morsel import masked_match
+        masks = b["masked"].values() if isinstance(b["masked"], dict) else b["masked"]    # as written: folding drops '*'
+        hit = [e for e in a["email"] for m in masks if masked_match(m, e)]
+        step("masked", 3.0 if hit else -1.0, hit[0] if hit else "")
 
 
 def _names_clash(a: dict, b: dict, handles: list[str], made: frozenset) -> bool:
@@ -374,6 +396,16 @@ def _given(report: Report) -> dict[str, dict[str, str]]:
             country = _phone_country(e.value)        # a number you gave says which country, if nothing finer
             if country:
                 known.add("place", country)
+    clues = report.meta.get("clues")
+    if clues:
+        from panoptes.morsel import Clues
+        c = Clues.from_dict(clues)
+        for kind, values in (("name", c.names), ("first", c.first), ("email", c.emails), ("phone", c.phones),
+                             ("place", c.places), ("work", c.schools + c.work), ("masked", c.masked)):
+            for v in values:
+                known.add(kind, v)
+        if c.born:
+            known.add("years", f"{c.born[0]}-{c.born[1]}")
     for f in list(report.findings.values()):
         if f.data.get("verdict") == "right":
             if f.category in ("email", "phone", "location"):

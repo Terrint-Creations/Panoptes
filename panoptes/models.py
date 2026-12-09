@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from panoptes.evidence import Evidence, independent, witness
 
 KINDS = ("username", "email", "phone", "domain", "ip", "name", "company", "location", "crypto", "file", "onion", "bssid",
-         "hash", "cve", "asn", "vin")
+         "hash", "cve", "asn", "vin", "clues")
 # lists in a finding's data that grow when another source reports the same thing
 UNION_KEYS = {"exposed", "leaked_fields", "secrets_leaked", "provider_fields"}
 

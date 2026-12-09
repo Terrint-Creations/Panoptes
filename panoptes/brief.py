@@ -81,7 +81,8 @@ def build_brief(profile) -> Brief:
             b.facts.append((it.label, it.value[:120], "given" if it.status == "given" else it.confidence_label))
     have = {(s.key, i.label) for s in profile.sections for i in s.items if i.status != "rejected"}
     keys = {s.key for s in profile.sections if s.items}
-    b.missing = [say for key, label, say in GAPS if (key, label) not in have and (label is not None or key not in keys)]
+    b.missing = [say for key, label, say in GAPS if (key, label) not in have and (label is not None or key not in keys)
+                 and not (say == "a full name" and len(b.who.split()) >= 2)]
     b.counts = {"accounts": h.get("accounts", 0), "confirmed": h.get("confirmed", 0), "findings": profile.findings,
                 "people": len(who.people) if who else 0}
     return b

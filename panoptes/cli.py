@@ -274,6 +274,8 @@ def search(
     try:
         from panoptes.detect import parse_all
         entities = [e for t in targets for e in (parse_all(t) if type == "all" else [parse_target(t, type)])]
+        from panoptes.morsel import expand
+        entities = expand(entities)            # a description's exact identifiers are searched as typed
     except ValueError as exc:
         raise typer.BadParameter(str(exc))
     options = SearchOptions(depth=depth, scope=scope, nsfw=nsfw, verify=not no_verify, include_disputed=disputed, timeout=timeout,
@@ -370,14 +372,16 @@ def investigate(
         for key, label in (("name", "Full name"), ("username", "Usernames"), ("email", "Emails"), ("phone", "Phone numbers"),
                            ("domain", "Websites / domains"), ("ip", "IP addresses"), ("crypto", "Crypto wallets"),
                            ("file", "Images / documents (path or URL)"), ("company", "Companies / organisations"),
-                           ("location", "Places or coordinates"), ("onion", ".onion addresses")):
+                           ("location", "Places or coordinates"), ("onion", ".onion addresses"),
+                           ("clues", "Anything else you know, in your own words (town, school, hobbies, age...)")):
             raw = Prompt.ask(label, default="")
-            if key == "name":
+            if key in ("name", "clues"):
                 fields[key] = [raw.strip()] if raw.strip() else []
             else:
                 fields[key] = [v.strip() for v in raw.split(",") if v.strip()]
         notes = notes or Prompt.ask("Notes / context", default="")
-    entities = [parse_target(v, kind) for kind, values in fields.items() for v in values]
+    from panoptes.morsel import expand
+    entities = expand([parse_target(v, kind) for kind, values in fields.items() for v in values])
     if not entities:
         console.print("[red]Nothing to investigate.[/]")
         raise typer.Exit(1)
