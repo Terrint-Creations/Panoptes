@@ -180,3 +180,8 @@ def test_a_number_you_gave_says_which_country():
     phone = Entity("phone", "+354 555 1234")
     r.entities[phone.key()] = (phone, 0, None)
     assert "iceland" in str(resolve(r).people[0].why) or resolve(r).people[0].probability < 0.3
+
+
+def test_benchmark_with_lookalike_strangers():
+    res = benchmark.run(20, seed=31, lookalike=True)         # strangers share the first name or the surname
+    assert res.precision("confirmed") >= 0.9 and benchmark.calibration_error(res.pairs) <= 0.15

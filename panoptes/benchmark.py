@@ -44,8 +44,9 @@ class World:
     truth: set[tuple[str, str]] = field(default_factory=set)
 
     @classmethod
-    def make(cls, seed: int, hard: bool = False) -> "World":
-        """`hard`: one rival owns as many pages as the subject, pages say less, names are shortened and people moved."""
+    def make(cls, seed: int, hard: bool = False, lookalike: bool = False) -> "World":
+        """`hard`: one rival owns as many pages as the subject, pages say less, names are shortened and people moved.
+        `lookalike`: the strangers share the subject's first name or surname (two Gunnars, two Jonssons)."""
         r = random.Random(seed)
         w = cls(seed)
 
@@ -55,6 +56,14 @@ class World:
                           f"{name.lower().replace(' ', '.')}{r.randint(1, 99)}@example.com")
         me = w.subject = person()
         strangers = [person() for _ in range(1 if hard else 3)]
+        if lookalike:
+            first, last = me.name.split()
+            for i, s in enumerate(strangers):
+                f, l = s.name.split()
+                if i % 2 == 0:          # the same first name, another surname
+                    s.name = f"{first} {l if l != last else r.choice([x for x in LAST if x != last])}"
+                else:                   # the same surname, another first name
+                    s.name = f"{f if f != first else r.choice([x for x in FIRST if x != first])} {last}"
         namesake = person()
         namesake.name = me.name
         w.handle = f"{me.name.split()[0][0]}{me.name.split()[1]}{r.choice(['', '', r.randint(10, 99)])}".lower()
@@ -186,7 +195,7 @@ def calibration_error(pairs: list[tuple[float, bool]]) -> float:
     return sum(b["items"] * abs(b["said"] - b["right"]) for b in bands(pairs)) / len(pairs) if pairs else 0.0
 
 
-async def _run(worlds: int, seed: int, hard: bool = False, answers: int = 0) -> Result:
+async def _run(worlds: int, seed: int, hard: bool = False, answers: int = 0, lookalike: bool = False) -> Result:
     from panoptes.config import Config
     from panoptes.engine import Engine
     from panoptes.identity import answer, resolve
@@ -194,7 +203,7 @@ async def _run(worlds: int, seed: int, hard: bool = False, answers: int = 0) -> 
     from panoptes.sources.base import SearchOptions
     res = Result()
     for i in range(worlds):
-        w = World.make(seed * 10_000 + i, hard)
+        w = World.make(seed * 10_000 + i, hard, lookalike)
         targets = [Entity("username", w.handle)]
         if i % 2:
             targets.append(Entity("name", w.subject.name))
@@ -236,10 +245,10 @@ async def _run(worlds: int, seed: int, hard: bool = False, answers: int = 0) -> 
     return res
 
 
-def run(worlds: int = 200, seed: int = 1, hard: bool = False, answers: int = 0) -> Result:
+def run(worlds: int = 200, seed: int = 1, hard: bool = False, answers: int = 0, lookalike: bool = False) -> Result:
     import random as _random
     state = _random.getstate()
     try:
-        return asyncio.run(_run(worlds, seed, hard, answers))
+        return asyncio.run(_run(worlds, seed, hard, answers, lookalike))
     finally:
         _random.setstate(state)
