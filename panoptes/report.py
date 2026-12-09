@@ -50,6 +50,8 @@ def profile_html(report: Report) -> str:
     out = [f'<section class="profile"><h2>Profile <small>every finding, merged</small></h2>'
            f'<div class="headline"><div class="pname">{e(h.get("name") or "Unknown subject")}</div>'
            f'{f"<div>{facts}</div>" if facts else ""}<div class="meta">{chips}</div></div>']
+    from panoptes.brief import brief_html, build_brief
+    out.append(brief_html(build_brief(p)))
     if p.people and p.people.people:
         out.append(people_html(p.people))
     for sec in p.sections:
@@ -133,7 +135,8 @@ def breach_html(report: Report, limit: int | None = None) -> str:
 
 
 def people_html(who, links: bool = False) -> str:
-    """The candidate people behind a search's pages, with the reasons. `links`: answer links for the app."""
+    """The candidate board: the people behind a search's pages as cards, most likely the subject first, grouped by
+    how likely each is; every page and every reason shown. `links`: answer links for the app."""
     e = html.escape
     parts = []
     q = who.question()
@@ -145,12 +148,31 @@ def people_html(who, links: bool = False) -> str:
     if links and q is not None:
         parts.append(f"<p><b style='color:#d4a017'>Is this them?</b> {e(q.summary)}"
                      f" ({e(', '.join(x.title for x in q.pages))}){ask(who.people.index(q))}</p>")
-    for i, p in enumerate(who.people):
+
+    def card(i, p):
         color = "#3fb950" if p.probability >= 0.85 else "#d29922" if p.probability >= 0.5 else "#8b949e"
-        facts = "; ".join(f"{k}: {', '.join(sorted(v.values()))}" for k, v in p.written.items() if k not in ("link", "avatar"))
+        facts = "<br>".join(f"<span style='color:#8b949e'>{e(k)}:</span> {e(', '.join(sorted(v.values())))}"
+                            for k, v in p.written.items() if k not in ("link", "avatar"))
         pages = " · ".join(f'<a href="{e(x.url)}" target="_blank" rel="noopener noreferrer">{e(x.title)}</a>' for x in p.pages)
-        parts.append(f"<p style='margin:10px 0'><b style='color:{color}'>{p.probability:.0%}</b> &nbsp;<b>{e(p.label)}</b>"
-                     f"{ask(i) if links else ''}<br>{e(facts)}<br>{pages}<br><small>{e('; '.join(p.why))}</small></p>")
+        count = (f"{p.tied} page(s) tied by evidence, {p.loose} only by the name" if p.loose
+                 else f"{len(p.pages)} page(s)")
+        return (f"<td valign='top' width='50%' style='border:1px solid #30363d;padding:8px'>"
+                f"<b style='color:{color};font-size:15px'>{p.probability:.0%}</b> &nbsp;<b>{e(p.label)}</b>"
+                f"{ask(i) if links else ''}<br><small>{e(count)}</small><br>{facts}"
+                f"{'<br>' if facts else ''}{pages}<br><small>{e('; '.join(p.why))}</small></td>")
+
+    groups = (("Probably the subject", lambda p: p.probability >= 0.5),
+              ("Could be the subject", lambda p: 0.15 <= p.probability < 0.5),
+              ("Other people with this name or handle", lambda p: p.probability < 0.15))
+    for title, test in groups:
+        members = [(i, p) for i, p in enumerate(who.people) if test(p)]
+        if not members:
+            continue
+        rows = "".join("<tr>" + "".join(card(i, p) for i, p in members[k:k + 2])
+                       + ("<td></td>" if len(members[k:k + 2]) == 1 else "") + "</tr>"
+                       for k in range(0, len(members), 2))
+        parts.append(f"<h4 style='margin:12px 0 4px 0'>{e(title)} <small>({len(members)})</small></h4>"
+                     f"<table width='100%' cellspacing='6' cellpadding='0'>{rows}</table>")
     if who.blank:
         blank = " · ".join(f'<a href="{e(x.url)}" target="_blank" rel="noopener noreferrer">{e(x.title)}</a> '
                            f'<small>{who.ownership[x.key]:.0%}</small>' for x in who.blank)

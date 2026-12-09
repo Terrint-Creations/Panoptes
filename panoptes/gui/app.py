@@ -1314,6 +1314,9 @@ class MainWindow(QMainWindow):
         <p style="color:#8b949e;margin-top:6px">{' · '.join(e(c) for c in chips)}<br>
         {profile.findings} findings · {profile.entities} entities searched</p>
         {f'<p style="color:#c9d1d9">{e(notes)}</p>' if notes else ''}"""]
+        if profile.final or profile.people:
+            from panoptes.brief import brief_html, build_brief
+            parts.append(brief_html(build_brief(profile), ACCENT))      # open on the answer
         limits = {"identity": 12, "insights": 10, "contact": 12, "places": 8, "social": 15, "gaming": 12, "dev": 12,
                   "accounts": 10, "timeline": 15}
         for sec in profile.sections:
