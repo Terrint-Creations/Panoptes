@@ -177,14 +177,32 @@ class NumverifySource(Source):
 
 
 def username_candidates(full_name: str) -> list[str]:
+    """Handles a person of this name might use, the telling ones first. 'birkiringijonsson' is nearly always one
+    person; 'birkirjonsson' is a few; 'bjonsson' is every Bjarki, Bengt and Brenda Jonsson there is."""
     import unicodedata
     clean = unicodedata.normalize("NFKD", full_name).encode("ascii", "ignore").decode().lower()
     parts = [p for p in re.split(r"[^a-z]+", clean) if p]
     if len(parts) < 2:
         return parts
-    f, l = parts[0], parts[-1]
-    cands = [f + l, f"{f}.{l}", f"{f}_{l}", f"{f}-{l}", f[0] + l, f"{f[0]}.{l}", f + l[0], l + f, f"{l}.{f}", l + f[0]]
+    f, l, mids = parts[0], parts[-1], parts[1:-1]
+    cands = []
+    for m in mids[:1]:
+        cands += [f + m + l, f"{f}.{m}.{l}", f + m[0] + l, f"{f}_{m}_{l}"]
+    cands += [f + l, f"{f}.{l}", f"{f}_{l}", f"{f}-{l}", l + f, f"{l}.{f}"]
+    cands += [f[0] + l, f"{f[0]}.{l}", f + l[0], l + f[0]]           # initials: anybody's
     return list(dict.fromkeys(c for c in cands if len(c) >= 4))
+
+
+def initial_handle(handle: str, full_name: str) -> bool:
+    """Is this handle just an initial and a surname (or a name and an initial)?"""
+    import unicodedata
+    clean = unicodedata.normalize("NFKD", full_name).encode("ascii", "ignore").decode().lower()
+    parts = [p for p in re.split(r"[^a-z]+", clean) if p]
+    if len(parts) < 2:
+        return False
+    f, l = parts[0], parts[-1]
+    h = re.sub(r"[^a-z]", "", handle.lower())
+    return h in (f[0] + l, f + l[0], l + f[0])
 
 
 class NameUsernamesSource(Source):
@@ -196,10 +214,11 @@ class NameUsernamesSource(Source):
         root = ctx.report is not None and any(e.key() == entity.key() and d == 0 for e, d, _ in ctx.report.entities.values())
         active = ctx.options.name_permutations or root   # a name you searched for directly: try its handles too
         conf = 0.65 if active else 0.45
-        limit = 6 if active else 10
+        limit = 7 if active else 10
         for cand in username_candidates(entity.value)[:limit]:
             yield Finding(category="lead", title="Username candidate", value=cand, source=self.name, target=entity,
-                          confidence=conf, pivots=[Entity("username", cand)])
+                          confidence=conf - 0.2 if initial_handle(cand, entity.value) else conf,
+                          pivots=[Entity("username", cand)])
 
 
 class NameLeadsSource(Source):
