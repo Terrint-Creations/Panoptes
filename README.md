@@ -208,6 +208,8 @@ panoptes cases people 3                         # whose pages these are, and why
 panoptes cases verdict 3 "Jane Doe" right       # say whether a finding is right
 panoptes calibration                            # how right Panoptes was, by your verdicts
 panoptes benchmark                              # test the reasoning on invented people (offline)
+panoptes benchmark --vague                      # how often a description finds the right person
+panoptes sources --check                        # ask every source about a public test target
 panoptes search --file targets.txt              # many targets, one per line
 ```
 
