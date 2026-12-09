@@ -597,8 +597,31 @@ def password():
 
 
 @app.command("sources")
-def list_sources():
+def list_sources(check: bool = typer.Option(False, "--check", help="Ask every source about a public test target and "
+                                                                    "report which work, find nothing or fail"),
+                 everything: bool = typer.Option(False, "--all", help="With --check: include the sources that check "
+                                                                       "thousands of sites"),
+                 only: Optional[str] = typer.Option(None, "--only", help="With --check: comma-separated sources")):
     """List every data source, what it searches, and whether it's ready."""
+    if check:
+        import asyncio
+        from panoptes.health import check as run_check
+        colours = {"working": "green", "empty": "yellow", "failed": "red", "slow": "dark_orange",
+                   "not set up": "grey50", "skipped": "grey50"}
+        with console.status("Asking every source about a public test target…"):
+            results = asyncio.run(run_check(_split(only), everything))
+        t = Table(border_style="grey37", header_style="bold yellow")
+        for col in ("Source", "Asked about", "Status", "Findings", "Seconds", "Note"):
+            t.add_column(col, overflow="fold")
+        for h in results:
+            t.add_row(h.source, h.kind, f"[{colours.get(h.status, 'white')}]{h.status}[/]", str(h.findings),
+                      str(h.seconds), h.note)
+        console.print(t)
+        counts = {}
+        for h in results:
+            counts[h.status] = counts.get(h.status, 0) + 1
+        console.print(" · ".join(f"{n} {k}" for k, n in sorted(counts.items())))
+        return
     cfg = Config.load()
     table = Table(border_style="grey37", header_style="bold yellow")
     for col in ("Source", "Targets", "Status", "Description"):

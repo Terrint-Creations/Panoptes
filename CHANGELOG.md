@@ -29,6 +29,9 @@
 - **Fewer captchas.** Each search engine learns how many queries it takes in a quarter of an hour before asking for a
   captcha, and Panoptes keeps below that, spreading the rest across other engines. What the engines taught is kept
   between runs, so a restart doesn't go straight back to an engine that just refused.
+- **Source health check.** `panoptes sources --check` asks every source about a public test target and lists which
+  work, find nothing, are slow or fail, problems first.
+- AtCoder profiles: country, birth year, school or employer, rating and linked handles.
 - Guessed handles from a name now start with the telling ones (full name, middle names) and leave initials for last.
 
 - **Downloads that run straight away.** Windows gets a proper installer (`Panoptes-Setup-windows-*.exe`): it installs
