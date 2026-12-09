@@ -56,15 +56,15 @@
     <p>This guide takes you from download to a finished case. If you only want the short version: install, type a username into the search bar, press Enter, and read the Overview.</p>
 
     <h2 id="install">Install</h2>
-    <p>The downloads on this site are ready-to-run apps for <b>Windows 10/11</b>, <b>macOS 11+</b> (Apple Silicon and Intel) and <b>Linux</b> (64-bit). Each one contains the desktop app, the terminal tool and its own private copy of Python, so there's nothing else to install. If you want the project files to read or change the code, get them from <a href="https://github.com/Terrint-Creations/Panoptes">GitHub</a> instead (see <a href="#source">From source</a>).</p>
+    <p>The downloads on this site are ready-to-run apps for <b>Windows 10/11</b>, <b>macOS 11+</b> (Apple Silicon and Intel) and <b>Linux</b>, on x64 or ARM. Each one contains the desktop app, the terminal tool and its own private copy of Python, so there's nothing else to install. If you want the project files to read or change the code, get them from <a href="https://github.com/Terrint-Creations/Panoptes">GitHub</a> instead (see <a href="#source">From source</a>).</p>
     <h3>Windows</h3>
     <ol>
-      <li><a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-windows-x64.zip">Download Panoptes for Windows</a> and unzip it into a folder you'll keep, for example <code>Documents\Panoptes</code>.</li>
-      <li>Double-click <code>Panoptes.exe</code> to open the desktop app.</li>
-      <li>Optional: double-click <code>Add shortcuts.cmd</code> to put Panoptes on your Desktop and in the Start Menu.</li>
+      <li>Download the installer for <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-Setup-windows-x64.exe">Windows</a> or, on an ARM laptop such as a Snapdragon Surface, for <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-Setup-windows-arm64.exe">Windows on ARM</a>.</li>
+      <li>Open it and follow the steps. It installs for your account only, so it doesn't ask for an administrator password.</li>
+      <li>Open Panoptes from the Start Menu or the Desktop.</li>
     </ol>
-    <p>For the terminal, open a Command Prompt or PowerShell in that folder and run <code>panoptes-cli.exe search jdoe42</code> or <code>panoptes-cli.exe --help</code>. Wherever this guide says <code>panoptes</code>, use <code>panoptes-cli.exe</code> on Windows.</p>
-    <p>Because Panoptes is new and not code-signed, Windows SmartScreen may say it protected your PC the first time. Choose <em>More info</em>, then <em>Run anyway</em>. To update, download the new version and replace the folder: your cases and settings live in <code>%USERPROFILE%\.panoptes</code> and are kept.</p>
+    <p>For the terminal, tick <em>Let me type panoptes-cli in any terminal</em> during setup, then run <code>panoptes-cli search jdoe42</code> or <code>panoptes-cli --help</code> in a new Command Prompt or PowerShell. Wherever this guide says <code>panoptes</code>, use <code>panoptes-cli</code> on Windows.</p>
+    <p>Because Panoptes is new and not code-signed, Windows SmartScreen may say it protected your PC the first time. Choose <em>More info</em>, then <em>Run anyway</em>. To update, run the new installer over the old one. To remove Panoptes, use <em>Settings › Apps</em>. Your cases and settings live in <code>%USERPROFILE%\.panoptes</code> and are kept either way. If you'd rather not install anything, every release also has a <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest">.zip</a> to unpack and run.</p>
     <h3>macOS</h3>
     <ol>
       <li>Download <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-macos-arm64.dmg">Panoptes for Apple Silicon</a> (M1 and newer) or <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-macos-x64.dmg">for Intel Macs</a>.</li>
@@ -73,11 +73,12 @@
     </ol>
     <p>For the terminal, run <code>/Applications/Panoptes.app/Contents/MacOS/panoptes-cli search jdoe42</code>, or link it once: <code>ln -s /Applications/Panoptes.app/Contents/MacOS/panoptes-cli /usr/local/bin/panoptes</code>. For the dark-web sources install Tor with <code>brew install tor</code> (or keep Tor Browser running).</p>
     <h3>Linux</h3>
-<pre><span class="p">$ </span>tar xzf Panoptes-linux-x64.tar.gz
-<span class="p">$ </span>./panoptes/panoptes-gui                 <span class="c"># desktop app</span>
-<span class="p">$ </span>./panoptes/panoptes search jdoe42       <span class="c"># terminal</span>
-<span class="p">$ </span>./panoptes/install.sh                   <span class="c"># optional: app menu entry + commands on your PATH</span></pre>
-    <p>Keep the <code>panoptes</code> folder somewhere permanent, such as <code>~/Apps</code>. <code>install.sh</code> links <code>panoptes</code> and <code>panoptes-gui</code> into <code>~/.local/bin</code> and adds Panoptes to your applications menu; <code>./install.sh --uninstall</code> removes them. Nothing is installed system-wide.</p>
+    <p>Panoptes for Linux is one file, an AppImage: <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-linux-x64.AppImage">x86-64</a> or <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest/download/Panoptes-linux-arm64.AppImage">ARM64</a>. Browsers don't let downloads run straight away, so allow it once (right-click, <em>Properties › Allow executing</em>, or <code>chmod +x</code>). After that, double-click it for the desktop app or run it in a terminal:</p>
+<pre><span class="p">$ </span>chmod +x Panoptes-linux-x64.AppImage
+<span class="p">$ </span>./Panoptes-linux-x64.AppImage                     <span class="c"># desktop app</span>
+<span class="p">$ </span>./Panoptes-linux-x64.AppImage search jdoe42       <span class="c"># terminal</span>
+<span class="p">$ </span>./Panoptes-linux-x64.AppImage --install           <span class="c"># optional: app menu entry + `panoptes` on your PATH</span></pre>
+    <p>Keep the AppImage somewhere permanent, such as <code>~/Apps</code>, if you use <code>--install</code>: it links <code>panoptes</code> into <code>~/.local/bin</code> and adds Panoptes to your applications menu, and <code>--uninstall</code> removes them. Nothing is installed system-wide. To update, replace the file. If it says FUSE is missing, run it with <code>--appimage-extract-and-run</code> or install <code>fuse3</code>. Every release also has the same app as a <a href="https://github.com/Terrint-Creations/Panoptes/releases/latest">.tar.gz folder</a>.</p>
     <p>Useful extras from your package manager:</p>
     <table>
       <tr><th>Package</th><th>What it adds</th></tr>

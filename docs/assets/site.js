@@ -25,6 +25,25 @@
     }));
   });
 
+  // ARM computers get the ARM download as the main button. Chromium browsers can report the real CPU even
+  // where the user-agent string pretends to be x64 (Windows on ARM); Linux browsers name it in the user agent.
+  function preferArm() {
+    document.querySelectorAll("[data-arch-dl]").forEach(main => {
+      const alt = document.querySelector(`[data-arch-alt="${main.dataset.archDl}"]`);
+      if (!alt) return;
+      const [href, html] = [main.href, main.innerHTML];
+      main.href = alt.href; main.innerHTML = alt.innerHTML;
+      alt.href = href; alt.innerHTML = html.replace(/^Download for (\w+)/, "$1 (x64)");
+    });
+  }
+  const ua = navigator.userAgent || "";
+  if (/aarch64|arm64|armv8/i.test(ua) && !/iphone|ipad|android|macintosh/i.test(ua)) preferArm();
+  else if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(["architecture"])
+      .then(v => { if (v.architecture === "arm" && !/macintosh/i.test(ua)) preferArm(); })
+      .catch(() => {});
+  }
+
   // Latest release number
   const vEls = document.querySelectorAll("[data-version]");
   if (vEls.length) {
