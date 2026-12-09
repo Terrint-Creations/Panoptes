@@ -114,6 +114,9 @@ def print_profile(report: Report, limit: int = 8, sections: set[str] | None = No
                         f"phones · {h.get('confirmed', 0)} confirmed facts"
                         + (f" · exposure {h['exposure']}" if h.get("exposure") else "") + "[/]",
                         title="[bold]◉ Profile[/]", title_align="left", border_style="yellow", expand=True))
+    from panoptes.brief import brief_text, build_brief
+    console.print(Panel(Text(brief_text(build_brief(p))), title="[bold]Brief[/]", title_align="left",
+                        border_style="grey37", expand=True))
     status_style = {"given": "yellow", "confirmed": "green", "likely": "yellow", "possible": "dark_orange",
                     "unverified": "dim", "rejected": "red"}
     for sec in p.sections:
@@ -867,6 +870,14 @@ def cases_people(case_id: int, answer_: Optional[str] = typer.Option(None, "--an
     q = who.question()
     if q:
         console.print(f"[bold yellow]Is this them?[/] ", Text(q.summary), f"  --answer {who.people.index(q) + 1}=yes|no")
+
+
+@cases_app.command("brief")
+def cases_brief(case_id: int):
+    """One page: who this most likely is and how sure, how we know, who else it could be, and what's missing."""
+    from panoptes.brief import brief_text, build_brief
+    from panoptes.profile import build_profile
+    console.print(Text(brief_text(build_brief(build_profile(_load_or_exit(case_id), final=True)))))
 
 
 @cases_app.command("verdict")
