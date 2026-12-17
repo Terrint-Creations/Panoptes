@@ -221,6 +221,13 @@ def site_key(url: str) -> str:
     return u
 
 
+def language_copy(key: str) -> str | None:
+    """'de.example.com/{u}' -> 'example.com/{u}': a site's German pages, not another site."""
+    host, slash, path = key.partition("/")
+    bare = re.sub(r"^[a-z]{2}(-[a-z]{2})?\.", "", host)
+    return bare + slash + path if bare != host and "." in bare else None
+
+
 # ----------------------------------------------------------------------------- per-database translators
 
 def _from_sherlock(raw: dict):
@@ -399,6 +406,7 @@ def build_catalog(scope: str = "standard", nsfw: bool = False) -> list[Site]:
       full     - everything not disabled (~10k+ sites)
     """
     merged: dict[str, Site] = {}
+    copies: set[str] = set()
     sources = [(db, load_raw(db), TRANSLATORS[db]) for db in sorted(DATABASES, key=DB_PRIORITY.index)]
     sources.append(("discovered", load_discovered(), _from_discovered))
     sources.append(("panoptes", True, _from_extra))
@@ -406,6 +414,10 @@ def build_catalog(scope: str = "standard", nsfw: bool = False) -> list[Site]:
         if not raw:
             continue
         for site in translate(raw):
+            if db == "discovered" and (one := language_copy(site.key)):
+                if one in merged or one in copies:
+                    continue                    # the same accounts as the site itself, once per language
+                copies.add(one)
             site.rules = [r for r in site.rules if not _broken(r)]
             if not site.rules:
                 continue

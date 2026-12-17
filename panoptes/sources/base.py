@@ -304,6 +304,31 @@ def elsewhere(ctx: "Context", country: str) -> bool:
     return bool(cc) and cc.upper() != country.upper()
 
 
+def account_number(ctx: "Context", entity: "Entity") -> bool:
+    """A long number reached through a lead ('100044249523017', a Facebook account): the platform it belongs to knows
+    it, but on any other site the same number is somebody else. A number you typed yourself is searched everywhere."""
+    if not (entity.value.isdigit() and len(entity.value) >= 9) or ctx.report is None:
+        return False
+    return not any(d == 0 and e.key() == entity.key() for e, d, _ in ctx.report.entities.values())
+
+
+async def patient_get(ctx: "Context", url: str, **kw) -> httpx.Response:
+    """GET from an open API. One that answers "too many requests" is asked again after the wait it wants, one question
+    at a time: several names looked up at once must not mean that some of them quietly find nothing."""
+    r = await ctx.get(url, **kw)
+    for attempt in range(3):
+        if r.status_code != 429:
+            break
+        wait = r.headers.get("retry-after", "")
+        wait = float(wait) if wait.isdigit() else 1.5 * (attempt + 1)
+        if wait > 20:
+            break
+        async with ctx.lock("wait:" + (urlparse(url).hostname or "")):
+            await asyncio.sleep(wait)
+            r = await ctx.get(url, **kw)
+    return r
+
+
 def findings_for(ctx: "Context", entity: "Entity", category: str | None = None) -> list:
     if ctx.report is None:
         return []

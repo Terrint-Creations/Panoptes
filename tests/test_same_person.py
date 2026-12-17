@@ -54,3 +54,24 @@ def test_a_mother_is_not_the_subject_although_her_page_names_them():
 def test_a_copyright_line_names_no_employer():
     assert companies_in("Anna Testsdóttir talks. © 2026 Example Video LLC", "Anna Testsdóttir") == []
     assert companies_in("Anna Testsdóttir runs Example Video LLC", "Anna Testsdóttir")
+
+
+def test_an_account_number_is_only_read_by_its_own_platform():
+    from types import SimpleNamespace as N
+    from panoptes.sources.base import account_number
+    t, number, typed = Entity("name", "Anna Testsdóttir"), Entity("username", "100099999999999"), Entity("username", "200099999999999")
+    r = Report(targets=[t, typed])
+    r.entities.update({t.key(): (t, 0, None), typed.key(): (typed, 0, None), number.key(): (number, 1, "x")})
+    assert account_number(N(report=r), number) and not account_number(N(report=r), typed)
+    assert not account_number(N(report=r), Entity("username", "anna1990"))
+
+
+def test_language_copies_of_a_learned_site_are_one_site(monkeypatch):
+    from panoptes.sources import sitedb
+    assert sitedb.language_copy("de.example.com/{u}") == "example.com/{u}" and sitedb.language_copy("pt-br.example.com/{u}")
+    assert sitedb.language_copy("example.com/{u}") is None and sitedb.language_copy("vk.com/{u}") is None
+    monkeypatch.setattr(sitedb, "load_raw", lambda db: None)
+    monkeypatch.setattr(sitedb, "load_discovered", lambda: {f"https://{h}/{{U}}": {"name": h, "seen": 1}
+                                                            for h in ("de.example.com", "fr.example.com", "other.example")})
+    keys = [s.key for s in sitedb.build_catalog("full", True)]
+    assert sum("example.com/" in k and k.count(".") == 2 and "{u}" in k.lower() and k.endswith("example.com/{u}") for k in keys) == 1

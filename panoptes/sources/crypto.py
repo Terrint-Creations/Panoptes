@@ -9,7 +9,7 @@ import httpx
 
 from panoptes.detect import CRYPTO, ETH_RE, wallet_chain
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import API_HEADERS, Context, Source
+from panoptes.sources.base import API_HEADERS, Context, Source, patient_get
 
 EVM = {"Ethereum": ("https://eth.blockscout.com", "ETH", "https://etherscan.io/address/"),
        "Base": ("https://base.blockscout.com", "ETH", "https://basescan.org/address/"),
@@ -21,7 +21,7 @@ OFAC = "https://raw.githubusercontent.com/0xB10C/ofac-sanctioned-digital-currenc
 
 async def _json(ctx: Context, url: str, **kw):
     try:
-        r = await ctx.get(url, headers=API_HEADERS, timeout=25, **kw)
+        r = await patient_get(ctx, url, headers=API_HEADERS, timeout=25, **kw)
         return r.json() if r.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         return None

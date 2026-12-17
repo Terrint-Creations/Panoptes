@@ -27,7 +27,7 @@ import httpx
 
 from panoptes.config import CACHE_DIR
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import Context, Source
+from panoptes.sources.base import Context, Source, account_number
 from panoptes.sources.sitedb import U, Probe, Rule, Site, build_catalog, site_key, update_databases
 
 _catalog_cache: dict[tuple, list[Site]] = {}
@@ -242,6 +242,8 @@ class AccountsSource(Source):
     async def search(self, entity: Entity, ctx: Context):
         """Handles take turns: the subject's real handles two at a time, guessed ones one at a time behind them -
         thousands of checks for seven handles at once only slows every one of them down."""
+        if account_number(ctx, entity):
+            return
         guessed = bool(ctx.report and str(entity) in ctx.report.meta.get("speculative", []))
         lanes = ctx.shared.setdefault("account-lanes", {"real": asyncio.Semaphore(2), "guess": asyncio.Semaphore(1)})
         kind = "guess" if guessed else "real"

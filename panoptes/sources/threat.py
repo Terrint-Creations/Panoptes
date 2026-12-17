@@ -9,7 +9,7 @@ import dns.exception
 import httpx
 
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import API_HEADERS, Context, Source
+from panoptes.sources.base import API_HEADERS, Context, Source, patient_get
 
 IP_BLOCKLISTS = {
     "zen.spamhaus.org": "Spamhaus ZEN", "bl.spamcop.net": "SpamCop", "b.barracudacentral.org": "Barracuda",
@@ -171,7 +171,7 @@ class AbuseReportsSource(Source):
 
     async def _json(self, ctx, url, params) -> dict:
         try:
-            r = await ctx.get(url, params=params, headers=API_HEADERS)
+            r = await patient_get(ctx, url, params=params, headers=API_HEADERS)
             d = r.json() if r.status_code == 200 else {}
             return d if isinstance(d, dict) else {}
         except (httpx.HTTPError, ValueError):

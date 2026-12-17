@@ -17,7 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import API_HEADERS, Context, Source
+from panoptes.sources.base import API_HEADERS, Context, Source, patient_get
 from panoptes.sources.profiles import _Out, _ts
 
 LANGS = {"en": "English", "de": "German", "fr": "French", "es": "Spanish", "it": "Italian", "pt": "Portuguese",
@@ -60,7 +60,7 @@ class ProfileReaders(Source):
             return []
 
     async def _json(self, ctx, url, accept=None, **kw):
-        r = await ctx.get(url, headers={**API_HEADERS, **({"Accept": accept} if accept else {})}, timeout=20, **kw)
+        r = await patient_get(ctx, url, headers={**API_HEADERS, **({"Accept": accept} if accept else {})}, timeout=20, **kw)
         return r.json() if r.status_code == 200 else None
 
 

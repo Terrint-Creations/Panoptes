@@ -91,3 +91,19 @@ def test_listing_the_sources_loads_no_heavy_package():
             "[s.available(Config({})) for s in SOURCES]; "
             "print([m for m in ('rapidocr_onnxruntime', 'onnxruntime', 'cv2', 'holehe', 'phonenumbers.geodata') if m in sys.modules])")
     assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip() == "[]"
+
+
+def test_a_busy_api_is_asked_again_and_a_refusal_is_not(monkeypatch):
+    from panoptes.sources.base import patient_get
+    waits, codes = [], [429, 429, 200]
+
+    async def no_wait(s):
+        waits.append(s)
+    ctx = _context(lambda r: httpx.Response(codes.pop(0), headers={"retry-after": "2"}))
+    monkeypatch.setattr("panoptes.sources.base.asyncio.sleep", no_wait)
+    assert asyncio.run(patient_get(ctx, "https://api.one.example/x")).status_code == 200 and waits == [2.0, 2.0]
+    codes[:] = [403, 200]
+    assert asyncio.run(patient_get(ctx, "https://api.two.example/x")).status_code == 403
+    codes[:] = [429, 200]
+    ctx.client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(codes.pop(0), headers={"retry-after": "3600"})))
+    assert asyncio.run(patient_get(ctx, "https://api.three.example/x")).status_code == 429

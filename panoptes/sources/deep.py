@@ -21,8 +21,8 @@ import dns.exception
 import httpx
 
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import Context, Source, findings_for
-from panoptes.sources.sitedb import OK_2XX, U, Probe, Rule, Site, load_discovered, save_discovered, site_key
+from panoptes.sources.base import Context, Source, account_number, findings_for
+from panoptes.sources.sitedb import OK_2XX, U, Probe, Rule, Site, language_copy, load_discovered, save_discovered, site_key
 from panoptes.models import translit
 
 GENERIC_HOSTS = ("google.", "youtube.com/watch", "bit.ly", "t.co", "goo.gl", "apple.com", "microsoft.com", "amazon.",
@@ -66,6 +66,8 @@ class SiteDiscoverySource(Source):
     description = "Learns new sites from links on found profiles, validates them, checks them for every username, saves them"
 
     async def search(self, entity: Entity, ctx: Context):
+        if account_number(ctx, entity):
+            return
         catalog = ctx.shared.get("account-catalog") or []
         known = {site_key(s.profile_url).split("/")[0] for s in catalog}
         urls: set[str] = set(ctx.shared.get("outlinks", {}).get(str(entity), set()))
@@ -73,8 +75,13 @@ class SiteDiscoverySource(Source):
             if f.confidence >= 0.7:
                 urls.update(x for x in (f.url, f.value) if x and x.startswith("http"))
         templates: dict[str, str] = {}
+        copies: set[str] = set()
         for url in urls:
             t = template_for(url, entity.value)
+            if t and (one := language_copy(site_key(t))):
+                if one.split("/")[0] in known or one in copies:
+                    continue                    # 'de.example.com' is example.com in German
+                copies.add(one)
             if t and site_key(t).split("/")[0] not in known and t not in templates:
                 templates[t] = url
         if not templates:

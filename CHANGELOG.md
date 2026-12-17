@@ -33,11 +33,16 @@
 - **Opens faster.** With text recognition installed, the window took over four seconds to open. It now takes a tenth of a
   second.
 - **A faster graph.** The graph is arranged in the background, so the window keeps responding. A graph of 1,000 items
-  used to freeze it for over ten seconds. Large graphs are also easier to read, in the app and in exported reports.
+  used to freeze it for over ten seconds. Large graphs are also easier to read, in the app and in exported
+  reports, where the whole graph now fits the view when it opens.
 - **Birth dates are compared by what they say.** "1980-03-05", "5 March 1980" and "1980" now count as agreeing, in many
   languages, which joins more pages about one person and keeps people of the same name apart.
 - **Relatives stay relatives.** Facts from the page of a parent, sibling or child who was followed as a lead no longer
   appear as facts about the subject.
+- **Busy services are asked again.** When several names were looked up at once, Crossref and similar services could answer
+  "too many requests", and those results were missing. Panoptes now waits as long as the service asks and tries again.
+- **Fewer false accounts.** The language versions of one site no longer count as separate sites, and an account number
+  from one platform is no longer checked as a username on all the others.
 - **Fits smaller screens.** The window used to need 1,500 pixels of width. On a narrow screen the filter controls now
   move to a second line.
 

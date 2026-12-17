@@ -263,8 +263,7 @@ class WikidataSource(Source):
                     yield Finding(category="account" if link else "profile", title=f"{platform} (Wikidata)",
                                   value=link or v, url=link, source=self.name, target=entity, confidence=base,
                                   data={**extra, "handle": v},
-                                  # an account number ('100044...') is no handle
-                                  pivots=[Entity(kind, v)] if kind and base >= 0.6 and not v.isdigit() else [])
+                                  pivots=[Entity(kind, v)] if kind and base >= 0.6 else [])
             for s in sites[:3]:
                 from panoptes.detect import normalize_domain
                 yield Finding(category="profile", title="Official website", value=s, url=s, source=self.name,

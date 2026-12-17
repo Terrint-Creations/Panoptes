@@ -11,7 +11,7 @@ import dns.exception
 import httpx
 
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import API_HEADERS, Context, Source, findings_for
+from panoptes.sources.base import API_HEADERS, Context, Source, findings_for, patient_get
 
 
 async def _records(name: str, rtype: str, timeout: float = 6) -> list[str]:
@@ -28,7 +28,7 @@ async def _records(name: str, rtype: str, timeout: float = 6) -> list[str]:
 
 async def _json(ctx: Context, url: str, **kw):
     try:
-        r = await ctx.get(url, headers=API_HEADERS, timeout=kw.pop("timeout", 25), **kw)
+        r = await patient_get(ctx, url, headers=API_HEADERS, timeout=kw.pop("timeout", 25), **kw)
         return r.json() if r.status_code == 200 else None
     except (httpx.HTTPError, ValueError):
         return None

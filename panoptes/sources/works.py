@@ -14,7 +14,7 @@ from urllib.parse import quote
 import httpx
 
 from panoptes.models import Entity, Finding, translit
-from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails
+from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails, patient_get
 from panoptes.sources.exposure import strip_legal
 
 
@@ -37,7 +37,7 @@ class _Named(Source):
             return []
 
     async def _json(self, ctx, url, **kw):
-        r = await ctx.get(url, headers=API_HEADERS, timeout=25, **kw)
+        r = await patient_get(ctx, url, headers=API_HEADERS, timeout=25, **kw)
         return r.json() if r.status_code == 200 else {}
 
     def _f(self, e, cat, title, value, url, conf, pivots=(), **data):
