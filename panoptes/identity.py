@@ -331,17 +331,52 @@ def compare(a: dict, b: dict, handles: list[str], made: frozenset = frozenset())
     _clue_steps(b, a, step)
     for kind in ("work", "born", "place"):
         if a.get(kind) and b.get(kind):
-            if kind == "born":
-                same = bool(set(a[kind]) & set(b[kind]))
-                step(kind, AGREE[kind] if same else DIFFER[kind],
-                     sorted(set(a[kind]) & set(b[kind]))[0] if same else f"{sorted(a[kind])[0]} / {sorted(b[kind])[0]}")
-                continue
-            rel = place_relation if kind == "place" else work_relation
+            rel = {"place": place_relation, "born": born_relation}.get(kind, work_relation)
             scored = [(r, x, y) for x in a[kind] for y in b[kind] if (r := rel(x, y)) is not None]
             if scored:
                 r, x, y = max(scored)
                 step(kind, r, x if r > 0 else f"{x} / {y}")
     return total, why
+
+
+MONTHS = {m: i for i, names in enumerate((
+    "january jan januar januari janvier enero tammikuu", "february feb februar februari fevrier febrero helmikuu",
+    "march mar marz mars marts marzo maaliskuu", "april apr avril abril huhtikuu", "may mai maj mayo toukokuu",
+    "june jun juni juin junio kesakuu", "july jul juli juillet julio heinakuu", "august aug agust augusti aout agosto elokuu",
+    "september sep sept septembre septiembre syyskuu", "october oct oktober okt octobre octubre lokakuu",
+    "november nov novembre noviembre marraskuu", "december dec desember des dezember dez decembre diciembre joulukuu"), 1)
+    for m in names.split()}
+
+
+def birth_parts(v: str) -> tuple[int | None, int | None, int | None]:
+    """(year, month, day) of a birth date in any of the ways pages write it; what it leaves open is None."""
+    v = fold(v)
+    if m := re.search(r"\b(1[89]\d\d|20\d\d)-(\d\d?)(?:-(\d\d?))?\b", v):
+        return int(m[1]), int(m[2]) or None, int(m[3] or 0) or None
+    if m := re.search(r"\b(\d\d?)[.\- ](\d\d?)[.\- ](1[89]\d\d|20\d\d)\b", v):
+        a, b, year = int(m[1]), int(m[2]), int(m[3])
+        if b > 12 >= a:
+            return year, a, b
+        # '05.03.1980' with dots or dashes is the fifth of March; '05/03/1980' (folded to spaces) could be either
+        return (year, b, a) if b <= 12 and (" " not in m[0] or a > 12 or a == b) else (year, None, None)
+    year = re.search(r"\b(1[89]\d\d|20\d\d)\b", v)
+    month = next((MONTHS[w] for w in re.findall(r"[a-z]+", v) if w in MONTHS), None)
+    day = re.search(r"\b(\d\d?)\b", v) if month else None
+    return int(year[1]) if year else None, month, int(day[1]) if day and 0 < int(day[1]) < 32 else None
+
+
+def born_relation(a: str, b: str) -> float | None:
+    """'1980-03-05', '5 March 1980' and 'born 1980' are compared by what they say: the same day is telling, the same
+    year fits, different years are different people."""
+    (ya, ma, da), (yb, mb, db) = birth_parts(a), birth_parts(b)
+    if ya and yb and ya != yb:
+        # a bare year is often worked out from an age, and then off by one
+        return -1.0 if abs(ya - yb) == 1 and not (ma and mb) else DIFFER["born"]
+    if ma and mb and (ma, da or db) != (mb, db or da):
+        return DIFFER["born"]
+    if ya and yb:
+        return AGREE["born"] if da and db else 1.5 if ma and mb else 1.0
+    return 1.5 if ma and mb and da and db else 0.0 if fold(a) != fold(b) else AGREE["born"]
 
 
 def _clue_steps(a: dict, b: dict, step) -> None:
@@ -406,10 +441,10 @@ def _pages(report: Report) -> dict[str, Page]:
             p.add("phone", f.value)
         elif f.category == "location" and "gps" not in title.lower() and "time" not in title.lower():
             p.add("place", f.value)
-        elif f.category == "profile" and WORK_TITLE.search(title):
-            p.add("work", f.value)
         elif f.category == "profile" and BORN_TITLE.search(title):
             p.add("born", f.value)
+        elif f.category == "profile" and WORK_TITLE.search(title):
+            p.add("work", f.value)
         if f.target.kind in ("email", "phone"):
             p.add(f.target.kind, f.target.value)                         # the lookup itself ties the page to it
         for piv in f.pivots:
@@ -532,7 +567,9 @@ def resolve(report: Report) -> Resolution:
                       for w in fold(e.value).split() if len(w) > 2)
     made = frozenset(re.sub(r"[^a-z0-9]", "", fold(e.value)) for e, d, via in list(report.entities.values())
                      if e.kind == "username" and d > 0 and str(via or "").startswith("name:"))
-    told = sorted((p for p in pages.values() if p.facts), key=lambda p: (-sum(map(len, p.facts.values())), p.key))
+    # pages that say something besides a name and a picture first: they show how many people of that name there are
+    told = sorted((p for p in pages.values() if p.facts), key=lambda p: (
+        not set(p.facts) - {"name", "avatar", "link"}, -sum(map(len, p.facts.values())), p.key))
     res.blank = [p for p in pages.values() if not p.facts]
 
     given = _given(report)
@@ -567,8 +604,8 @@ def resolve(report: Report) -> Resolution:
             loose_ok = (set(p.facts.get("name", ())) <= set(g.facts.get("name", ()))
                         and not any(w.startswith("different") for w in why)
                         and not _names_clash(p.facts, g.facts, handles, made))
-            if s >= JOIN or loose_ok:
-                best, score = g, s
+            if (s >= JOIN or loose_ok) and (best is None or s > score or len(g.pages) > len(best.pages)):
+                best, score = g, s          # as good a fit with two people of that name: the better-known one
         if best is None:
             best = Person()
             res.people.append(best)

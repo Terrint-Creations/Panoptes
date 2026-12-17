@@ -246,7 +246,13 @@ class Context:
         async with self._pool(), bulk, self._host_sem(url):
             try:
                 self.requests += 1
-                r = await asyncio.wait_for(self.client.request(method, url, **kw), limit)
+                try:
+                    r = await asyncio.wait_for(self.client.request(method, url, **kw), limit)
+                except (httpx.RemoteProtocolError, httpx.ReadError):
+                    if method != "GET":
+                        raise
+                    # the server hung up without an answer, usually on a connection kept open: ask once more
+                    r = await asyncio.wait_for(self.client.request(method, url, **kw), limit)
                 self._down.pop(host, None)
                 if self.cache is not None:
                     self.cache.answered.add(host)

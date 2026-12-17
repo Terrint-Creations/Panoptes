@@ -11,6 +11,7 @@ import dns.exception
 import httpx
 
 from panoptes.config import CACHE_DIR
+from panoptes.http import ssl_context
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import USER_AGENT, Context, Source
 
@@ -270,7 +271,7 @@ class RegistrationSource(Source):
         ctx.progress(self.name, entity, 0, total)
         sem = asyncio.Semaphore(min(ctx.options.concurrency, 30))
         # holehe modules expect their own client semantics (no auto-redirects).
-        async with httpx.AsyncClient(timeout=ctx.options.timeout, headers={"User-Agent": USER_AGENT},
+        async with httpx.AsyncClient(verify=ssl_context(), timeout=ctx.options.timeout, headers={"User-Agent": USER_AGENT},
                                      proxy=ctx.config.get("proxy") or None) as client:
             async def run(fn):
                 out: list[dict] = []

@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import httpx
 
+from panoptes.http import ssl_context
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import USER_AGENT, Context, Source, extract_emails
 
@@ -119,7 +120,7 @@ class OnionSearchSource(Source):
             return
         needle = entity.value.lower()
         seen = set()
-        async with httpx.AsyncClient(proxy=proxy, timeout=60, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as tor:
+        async with httpx.AsyncClient(verify=ssl_context(), proxy=proxy, timeout=60, follow_redirects=True, headers={"User-Agent": USER_AGENT}) as tor:
             for engine, template in ONION_ENGINES.items():
                 q = quote_plus(f'"{entity.value}"' if " " in entity.value else entity.value)
                 try:
@@ -158,7 +159,7 @@ class OnionScanSource(Source):
             ctx.log("onionscan: Tor isn't available", "warning")
             return
         base_url = f"http://{entity.value}/"
-        async with httpx.AsyncClient(proxy=proxy, timeout=60, follow_redirects=True,
+        async with httpx.AsyncClient(verify=ssl_context(), proxy=proxy, timeout=60, follow_redirects=True,
                                      headers={"User-Agent": USER_AGENT}) as tor:
             try:
                 r = await tor.get(base_url)

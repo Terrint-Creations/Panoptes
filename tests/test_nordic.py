@@ -108,9 +108,9 @@ def test_company_roles_with_birth_date_address_and_companies():
         "proff.no/rolles": _proff(rolePersons={"businessPersons": [person, {"name": "Ola Testmann", "personId": "43"}]})},
         only="_on_proff_no")
     said = {f.title: f.value for f in got}
-    assert said["Company roles, Norway born"] == "1980-01-02"
-    assert said["Address (Company roles, Norway)"] == "Prøveveien 1, 0001 Oslo, Norway"
-    assert said["Styreleder (Norway)"] == "Kari Testmann - Styreleder, Prøve AS"
+    assert said["Proff.no born"] == "1980-01-02"
+    assert said["Address (Proff.no)"] == "Prøveveien 1, 0001 Oslo, Norway"
+    assert said["Styreleder (Proff.no)"] == "Kari Testmann - Styreleder, Prøve AS"
     assert len({f.url for f in got}) == 1                       # all on one page, so one person decides them all
 
 
@@ -164,3 +164,11 @@ def test_hacker_news_author_who_keeps_giving_out_an_address():
     assert got[-1].data["username"] == "jd" and got[-1].category == "account"
     got, _ = run("email-traces", "jane@x.example", {"hn.algolia": {"hits": hits[:1]}}, "email", only="_on_hackernews")
     assert all(f.category == "web" for f in got)
+
+
+def test_german_file_names_the_country_by_its_code():
+    got, _ = run("europe-people", "Anna Test", {"lobid": {"member": [{
+        "id": "https://d-nb.info/gnd/1", "preferredName": "Test, Anna",
+        "geographicAreaCode": [{"id": "https://d-nb.info/standards/vocab/gnd/geographic-area-code#XA-IS", "label": "Island"}]}]}},
+        only="_on_gnd")
+    assert [f.value for f in got if f.category == "location"] == ["Iceland"]

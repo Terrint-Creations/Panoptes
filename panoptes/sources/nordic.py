@@ -265,7 +265,7 @@ class NordicSource(_People):
         raw = _first(r'id="__NEXT_DATA__"[^>]*>(.*?)</script>', r.text) if r.status_code == 200 else ""
         return json.loads(raw)["props"]["pageProps"] if raw else {}
 
-    async def _roles(self, e: Entity, ctx, country: str, base: str, search: str, kind: str) -> list[Finding]:
+    async def _roles(self, e: Entity, ctx, site: str, country: str, base: str, search: str, kind: str) -> list[Finding]:
         r = await ctx.get(f"{base}/{search}?q={quote(e.value)}", headers=PAGE_HEADERS, timeout=45)
         hits = [p for p in (self._next(r).get("rolePersons") or {}).get("businessPersons") or []
                 if same_person(p.get("name", ""), e.value)]
@@ -282,7 +282,6 @@ class NordicSource(_People):
                 roles = [x for x in d.get("roles") or [] if x.get("name")]
             a = p.get("postalAddress") or {}
             town = a.get("postPlace") or ""
-            site = f"Company roles, {country}"
             out += self._page(e, site, url, p["name"], conf=conf, place=_join(town, country),
                               born=p.get("birthDate") or "", number_of_roles=p.get("numberOfRoles"))
             if a.get("addressLine"):
@@ -290,19 +289,19 @@ class NordicSource(_People):
                 out.append(self._f(e, "location", f"Address ({site})", street, url, conf, listed_name=p["name"]))
             for x in roles:
                 role = x.get("role") or "Role"
-                out.append(self._f(e, "relationship", f"{role} ({country})", f"{p['name']} - {role}, {x['name']}", url,
+                out.append(self._f(e, "relationship", f"{role} ({site})", f"{p['name']} - {role}, {x['name']}", url,
                                    conf, person=p["name"], company=x["name"], company_number=x.get("id"),
                                    status=x.get("status")))
         return out
 
     async def _on_proff_no(self, e, ctx):
-        return await self._roles(e, ctx, "Norway", "https://www.proff.no", "rolles%C3%B8k", "rolle")
+        return await self._roles(e, ctx, "Proff.no", "Norway", "https://www.proff.no", "rolles%C3%B8k", "rolle")
 
     async def _on_proff_dk(self, e, ctx):
-        return await self._roles(e, ctx, "Denmark", "https://www.proff.dk", "rolles%C3%B8g", "rolle")
+        return await self._roles(e, ctx, "Proff.dk", "Denmark", "https://www.proff.dk", "rolles%C3%B8g", "rolle")
 
     async def _on_allabolag(self, e, ctx):
-        return await self._roles(e, ctx, "Sweden", "https://www.allabolag.se", "befattningshavare", "befattning")
+        return await self._roles(e, ctx, "Allabolag", "Sweden", "https://www.allabolag.se", "befattningshavare", "befattning")
 
     async def _on_storting(self, e: Entity, ctx) -> list[Finding]:
         """Norway: members of every Storting the open data covers."""
@@ -489,7 +488,7 @@ class EuropeSource(_People):
             name = next((n for n in names if same_person(n, e.value)), None)
             if name:
                 out += self._page(e, "German authority file", p["id"], name, conf=0.45,
-                                  place=said(p, "placeOfActivity") or said(p, "geographicAreaCode"),
+                                  place=_join(said(p, "placeOfActivity"), _land(p)),
                                   born=_join(said(p, "dateOfBirth"), said(p, "placeOfBirth")), died=said(p, "dateOfDeath"),
                                   occupation=said(p, "professionOrOccupation"), affiliation=said(p, "affiliation"),
                                   website=said(p, "homepage"), about=said(p, "biographicalOrHistoricalInformation"))
@@ -520,6 +519,13 @@ class EuropeSource(_People):
                                    f"https://cordis.europa.eu/project/id/{p.get('id') or p.get('rcn')}", 0.45,
                                    acronym=p.get("acronym"), started=p.get("startDate"), ended=p.get("endDate")))
         return out
+
+
+def _land(p: dict) -> str:
+    """The country from the file's code ('...#XA-IS' -> 'Iceland'), since its labels are in German."""
+    from panoptes.sources.interests import country_name
+    codes = [str(x.get("id", "")).rsplit("-", 1)[-1] for x in p.get("geographicAreaCode") or [] if isinstance(x, dict)]
+    return ", ".join(filter(None, map(country_name, codes)))
 
 
 def _members(raw: str) -> list[dict]:

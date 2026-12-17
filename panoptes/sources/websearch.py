@@ -122,6 +122,9 @@ def companies_in(text: str, person: str) -> list[str]:
         return []
     out = []
     for m in COMPANY_IN_TEXT.finditer(text):
+        before = text[max(0, m.start() - 24):m.start()] + m.group(1)[:12]
+        if re.search(r"©|\(c\)|copyright|^\W*(19|20)\d\d\b", before, re.I) or re.match(r"\W*(19|20)\d\d\b", m.group(1)):
+            continue                    # '© 2026 Example LLC': whose website it is, not who the person works with
         name = re.sub(r"\s+", " ", m.group(1)).strip(" .")
         words = name.split()
         while words and words[0].lower() in ("the", "and", "of", "in", "at", "for", "by", "with", "a", "an"):

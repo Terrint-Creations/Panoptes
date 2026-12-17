@@ -106,14 +106,13 @@ class _Logged(Events):
 
 
 def make_client(config: Config, options: SearchOptions) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
+    from panoptes.http import client
+    return client(
+        options.concurrency, config.get("proxy") or None,
         headers={"User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9",
                  "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7"},
         follow_redirects=True,
         timeout=httpx.Timeout(options.timeout, connect=min(options.timeout, 10)),
-        limits=httpx.Limits(max_connections=options.concurrency * 4, max_keepalive_connections=options.concurrency),
-        proxy=config.get("proxy") or None,
-        verify=True,
     )
 
 

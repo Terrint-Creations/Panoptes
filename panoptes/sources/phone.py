@@ -134,7 +134,8 @@ class PhoneRegistrationSource(Source):
             except (ImportError, AttributeError):
                 continue
         out: list[dict] = []
-        async with _httpx.AsyncClient(timeout=ctx.options.timeout, proxy=ctx.config.get("proxy") or None) as client:
+        from panoptes.http import ssl_context
+        async with _httpx.AsyncClient(verify=ssl_context(), timeout=ctx.options.timeout, proxy=ctx.config.get("proxy") or None) as client:
             async def run(f):
                 try:
                     await asyncio.wait_for(f(str(num.national_number), str(num.country_code), client, out), 30)

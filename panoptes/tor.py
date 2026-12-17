@@ -112,7 +112,7 @@ async def ensure_tor(ctx) -> str | None:
         if configured:
             return configured
         for port in (9150, 9050, PORT):
-            if _port_open(port):
+            if await asyncio.to_thread(_port_open, port):
                 return f"socks5://127.0.0.1:{port}"
         if not _tor_exe():
             _missing(ctx.log)

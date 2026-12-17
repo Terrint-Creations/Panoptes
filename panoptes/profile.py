@@ -408,11 +408,13 @@ def unconfirmed_guesses(report: Report) -> set[str]:
     """Guessed identifiers (handles made from a name, aliases, likely emails...) that nothing has tied to the
     subject yet. What's found about them is shown under Unverified leads, not as facts about the person."""
     spec = set(report.meta.get("speculative", []))
+    from panoptes.knowledge import relatives
+    family = relatives(report)
     if not spec:
-        return set()
+        return family
     trust = report.meta.get("trust", {})
     tied = {str(f.target) for f in report.findings.values() if f.data.get("corroborated_by")}
-    return {e for e in spec if e not in tied and trust.get(e, 0) < 0.8}
+    return {e for e in spec if e not in tied and trust.get(e, 0) < 0.8} | family
 
 
 def _merge(item: ProfileItem, f: Finding, conf: float | None = None) -> None:

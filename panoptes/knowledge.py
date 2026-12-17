@@ -358,6 +358,22 @@ def owned(report: Report, f: Finding, ambiguous: set[str]) -> bool:
 LINKING_EVIDENCE = ("name '", "email '", "phone '", "domain '", "username '", "same face as")
 
 
+RELATIVE = re.compile(r"\b(mother|father|parents?|brother|sister|siblings?|child|children|son|daughter|spouse|wife|"
+                      r"husband|partner|relatives?|family)\b", re.I)
+
+
+def relatives(report: Report) -> set[str]:
+    """Names followed because they are the subject's family. Their pages name the subject, as a mother's page names
+    her child, which ties the two people together but never makes them one."""
+    own = [e.value for e, d, _ in report.entities.values() if d == 0 and e.kind == "name"]
+    out = set()
+    for e, d, via in report.entities.values():
+        if d and e.kind == "name" and via and RELATIVE.search(str(via).rsplit("\u2192", 1)[-1]):
+            if not any(norm_text(e.value) == norm_text(n) for n in own):
+                out.add(str(e))
+    return out
+
+
 def doubtful_entities(report: Report) -> set[str]:
     """Entities that can't be trusted to be the subject: guessed/low-trust pivots, or pivots whose profiles name
     a different person - unless something independently ties them to the subject.
@@ -378,7 +394,7 @@ def doubtful_entities(report: Report) -> set[str]:
     # conflicts beat corroboration: a profile naming someone else outweighs a shared detail
     strong_conflict = {t for t in conflicted
                        if sum(1 for f in report.findings.values() if str(f.target) == t and f.data.get("conflicts_with")) >= 2}
-    return ((conflicted | speculative | low_trust) - corroborated - roots) | (strong_conflict - roots)
+    return ((conflicted | speculative | low_trust) - corroborated - roots) | (strong_conflict - roots) | relatives(report)
 
 
 def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
