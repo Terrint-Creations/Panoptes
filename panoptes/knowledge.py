@@ -317,7 +317,7 @@ def ambiguous_handles(report: Report) -> set[str]:
         if f.category == "alias" or (f.category == "profile" and (NAME_TITLE.search(title) or titled)):
             shown = re.split(r"\s\(@", f.value)[0]
             words = norm_text(shown).split()
-            # Words that are part of the handle itself ('asgeirsson' in 'kasgeirsson') say nothing about *which*
+            # Words that are part of the handle itself ('johansson' in 'kjohansson') say nothing about *which*
             # person it is - only the rest of the name tells namesakes apart.
             handle = re.sub(r"[^a-z0-9]", "", norm_text(f.target.value))
             toks = {w for w in words if len(w) >= 2 and w not in handle}

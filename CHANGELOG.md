@@ -37,7 +37,7 @@ brief. Confidence means something, and everything found is shown.
   whose answer settles the most. `panoptes cases brief` prints it for a saved case.
 - **Candidate board.** The People tab shows each candidate as a card, grouped into probably the subject, could be the
   subject, and other people with this name or handle. Every page and every reason is still shown.
-- **Fewer wrong people.** Two names now have to agree on both the first name and the surname: sharing only "Gunnar" or
+- **Fewer wrong people.** Two names now have to agree on both the first name and the surname: sharing only "Helgi" or
   only a surname no longer joins two people, and different middle names ("Hlynur Örn" / "Hlynur Ingi") keep them apart.
   Pages found by searching a handle made from the name itself ("janedoe", and especially "jdoe") prove little, so a
   pile of them no longer adds up to a confident match. Pages that only share a name are listed with the person, marked
@@ -53,9 +53,9 @@ brief. Confidence means something, and everything found is shown.
 - **Fewer captchas.** Each search engine learns how many queries it takes in a quarter of an hour before asking for a
   captcha, and Panoptes keeps below that, spreading the rest across other engines. What the engines taught is kept
   between runs, so a restart doesn't go straight back to an engine that just refused.
-- **Middle names you give are binding.** Search "Helgi Sighvatur Árnason" and a "Helgi Jón Árnason" is someone else:
+- **Middle names you give are binding.** Search "Helgi Páll Árnason" and a "Helgi Jón Árnason" is someone else:
   listed under other people near 0% with the reason, never offered as the subject, and his pages never lend support
-  to the person who fits your name. A middle name left out ("Helgi Árnason") or added ("Helgi Sighvatur Jón
+  to the person who fits your name. A middle name left out ("Helgi Árnason") or added ("Helgi Páll Jón
   Árnason") still fits.
 - **Þ, Ð, Æ, Ø and friends are converted, not dropped.** "Ægir Guðmundsson" used to become the handle guess
   `girgumundsson`; it is now `aegirgudmundsson`, and "Þór" matches "Thor" everywhere names are compared, guessed or

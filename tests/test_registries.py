@@ -4,30 +4,30 @@ from panoptes.sources.whitepages import business_listing, local_number
 
 
 def test_legal_form_says_which_register():
-    assert registered_in("VIKO ehf") == "IS"
+    assert registered_in("ACME ehf") == "IS"
     assert registered_in("Equinor ASA") == "NO"
     assert registered_in("Novo Nordisk A/S") == "DK"
     assert registered_in("Nokia Oyj") == "FI"
     assert registered_in("Free Mobile SAS") == "FR"
-    assert registered_in("Harbor Studio") is None
+    assert registered_in("Corner Studio") is None
 
 
 def test_register_names_match_exactly():
     assert bare("Novo Nordisk A/S") == "Novo Nordisk"
-    assert same_company("ViKo ehf.", "VIKO ehf")
-    assert not same_company("VikOat ehf.", "VIKO ehf")       # a longer name isn't the same company
+    assert same_company("Acme ehf.", "ACME ehf")
+    assert not same_company("AcmeLab ehf.", "ACME ehf")       # a longer name isn't the same company
 
 
 def test_icelandic_company_page():
     page = """<td>Póstfang</td><td>Lögheimili</td><td>Sveitarfélag</td><td>Rekstrarform</td>
-    <td>Pósthólf 49<br>999 Testfellsbær</td><td>Testatanga 6<br>102 Reykjavík</td><td>0000<br>Reykjavík</td>
+    <td>Pósthólf 1<br>200 Kópavogur</td><td>Dæmigötu 1<br>102 Reykjavík</td><td>0000<br>Reykjavík</td>
     <td>E1<br>Einkahlutafélag (ehf)</td><h3>Forráðamaður</h3><p>Jane Doe Smith - stjórnarmaður</p>
     <p>Ársreikningur</p><p>Ársreikningur</p>
     <h3>Raunverulegir eigendur</h3><p>Jane Doe Smith</p><th>Fæðingarár/mán</th><th>Búsetuland</th><th>Ríkisfang</th>
     <th>Eignarhlutur</th><th>Tegund eignahalds</th><td>1973-JÚNÍ</td><td>Ísland.</td><td>Ísland</td><td>100%</td>
     <td>Óbeint eignarhald</td>"""
     info = parse_is_company(page)
-    assert info["legal_address"] == "Testatanga 6, 102 Reykjavík"
+    assert info["legal_address"] == "Dæmigötu 1, 102 Reykjavík"
     assert info["accounts"] == 2
     (p,) = info["people"]
     assert p["name"] == "Jane Doe Smith" and p["born"] == "1973-06" and p["share"] == "100%"

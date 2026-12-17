@@ -111,10 +111,10 @@ def test_a_page_with_only_a_place_is_not_a_rival():
 
 def test_sharing_one_part_of_a_name_is_not_the_same_person():
     # a first name, or a surname, is what strangers share
-    assert name_evidence("gunnar jonsson", "gunnar sigurdsson", []) < 0
+    assert name_evidence("helgi jonsson", "helgi sigurdsson", []) < 0
     assert name_evidence("peter levy", "piotr denshank", []) < 0
     assert name_evidence("bjarki jonsson", "hlynur jonsson", []) < 0
-    assert name_evidence("helgi", "helgi sighvatur", []) < 0.5            # a single word proves next to nothing
+    assert name_evidence("helgi", "helgi pall", []) < 0.5            # a single word proves next to nothing
     # different middle names: two people, even with the same first name and surname
     assert name_evidence("hlynur orn jonsson", "hlynur ingi jonsson", []) < 0
     # a missing middle name, an initial, or an extra surname still fit
@@ -188,39 +188,39 @@ def test_benchmark_with_lookalike_strangers():
 
 
 def test_a_shorter_form_of_a_name_rules_nothing_out():
-    assert name_evidence("helgi sighvatur arnason", "helgi sighvatur", []) > 0
+    assert name_evidence("helgi pall arnason", "helgi pall", []) > 0
     from panoptes.identity import compare
-    group = {"name": {"helgi arnason": 1, "helgi sighvatur arnason": 1}}
-    assert compare(group, {"name": {"helgi sighvatur": 1}}, [])[0] > 0
+    group = {"name": {"helgi arnason": 1, "helgi pall arnason": 1}}
+    assert compare(group, {"name": {"helgi pall": 1}}, [])[0] > 0
     fuller = {"name": {"hlynur jonsson": 1, "hlynur orn jonsson": 1}}
     assert compare(fuller, {"name": {"hlynur ingi jonsson": 1}}, [])[0] < 0
 
 
 def test_a_swapped_middle_name_is_someone_else_an_added_one_is_not():
     from panoptes.identity import middle_swapped
-    g = "helgi sighvatur arnasson"
-    assert name_evidence("helgi arnasson", g, []) > 0                      # left out: fine
-    assert name_evidence("helgi sighvatur jon arnasson", g, []) > 0         # added: fine
-    assert name_evidence("helgi s arnasson", g, []) > 0                    # an initial of it: fine
-    assert name_evidence("helgi jon arnasson", g, []) < 0                  # swapped: someone else
-    assert name_evidence("helgi j arnasson", g, []) < 0
+    g = "helgi pall arnason"
+    assert name_evidence("helgi arnason", g, []) > 0                      # left out: fine
+    assert name_evidence("helgi pall jon arnason", g, []) > 0         # added: fine
+    assert name_evidence("helgi p arnason", g, []) > 0                    # an initial of it: fine
+    assert name_evidence("helgi jon arnason", g, []) < 0                  # swapped: someone else
+    assert name_evidence("helgi j arnason", g, []) < 0
     assert middle_swapped(["maria", "bjork"], ["maria", "osk"]) and not middle_swapped(["maria"], ["maria", "osk"])
-    r = _named_case("Helgi Sighvatur Árnasson", [
-        ("helgiarnasson", "a", "Helgi Jón Árnasson", [("location", "location", "Reykjavik")]),
-        ("helgiarnasson", "b", "Helgi Jón Árnasson", []),
-        ("garnasson", "c", "Helgi Árnasson", []),
-        ("helgisighvatur", "d", "Helgi Sighvatur Jón Árnasson", [])])
+    r = _named_case("Helgi Páll Árnason", [
+        ("helgiarnason", "a", "Helgi Jón Árnason", [("location", "location", "Reykjavik")]),
+        ("helgiarnason", "b", "Helgi Jón Árnason", []),
+        ("harnason", "c", "Helgi Árnason", []),
+        ("helgipall", "d", "Helgi Páll Jón Árnason", [])])
     who = resolve(r)
-    jon = next(p for p in who.people if p.label == "Helgi Jón Árnasson")
+    jon = next(p for p in who.people if p.label == "Helgi Jón Árnason")
     assert jon.probability < 0.05 and jon.why[0].startswith("a different middle name from the name you gave")
-    assert max(who.people, key=lambda p: p.probability).label != "Helgi Jón Árnasson"
-    assert any(p.label == "Helgi Sighvatur Jón Árnasson" and p.probability > jon.probability for p in who.people)
+    assert max(who.people, key=lambda p: p.probability).label != "Helgi Jón Árnason"
+    assert any(p.label == "Helgi Páll Jón Árnason" and p.probability > jon.probability for p in who.people)
 
 
 def test_letters_and_nicknames():
     from panoptes.sources.phone import username_candidates
-    assert fold("Hallsteinn Þór Ólason") == "hallsteinn thor olason"
-    assert name_evidence(fold("Hallsteinn Thor Olason"), fold("Hallsteinn Þór Ólason"), []) > 0
+    assert fold("Hallgrímur Þór Ólason") == "hallgrimur thor olason"
+    assert name_evidence(fold("Hallgrimur Thor Olason"), fold("Hallgrímur Þór Ólason"), []) > 0
     assert "aegirgudmundsson" in username_candidates("Ægir Guðmundsson")
     assert 0 < name_evidence("bill smith", "william smith", []) < name_evidence("william smith", "william smith", [])
     assert name_evidence("siggi jonsson", "sigurdur jonsson", []) > 0

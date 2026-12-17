@@ -20,7 +20,7 @@ class Entity:
     def key(self) -> tuple[str, str]:
         v = " ".join(self.value.split()).lower()
         if self.kind in ("name", "company", "location"):
-            # "Bjartmár Ásgeirsson" and "Bjartmar Ásgeirsson" are the same person typed on different keyboards.
+            # "Bjartmár Ásgeirsson" and "Bjartmar Asgeirsson" are the same person typed on different keyboards.
             import unicodedata
             v = v.replace("ð", "d").replace("þ", "th").replace("æ", "ae").replace("ø", "o")
             v = "".join(c for c in unicodedata.normalize("NFKD", v) if not unicodedata.combining(c))

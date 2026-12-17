@@ -196,9 +196,9 @@ def nickname_of(a: str, b: str) -> bool:
 
 
 def middle_swapped(mx: list[str], my: list[str]) -> bool:
-    """Has a middle name been swapped for another? Each side shows one the other lacks: 'Helgi Sighvatur Árnason' /
-    'Helgi Jón Árnason'. A middle name added ('Helgi Sighvatur Jón Árnason') or left out ('Helgi Árnason') is
-    how people write their own names; swapping one is how two different people are named. 'S.' fits 'Sighvatur'."""
+    """Has a middle name been swapped for another? Each side shows one the other lacks: 'Helgi Páll Árnason' /
+    'Helgi Jón Árnason'. A middle name added ('Helgi Páll Jón Árnason') or left out ('Helgi Árnason') is
+    how people write their own names; swapping one is how two different people are named. 'P.' fits 'Páll'."""
     only_x = [m for m in mx if not any(_token_same(m, n) for n in my)]
     only_y = [n for n in my if not any(_token_same(m, n) for m in mx)]
     return bool(only_x and only_y)
@@ -324,7 +324,7 @@ def compare(a: dict, b: dict, handles: list[str], made: frozenset = frozenset())
         shorter = set(clash[1].split()) <= set(x.split()) and set(clash[2].split()) <= set(y.split())
         if s > 0 and clash[0] <= -2.0 and not shorter:
             # 'Hlynur Jónsson' fits, but the fuller 'Hlynur Örn Jónsson' rules it out. A shorter form of the matching
-            # name ('Helgi Árnason' beside 'Helgi Sighvatur Árnason') rules nothing out.
+            # name ('Helgi Árnason' beside 'Helgi Páll Árnason') rules nothing out.
             s, x, y = clash
         step("name", s, x if s > 0 else f"{x} / {y}")
     _clue_steps(a, b, step)
@@ -548,7 +548,7 @@ def resolve(report: Report) -> Resolution:
         return "fit" if any(name_evidence(x, y, []) > 0 for x in names for y in gnames) else None
 
     def apart(a: dict, b: dict) -> bool:
-        # 'Helgi Jón Árnason' shares 'Jón' with 'Helgi Sighvatur Jón Árnason', but when you said 'Helgi Sighvatur
+        # 'Helgi Jón Árnason' shares 'Jón' with 'Helgi Páll Jón Árnason', but when you said 'Helgi Páll
         # Árnason' the first is someone else and must not lend his pages to the second
         return {side(a), side(b)} == {"swap", "fit"}
 

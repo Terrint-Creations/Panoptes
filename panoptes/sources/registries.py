@@ -52,7 +52,7 @@ SUFFIX_COUNTRY = {
 
 
 def registered_in(company: str) -> str | None:
-    """'VIKO ehf' -> 'IS', 'Equinor ASA' -> 'NO'; None when the name carries no country's legal form."""
+    """'ACME ehf' -> 'IS', 'Equinor ASA' -> 'NO'; None when the name carries no country's legal form."""
     low = company.lower().strip().rstrip(".")
     for cc, pat in SUFFIX_COUNTRY.items():
         if re.search(rf"(?:^|\s)(?:{pat})\.?$", low):
@@ -68,7 +68,7 @@ def bare(company: str) -> str:
 
 
 def same_company(a: str, b: str) -> bool:
-    """The same registered name, legal form aside - registers are exact, and 'VikOat' isn't 'ViKo'."""
+    """The same registered name, legal form aside - registers are exact, and 'AcmeLab' isn't 'Acme'."""
     na, nb = norm_org(bare(a)), norm_org(bare(b))
     return bool(na) and na == nb
 
