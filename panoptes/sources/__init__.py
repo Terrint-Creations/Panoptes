@@ -12,6 +12,8 @@ from panoptes.sources.exposure import ExposureInferenceSource, RansomwareSource,
 from panoptes.sources.infra import (ASNSource, MailSecuritySource, ThreatFeedsSource, VulnIntelSource, WebSecuritySource)
 from panoptes.sources.objects import HashLookupSource, MacVendorSource, VINSource
 from panoptes.sources.works import EmailFootprintSource, OrganisationRecordsSource, PublishedWorksSource
+from panoptes.sources.forums import EmailTracesSource, ForumProfilesSource
+from panoptes.sources.nordic import EuropeSource, IcelandSource, NordicSource
 from panoptes.sources.pursuits import PursuitsSource
 from panoptes.sources.interests import InterestProfilesSource, PackageAuthorsSource
 from panoptes.sources.clues import ClueSearchSource
@@ -76,7 +78,7 @@ SOURCES: list[Source] = [
     DeHashedSource(), SnusbaseSource(), LeakCheckProSource(), IntelXSource(), EmailFootprintSource(), ExposureInferenceSource(),
     # phone / name
     PhoneInfoSource(), PhoneRegistrationSource(), NumverifySource(), PhoneLeadsSource(), NameUsernamesSource(),
-    NameLeadsSource(), NameDirectorySource(), WikidataSource(), WhitePagesSource(), USPeopleSource(), SocialPageReaderSource(), PublishedWorksSource(), PursuitsSource(), ClueSearchSource(),
+    NameLeadsSource(), NameDirectorySource(), WikidataSource(), WhitePagesSource(), USPeopleSource(), SocialPageReaderSource(), PublishedWorksSource(), PursuitsSource(), IcelandSource(), NordicSource(), EuropeSource(), ForumProfilesSource(), EmailTracesSource(), ClueSearchSource(),
     # companies & people networks
     SexOffenderRegistrySource(), USRecordsSource(), USOpenRecordsSource(), OffshoreLeaksSource(), USASpendingSource(),
     GLEIFSource(), OpenCorporatesSource(), CompaniesHouseSource(), EDGARSource(), LittleSisSource(), OpenSanctionsSource(),

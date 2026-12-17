@@ -16,11 +16,15 @@ from panoptes.models import Entity, Finding
 from panoptes.sources.works import _Named, same_person
 
 
+FIS_SPORTS = {"AL": "alpine skiing", "CC": "cross-country skiing", "JP": "ski jumping", "NK": "Nordic combined",
+              "SB": "snowboard", "FS": "freestyle", "MA": "masters", "GS": "grass skiing", "TM": "telemark", "SS": "speed skiing"}
+
+
 class PursuitsSource(_Named):
     name = "pursuits"
     kinds = ("name",)
     description = ("Competitions, sport and hobbies by name: chess (FIDE, US Chess), Go (European Go Database), World Cube "
-                   "Association, trail running (UTMB), powerlifting, speed skating, Olympians (Olympedia), professional "
+                   "Association, trail running (UTMB), skiing (FIS), powerlifting, speed skating, Olympians (Olympedia), professional "
                    "athletes (TheSportsDB) and iNaturalist observers")
 
     def _page(self, e: Entity, site: str, url: str, shown: str, conf: float = 0.5, place: str = "", born: str = "",
@@ -41,6 +45,31 @@ class PursuitsSource(_Named):
             out.append(Finding(category="profile", title=f"{site} {title.replace('_', ' ')}", value=str(value), url=url,
                                source=self.name, target=e, confidence=conf))
         return out
+
+    async def _on_fis(self, e: Entity, ctx) -> list[Finding]:
+        """Skiers and snowboarders registered with the International Ski Federation, from club level up."""
+        parts = e.value.split()
+        r = await ctx.get("https://www.fis-ski.com/DB/general/biographies.html", timeout=30, params={
+            "lastname": parts[-1], "firstname": parts[0], "search": "true"})
+        out = []
+        for url, row in re.findall(r'<a[^>]*href="(https://www\.fis-ski\.com/DB/general/athlete-biography\.html[^"]*)"[^>]*>(.*?)</a>',
+                                   r.text if r.status_code == 200 else "", re.S):
+            cells = [" ".join(_html.unescape(x).split()) for x in re.sub(r"<[^>]+>", "\n", row).split("\n")]
+            cells = [x for x in cells if x]
+            # 'KLAEBO Johannes Hoesflot': the surname is the part in capitals
+            raw = next((x for x in cells if len(x.split()) > 1 and x.split()[0].isupper()), "")
+            last = [w for w in raw.split() if w.isupper() and len(w) > 1]
+            shown = " ".join([w for w in raw.split() if w not in last] + [w.title() for w in last])
+            if not same_person(shown, e.value):
+                continue
+            nation = next((x for x in cells if re.fullmatch(r"[A-Z]{3}", x)), "")
+            born = next((x for x in cells if re.fullmatch(r"\d\d-\d\d-\d{4}", x)), "") or next(
+                (x for x in cells if re.fullmatch(r"(19|20)\d\d", x)), "")
+            after = cells[cells.index(raw):]
+            club = next((x for i, x in enumerate(after) if i and after[i - 1] in FIS_SPORTS and x not in FIS_SPORTS), "")
+            out += self._page(e, "FIS skiing", _html.unescape(url), shown, place=FED.get(nation, nation), born=born,
+                              discipline=next((FIS_SPORTS[x] for x in after if x in FIS_SPORTS), ""), club=club)
+        return out[:40]
 
     async def _on_fide(self, e: Entity, ctx) -> list[Finding]:
         from panoptes.sources.works import _fold

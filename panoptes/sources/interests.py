@@ -45,7 +45,8 @@ class InterestProfilesSource(ProfileReaders):
     name = "interest-profiles"
     kinds = ("username",)
     description = ("Interests and skills by handle: Kaggle, CodeChef, DMOJ, Manifold, Monkeytype, TETR.IO, Online-Go, "
-                   "Bandcamp, Mixcloud, Audius, ListenBrainz, Untappd, PeerTube and Fandom - with the name, town, employer "
+                   "Bandcamp, Mixcloud, Audius, ListenBrainz, Untappd, PeerTube, Fandom, Observable, Trello, HackerRank, "
+                   "Misskey and Pixelfed - with the name, town, employer "
                    "and linked handles those profiles show")
 
     async def _on_kaggle(self, u, e, ctx):
@@ -69,6 +70,84 @@ class InterestProfilesSource(ProfileReaders):
         if d.get("totalCompetitions"):
             o.field("competitions entered", d["totalCompetitions"], conf=0.9)
         o.avatar(d.get("userAvatarUrl"))
+        return o.items
+
+    async def _on_observable(self, u, e, ctx):
+        d = await self._json(ctx, f"https://api.observablehq.com/user/@{quote(u)}")
+        if not d or not _same(d.get("login"), u):
+            return []
+        o = _Out(self.name, e, "Observable", f"https://observablehq.com/@{d['login']}")
+        o.account()
+        o.name(d.get("name"))
+        o.bio(d.get("bio"))
+        website(o, d.get("home_url"))
+        o.avatar(d.get("avatar_url"))
+        return o.items
+
+    async def _on_trello(self, u, e, ctx):
+        d = await self._json(ctx, f"https://trello.com/1/members/{quote(u)}",
+                             params={"fields": "fullName,bio,url,username,avatarUrl"})
+        if not d or not _same(d.get("username"), u):
+            return []
+        o = _Out(self.name, e, "Trello", d.get("url") or f"https://trello.com/u/{u}")
+        o.account()
+        if not _same(d.get("fullName"), u):
+            o.name(d.get("fullName"))
+        o.bio(d.get("bio"))
+        o.avatar(d["avatarUrl"] + "/170.png" if d.get("avatarUrl") else None)
+        return o.items
+
+    async def _on_hackerrank(self, u, e, ctx):
+        d = (await self._json(ctx, f"https://www.hackerrank.com/rest/contests/master/hackers/{quote(u)}/profile") or {}).get("model") or {}
+        if not _same(d.get("username"), u) or d.get("deleted"):
+            return []
+        o = _Out(self.name, e, "HackerRank", f"https://www.hackerrank.com/profile/{d['username']}")
+        o.account(created=(d.get("created_at") or "")[:10], followers=d.get("followers_count"))
+        shown = d.get("name") or ""
+        if "@" in shown:                     # some sign up with their address as the name
+            o.email(shown)
+        else:
+            o.name(shown)
+        o.location(d.get("country"))
+        o.field("school", d.get("school"))
+        o.field("employer", d.get("company"))
+        o.field("job title", d.get("job_title") or d.get("jobs_headline"))
+        o.bio(d.get("short_bio"))
+        website(o, d.get("website"))
+        if "linkedin.com/in/" in str(d.get("linkedin_url") or ""):
+            o.field("linked LinkedIn profile", d["linkedin_url"], url=d["linkedin_url"])
+        linked(o, "github", d.get("github_url"), u)
+        if "hackerrank/assets/gravatar" not in str(d.get("avatar")):
+            o.avatar(d.get("avatar"))
+        return o.items
+
+    async def _on_misskey(self, u, e, ctx):
+        r = await ctx.post("https://misskey.io/api/users/show", json={"username": u}, headers=API_HEADERS, timeout=20)
+        d = r.json() if r.status_code == 200 else {}
+        if not _same(d.get("username"), u):
+            return []
+        o = _Out(self.name, e, "Misskey", f"https://misskey.io/@{d['username']}")
+        o.account(created=(d.get("createdAt") or "")[:10], followers=d.get("followersCount"), posts=d.get("notesCount"))
+        o.name(re.sub(r":\w+:", "", d.get("name") or "").strip())
+        o.location(d.get("location"))
+        o.bio(d.get("description"))
+        o.field("birthday", d.get("birthday"))
+        for x in d.get("fields") or []:
+            website(o, x.get("value"))
+        o.avatar(d.get("avatarUrl"))
+        return o.items
+
+    async def _on_pixelfed(self, u, e, ctx):
+        d = await self._json(ctx, "https://pixelfed.social/api/v1/accounts/lookup", params={"acct": u})
+        if not d or not _same(d.get("username"), u):
+            return []
+        o = _Out(self.name, e, "Pixelfed", d.get("url") or f"https://pixelfed.social/{u}")
+        o.account(created=(d.get("created_at") or "")[:10], followers=d.get("followers_count"), posts=d.get("statuses_count"))
+        if not _same(d.get("display_name"), u):
+            o.name(d.get("display_name"))
+        o.bio(_text(d.get("note") or ""))
+        website(o, d.get("website"))
+        o.avatar(d.get("avatar"))
         return o.items
 
     async def _on_codechef(self, u, e, ctx):

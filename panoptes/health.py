@@ -27,6 +27,9 @@ OWN_PROBES = {
     "sk-registry": ("company", "ESET, spol. s r.o."), "ee-registry": ("company", "Bolt Technology OÜ"),
     "lv-registry": ("company", "Printful Latvia SIA"), "us-open-records": ("name", "John Smith"),
     "abuse-reports": ("ip", "185.220.101.1"), "pgp-keys": ("email", "info@mailvelope.com"), "pursuits": ("name", "Fabiano Caruana"),
+    "iceland": ("name", "Katrín Jakobsdóttir"), "nordic-people": ("name", "Erna Solberg"),
+    "europe-people": ("name", "Angela Merkel"), "forum-profiles": ("username", "codinghorror"),
+    "email-traces": ("email", "lamby@debian.org"),
 }
 # sources that check thousands of sites: too heavy for a quick health check, run with --all
 HEAVY = {"accounts", "walled-accounts", "registrations", "site-discovery", "alt-accounts", "darkweb-search",
