@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 2.0.0
+
+Investigator release: Panoptes works out who the pages belong to, takes descriptions as well as identifiers,
+and answers with a one-page brief. Includes the never-published 1.5.0 below.
 
 - **Tell me what you know.** Type a description instead of an identifier: "Anna, climbs, around Bergen, went to NTNU,
   maybe annak_92, born about 1992". Panoptes reads it into clues. Emails, numbers, handles, links and full names in it
@@ -88,7 +91,7 @@
 - **Is this them?** One question, about the person whose answer settles the most; it re-scores the whole case.
 - Leads from pages that are probably somebody else's are searched as unverified leads.
 
-## 1.5.0
+## 1.5.0 (not published separately; part of 2.0.0)
 
 Truth release: confidence should mean something, and everything found is shown.
 
