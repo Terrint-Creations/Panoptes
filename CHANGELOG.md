@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
+
+Usernames the subject really uses are searched as thoroughly as the name, Iceland is covered much more closely,
+Britain and Germany are new, text in pictures can be read on the graphics card, and the Overview shows the person.
 
 - **A confirmed username is searched in full.** When an account found by name shows the subject's whole name, middle
   name included, or their own email or phone, its username is treated as theirs: it gets the same full search as the
