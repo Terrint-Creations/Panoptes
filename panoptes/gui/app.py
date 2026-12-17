@@ -136,13 +136,66 @@ class Bridge(QObject, Events):
     def on_log(self, level, message): self.log.emit(level, message)
 
 
+class TargetField(QLineEdit):
+    """The search field. Enter closes the target being typed with '; ' so the next one can be typed straight away;
+    the Search button or Ctrl+Enter starts the search."""
+    submitted = Signal()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Return, Qt.Key_Enter):
+            if e.modifiers() & Qt.ControlModifier:
+                self.submitted.emit()
+            else:
+                self.next_target()
+            e.accept()
+            return
+        super().keyPressEvent(e)
+
+    def next_target(self):
+        from panoptes.morsel import is_headers
+        text = self.text().rstrip()
+        if text and not is_headers(text):               # pasted email headers are one target, whatever they contain
+            self.setText(text.rstrip("; ") + "; ")
+        self.setCursorPosition(len(self.text()))
+
+
+class WrappingBar(QWidget):
+    """Two groups of controls side by side, or the second below the first when the window is too narrow for both."""
+
+    def __init__(self, left: QWidget, right: QWidget):
+        super().__init__()
+        self.left, self.right, self.wrapped = left, right, False
+        self.grid = QGridLayout(self)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setColumnStretch(1, 1)
+        self.grid.addWidget(left, 0, 0)
+        self.grid.addWidget(right, 0, 2)
+
+    def _both(self) -> int:
+        return self.left.minimumSizeHint().width() + self.right.minimumSizeHint().width() + 2 * self.grid.horizontalSpacing()
+
+    def minimumSizeHint(self):
+        size = self.grid.minimumSize()
+        size.setWidth(max(self.left.minimumSizeHint().width(), self.right.minimumSizeHint().width()))
+        return size
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        wrap = self.width() < self._both()
+        if wrap != self.wrapped:
+            self.wrapped = wrap
+            self.grid.removeWidget(self.right)
+            self.grid.addWidget(self.right, *((1, 0, Qt.AlignLeft) if wrap else (0, 2)))
+            self.updateGeometry()
+
+
 class SearchWorker(QThread):
     done = Signal(object)
 
     def __init__(self, targets: list[Entity], options: SearchOptions, bridge: Bridge, report: Report | None = None,
                  via: str | None = None, resume: bool = False, case_id: int | None = None):
         super().__init__()
-        self.resume = resume
+        self.resume, self.stopped = resume, False
         self.targets, self.bridge, self.base_report, self.via = targets, bridge, report, via
         self.engine = Engine(Config.load(), options, bridge)
         self.engine.autosave, self.engine.case_id = True, case_id
@@ -176,6 +229,7 @@ class SearchWorker(QThread):
         self.done.emit(self.engine.report)
 
     def stop(self):
+        self.stopped = True
         if self.loop and self.task and not self.task.done():
             self.loop.call_soon_threadsafe(self.task.cancel)
 
@@ -793,7 +847,7 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(16, 12, 16, 8)
         root.setSpacing(10)
         root.addLayout(self._build_search_bar())
-        root.addLayout(self._build_options_bar())
+        root.addWidget(self._build_options_bar())
 
         vsplit = QSplitter(Qt.Vertical)
         hsplit = QSplitter(Qt.Horizontal)
@@ -921,13 +975,14 @@ class MainWindow(QMainWindow):
         logo = QLabel(f"<span style='color:{ACCENT};font-size:22px;font-weight:700;letter-spacing:3px'>◉ PANOPTES</span>")
         row.addWidget(logo)
         row.addSpacing(12)
-        self.target = QLineEdit()
+        self.target = TargetField()
         self.target.setObjectName("target")
         self.target.setPlaceholderText("username, email, phone, domain, IP, URL, wallet, company, \"Full Name\" - or "
                                        "what you know: \"Anna, climbs, around Bergen, born about 1992\"")
-        self.target.setToolTip("Separate several targets with ;\nA description is read into clues: exact identifiers "
+        self.target.setToolTip("Enter adds the target and lets you type the next one (the same as typing ;)\n"
+                               "Ctrl+Enter or the Search button starts the search\n\nA description is read into clues: exact identifiers "
                                "in it are searched, and everyone found is scored against the rest")
-        self.target.returnPressed.connect(self.start_search)
+        self.target.submitted.connect(self.start_search)
         row.addWidget(self.target, 1)
         browse = QToolButton()
         browse.setText("📎")
@@ -941,6 +996,7 @@ class MainWindow(QMainWindow):
         row.addWidget(self.kind)
         self.search_btn = QPushButton("Search")
         self.search_btn.setObjectName("primary")
+        self.search_btn.setToolTip("Search everything in the list (Ctrl+Enter)")
         self.search_btn.clicked.connect(self.start_search)
         row.addWidget(self.search_btn)
         self._add_time_slider(row)
@@ -953,7 +1009,35 @@ class MainWindow(QMainWindow):
         self.invest_btn.setToolTip("Fill out a form with everything you know and run every capability")
         self.invest_btn.clicked.connect(self.open_investigation)
         row.addWidget(self.invest_btn)
+        self.bell = QToolButton()
+        self.bell.setCheckable(True)
+        self.bell.setChecked(Config.load().get("bell") != "off")
+        self.bell.toggled.connect(self._bell_toggled)
+        self._show_bell()
+        row.addWidget(self.bell)
         return row
+
+    def _show_bell(self):
+        on = self.bell.isChecked()
+        self.bell.setText("🔔" if on else "🔕")
+        self.bell.setAccessibleName("Sound on" if on else "Sound off")
+        self.bell.setToolTip("Sound is on: the bell rings when a search finishes. Click to turn it off." if on else
+                             "Sound is off. Click to hear the bell when a search finishes.")
+
+    def _bell_toggled(self, on: bool):
+        from panoptes.gui.sound import ding
+        self._show_bell()
+        cfg = Config.load()                              # what the settings window may have saved since
+        cfg.set("bell", "on" if on else "off")
+        cfg.save()
+        if on:
+            ding()                                       # what it will sound like
+
+    def _ring(self, report: Report | None):
+        """Ring when a whole search is done: not after Stop, and not while follow-up searches are still queued."""
+        if report and self.bell.isChecked() and not self.pending and not getattr(self.worker, "stopped", False):
+            from panoptes.gui.sound import ding
+            ding()
 
     def _add_time_slider(self, row):
         from panoptes.planner import MAX_MINUTES, MIN_MINUTES
@@ -1045,7 +1129,11 @@ class MainWindow(QMainWindow):
                                 + "\n".join(f"{k}: {v}" for k, v in PROFILE_HELP.items()))
         row.addWidget(self.profile)
         self._refresh_sources()
-        row.addStretch(1)
+        left, right = QWidget(), QWidget()
+        row.setContentsMargins(0, 0, 0, 0)
+        left.setLayout(row)
+        row = QHBoxLayout(right)
+        row.setContentsMargins(0, 0, 0, 0)
         row.addWidget(QLabel("Filter"))
         self.filter = QLineEdit()
         self.filter.setPlaceholderText("text…")
@@ -1060,7 +1148,7 @@ class MainWindow(QMainWindow):
         self.min_conf.valueChanged.connect(lambda v: (self.min_conf_label.setText(f"{v}%"), self._apply_filter()))
         row.addWidget(self.min_conf)
         row.addWidget(self.min_conf_label)
-        return row
+        return WrappingBar(left, right)
 
     def _time_changed(self, minutes: int):
         from panoptes.planner import limit_seconds
@@ -1309,6 +1397,7 @@ class MainWindow(QMainWindow):
             self._show_breaches(report)
             self.last_profile = profile
             self._show_people(profile)
+        self._ring(report)
         if self.pending:
             ents, only = self.pending.pop(0)
             QTimer.singleShot(200, lambda: self.extend_case(ents, only))

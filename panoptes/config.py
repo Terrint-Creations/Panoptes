@@ -122,7 +122,7 @@ CHOICES: dict[str, tuple[str, ...]] = {"browser_engine": ("auto", "panoptes", "s
                                        "browser_window": ("hidden", "visible", "headless"),
                                        "captcha_help": ("ask", "skip"),
                                        "web_cache": ("on", "off"), "evidence_vault": ("on", "off"),
-                                       "memory_links": ("off", "on")}
+                                       "memory_links": ("off", "on"), "bell": ("on", "off")}
 # Logins where a separate throwaway account is strongly recommended: automated lookups can get an account
 # rate-limited, checkpointed or banned, and the account is visible to the site as the one doing the looking.
 BURNER_KEYS = {"facebook_c_user", "facebook_xs", "linkedin_li_at", "instagram_sessionid", "x_auth_token", "x_ct0"}

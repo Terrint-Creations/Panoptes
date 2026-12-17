@@ -62,4 +62,4 @@ panoptes-gui = "panoptes.gui.app:main"
 include = ["panoptes*"]
 
 [tool.setuptools.package-data]
-panoptes = ["assets/*.ico", "assets/*.png"]
+panoptes = ["assets/*.ico", "assets/*.png", "assets/*.wav"]
