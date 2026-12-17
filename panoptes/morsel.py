@@ -295,7 +295,7 @@ def read(text: str, year: int | None = None) -> Clues:
             continue
         if len(parts) >= 2 and detect_kind(" ".join(parts)) == "name":
             c.names.append(" ".join(parts))
-        elif len(parts) == 1 and not c.first and parts[0].lower() not in HOBBIES and m.start() < 40:
+        elif len(parts) == 1 and not c.first and not c.names and parts[0].lower() not in HOBBIES and m.start() < 40:
             c.first.append(parts[0])
     for k in ("names", "first", "handles", "emails", "masked", "phones", "urls", "places", "schools", "work", "jobs",
               "hobbies"):

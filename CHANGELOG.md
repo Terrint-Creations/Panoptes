@@ -47,6 +47,8 @@
 - **Descriptions read the pages, not just the snippets.** The leading candidates' result pages are opened and
   every clue found beside the candidate's name (the town, the club, a birth year in range) is quoted and counts for
   them. Pages behind logins aren't tried; a site that refuses is left alone.
+- **Screenshots of a bio:** text read from an image that describes a person (a name or first name plus places,
+  schools, work, hobbies or a birth year) is offered as a description lead to search with one click.
 - `panoptes benchmark --vague` measures descriptions on invented people (six people per first name): with a first name
   and one clue the subject is among the top three candidates 73% of the time, with two 92%, with three 100%.
   `--lookalike` makes the strangers share the subject's first name or surname.

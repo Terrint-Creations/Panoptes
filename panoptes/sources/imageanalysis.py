@@ -111,6 +111,19 @@ def parse_coordinates(text: str) -> list[tuple[float, float]]:
 
 # ----------------------------------------------------------------------------- OCR
 
+def description_lead(text: str) -> tuple[str, str] | None:
+    """A screenshot's text that describes a person (a bio: 'Anna · Bergen · climber · NTNU'): the text to search as
+    clues and what was read from it. Only a name, or a first name with two more clues, is worth offering."""
+    from panoptes.morsel import read
+    # each line of a screenshot is its own piece ('Anna' / 'Lives in Bergen' / 'Climber')
+    parts = [" ".join(x.split()) for x in re.split(r"[\n·|•]+", text)]
+    flat = ", ".join(x.strip(" ,") for x in parts if x.strip(" ,"))[:600]
+    c = read(flat)
+    loose = len(c.places) + len(c.schools) + len(c.work) + len(c.jobs) + len(c.hobbies) + bool(c.born)
+    if c.names and loose or c.first and loose >= 2:
+        return flat, c.summary()
+    return None
+
 _ocr_engine = None
 
 
@@ -155,6 +168,10 @@ class ImageTextSource(Source):
         full = "\n".join(t for t, _ in lines)
         yield Finding(category="text", title="Text in image (OCR)", value=full[:1500], source=self.name, target=entity,
                       confidence=0.85, data={"lines": len(lines)})
+        lead = description_lead(full)
+        if lead:
+            yield Finding(category="lead", title="Description in image (search it as clues)", value=lead[1],
+                          source=self.name, target=entity, confidence=0.5, pivots=[Entity("clues", lead[0])])
         from panoptes.sources.geo import geo_findings, nominatim
         coords = parse_coordinates(full)
         for lat, lon in coords[:3]:

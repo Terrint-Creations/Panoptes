@@ -84,3 +84,11 @@ def test_reading_a_candidate_page_quotes_the_clues_beside_their_name():
     q = quotes("Anna Kvalheim is a Chess player from Tromso. Born 1991.", "Anna Kvalheim", c)
     assert set(q) == {"chess", "born 1991", "Tromsø"} and "Kvalheim" in q["chess"]
     assert quotes("Tromsø is a city. Chess is a game.", "Anna Kvalheim", c) == {}       # not about her
+
+
+def test_a_screenshot_bio_is_offered_as_clues():
+    from panoptes.sources.imageanalysis import description_lead
+    text, said = description_lead("Anna\nLives in Bergen\nClimber · went to NTNU\nborn 1994")
+    assert text.startswith("Anna, Lives in Bergen") and "place Bergen" in said and "school NTNU" in said
+    assert description_lead("STOP\nMain Street\nNo parking 8-18") is None
+    assert "first name" not in description_lead("Jane Roe\nworks at Acme Widgets\nOslo")[1]
