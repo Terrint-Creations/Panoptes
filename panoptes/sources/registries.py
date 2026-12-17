@@ -11,6 +11,11 @@ dk-registry   Denmark (CVR): address, phone, email, founding date, owners.
 fi-registry   Finland (PRH / YTJ): business ID, addresses, website, founding date.
 fr-registry   France (recherche-entreprises): a company's executives with birth month - and, given a person's name,
               every French company that person runs.
+cz-registry   Czech Republic (ARES): address, founding date, directors and partners with birth date.
+sk-registry   Slovakia (RPO): address, founding date, directors and partners.
+ee-registry   Estonia (e-Business Register): address, board members and beneficial owners with birth date.
+lv-registry   Latvia (Register of Enterprises): officers with birth date - and, given a person's name, every Latvian
+              company that person is an officer of.
 
 A register is only asked about a company that looks like it is registered there - its legal suffix ('ehf', 'AS',
 'ApS', 'Oy', 'SARL'...) or the subject's known country - so a namesake company abroad isn't mistaken for it.
@@ -19,7 +24,9 @@ subject's own role, with the birth date the register shows.
 """
 from __future__ import annotations
 
+import datetime as dt
 import html as htmlmod
+import json
 import re
 
 import httpx
@@ -38,6 +45,9 @@ SUFFIX_COUNTRY = {
     "DK": r"aps|a/s|ivs|i/s|k/s|p/s",
     "FI": r"oy|oyj|ky|tmi",
     "FR": r"sas|sasu|sarl|eurl|sa|sci|snc",
+    "CZ": r"(?:spol\.?\s*)?s\.?\s?r\.\s?o|sro|a\.\s?s",       # Slovak companies use the same forms
+    "EE": r"oü|mtü",
+    "LV": r"sia",
 }
 
 
@@ -47,13 +57,14 @@ def registered_in(company: str) -> str | None:
     for cc, pat in SUFFIX_COUNTRY.items():
         if re.search(rf"(?:^|\s)(?:{pat})\.?$", low):
             return cc
-    return None
+    return "LV" if low.startswith("sia ") else None             # Latvian companies put the form first
 
 
 def bare(company: str) -> str:
     """The name without its legal form: 'Novo Nordisk A/S' -> 'Novo Nordisk' (registers search names, not forms)."""
     pat = "|".join(SUFFIX_COUNTRY.values())
-    return re.sub(rf"[\s,]+(?:{pat})\.?$", "", company.strip(), flags=re.I).strip() or company
+    name = re.sub(r'^SIA\s+(?=["\w])', "", company.strip())
+    return re.sub(rf"[\s,]+(?:{pat})\.?$", "", name, flags=re.I).strip(' "') or company
 
 
 def same_company(a: str, b: str) -> bool:
@@ -443,6 +454,246 @@ def _fr_name(p: dict) -> str:
     first = (p.get("prenoms") or "").split()[:1]
     last = re.sub(r"\s*\(.*?\)", "", p.get("nom") or "")
     return " ".join(x.title() for x in first + [last] if x)
+
+
+class CzechRegistrySource(_Registry):
+    name = "cz-registry"
+    country = "CZ"
+    description = "Czech company register (ARES): address, founding date, directors and partners with birth dates"
+    API = "https://ares.gov.cz/ekonomicke-subjekty-v-be/rest"
+
+    async def search(self, entity: Entity, ctx: Context):
+        if not self.applies(entity, ctx):
+            return
+        try:
+            r = await ctx.post(f"{self.API}/ekonomicke-subjekty/vyhledat", headers=HEADERS, timeout=25,
+                               json={"obchodniJmeno": bare(entity.value), "pocet": 50})
+            rows = r.json().get("ekonomickeSubjekty") or [] if r.status_code == 200 else []
+        except (httpx.HTTPError, ValueError):
+            return
+        c = next((x for x in rows if same_company(x.get("obchodniJmeno", ""), entity.value)), None)
+        if not c:
+            return
+        ico, shown = c["ico"], c["obchodniJmeno"]
+        url = f"https://ares.gov.cz/ekonomicke-subjekty?ico={ico}"
+        yield _f(self.name, entity, "company", "Czech company (register)", f"{shown} (IČO {ico})", url,
+                 _form_conf(self, ctx), id=ico, address=(c.get("sidlo") or {}).get("textovaAdresa"),
+                 founded=c.get("datumVzniku"), closed=c.get("datumZaniku"))
+        try:
+            r = await ctx.get(f"{self.API}/ekonomicke-subjekty-vr/{ico}", headers=HEADERS, timeout=25)
+            record = next(iter(r.json().get("zaznamy") or []), {}) if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError):
+            return
+        for f in self.people(ctx, entity, shown, url, cz_people(record)):
+            yield f
+
+
+def cz_people(record: dict) -> list[dict]:
+    """Directors and partners in a Czech register entry. Somebody struck off since is kept, marked as former."""
+    rows = [(m.get("fyzickaOsoba"), m.get("datumVymazu"), "director")
+            for o in record.get("statutarniOrgany") or [] for m in o.get("clenoveOrganu") or []]
+    rows += [((m.get("osoba") or {}).get("fyzickaOsoba"), m.get("datumVymazu"), "partner")
+             for o in record.get("spolecnici") or [] for m in o.get("spolecnik") or []]
+    out: dict[tuple, dict] = {}
+    for p, until, role in rows:
+        name = " ".join(str(x) for x in ((p or {}).get("jmeno"), (p or {}).get("prijmeni")) if x).title()
+        if not name:
+            continue
+        home = p.get("adresa") or {}
+        key = (name, p.get("datumNarozeni"), role)
+        if key in out and (until or not out[key]["until"]):
+            continue                                    # registered again later: the current entry counts
+        out[key] = {"name": name, "role": f"former {role}" if until else role, "born": p.get("datumNarozeni"),
+                    "lives_in": home.get("nazevObce"), "country": home.get("nazevStatu"), "until": until}
+    return sorted(out.values(), key=lambda r: bool(r["until"]))
+
+
+def _form_conf(source: _Registry, ctx: Context) -> float:
+    """Czech and Slovak companies share their legal forms: until the country is known, either may be a namesake."""
+    known = ctx.knowledge.country_code() if ctx.knowledge else None
+    return 0.92 if known and known.upper() == source.country else 0.75
+
+
+class SlovakiaRegistrySource(_Registry):
+    name = "sk-registry"
+    country = "SK"
+    description = "Slovak register of legal persons (RPO): address, founding date, directors and partners"
+    API = "https://api.statistics.sk/rpo/v1"
+
+    def applies(self, entity: Entity, ctx: Context) -> bool:
+        return super().applies(entity, ctx) or registered_in(entity.value) == "CZ"
+
+    async def search(self, entity: Entity, ctx: Context):
+        if not self.applies(entity, ctx):
+            return
+        try:
+            c = None
+            for active in ({"onlyActive": "true"}, {}):         # it finds any name containing the word: the living first
+                d = await ctx.get_json(f"{self.API}/search", params={"fullName": bare(entity.value), **active},
+                                       headers=HEADERS, timeout=25)
+                c = next((x for x in d.get("results") or [] if same_company(_now(x.get("fullNames")), entity.value)), None)
+                if c:
+                    break
+            if not c:
+                return
+            full = await ctx.get_json(f"{self.API}/entity/{c['id']}", headers=HEADERS, timeout=25)
+        except (httpx.HTTPError, ValueError):
+            return
+        shown, ico = _now(c.get("fullNames")), _now(c.get("identifiers"))
+        a = next((x for x in reversed(c.get("addresses") or []) if not x.get("validTo")), {})
+        street = " ".join(str(x) for x in (a.get("street"), a.get("buildingNumber") or a.get("regNumber")) if x)
+        town = " ".join(x for x in (next(iter(a.get("postalCodes") or []), ""), (a.get("municipality") or {}).get("value")) if x)
+        url = f"{self.API}/entity/{c['id']}"
+        yield _f(self.name, entity, "company", "Slovak company (register)", f"{shown} (IČO {ico})", url,
+                 _form_conf(self, ctx), id=ico, address=", ".join(x for x in (street, town) if x),
+                 founded=c.get("establishment"), closed=c.get("termination"))
+        for f in self.people(ctx, entity, shown, url, sk_people(full)):
+            yield f
+
+
+def sk_people(full: dict) -> list[dict]:
+    """Directors and partners in a Slovak register entry, current ones first; one row per person and role."""
+    out: dict[tuple, dict] = {}
+    for key, role in (("statutoryBodies", "director"), ("stakeholders", "partner")):
+        for m in full.get(key) or []:
+            n, until = m.get("personName") or {}, m.get("validTo")
+            name = " ".join([*(n.get("givenNames") or []), *(n.get("familyNames") or [])]) or n.get("formatedName")
+            if not name or (name, role) in out and (until or not out[name, role]["until"]):
+                continue
+            out[name, role] = {"name": name, "role": f"former {role}" if until else role, "until": until,
+                               "lives_in": ((m.get("address") or {}).get("municipality") or {}).get("value")}
+    return sorted(out.values(), key=lambda r: bool(r["until"]))
+
+
+def _now(rows: list | None) -> str:
+    """The value valid today from a register's list of dated values."""
+    rows = rows or []
+    return str((next((r for r in reversed(rows) if not r.get("validTo")), None) or (rows[-1] if rows else {})).get("value") or "")
+
+
+class EstoniaRegistrySource(_Registry):
+    name = "ee-registry"
+    country = "EE"
+    description = "Estonia's e-Business Register: address, board members and beneficial owners with birth dates"
+
+    async def search(self, entity: Entity, ctx: Context):
+        if not self.applies(entity, ctx):
+            return
+        site = "https://ariregister.rik.ee"
+        try:
+            d = await ctx.get_json(f"{site}/est/api/autocomplete", params={"q": bare(entity.value)}, headers=HEADERS, timeout=25)
+            c = next((x for x in d.get("data") or [] if same_company(x.get("name", ""), entity.value)), None)
+            if not c:
+                return
+            url = f"{site}/eng/company/{c['reg_code']}"
+            r = await ctx.get(url, headers={**HEADERS, "Accept": "text/html"}, timeout=30)
+        except (httpx.HTTPError, ValueError):
+            return
+        yield _f(self.name, entity, "company", "Estonian company (register)", f"{c['name']} ({c['reg_code']})", url, 0.92,
+                 id=c["reg_code"], address=", ".join(str(x) for x in (c.get("legal_address"), c.get("zip_code")) if x),
+                 former_names=c.get("historical_names"))
+        for f in self.people(ctx, entity, c["name"], url, ee_people(r.text) if r.status_code == 200 else []):
+            yield f
+
+
+def ee_people(page: str) -> list[dict]:
+    """Board members and beneficial owners on an Estonian company page. The personal code beside each name starts with
+    the birth date; only the date is kept."""
+    out: dict[str, dict] = {}
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+        cells = [" ".join(htmlmod.unescape(re.sub(r"<[^>]+>", " ", c)).split()) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+        if len(cells) < 3 or not cells[0] or re.search(r"\d", cells[0]):
+            continue
+        low = " ".join(cells[2:]).lower()
+        role = ("board member" if "board member" in low or "procurator" in low else
+                "beneficial owner" if "control" in low or "ownership" in low or "participation" in low else None)
+        code = re.fullmatch(r"([1-8])(\d\d)(\d\d)(\d\d)\d{4}", cells[1])
+        day = re.fullmatch(r"(\d\d)\.(\d\d)\.(\d{4})", cells[1])
+        if not role or not (code or day):
+            continue
+        born = f"{day[3]}-{day[2]}-{day[1]}" if day else f"{18 + (int(code[1]) - 1) // 2}{code[2]}-{code[3]}-{code[4]}"
+        p = out.setdefault(cells[0], {"name": cells[0], "role": role, "born": born})
+        if role not in p["role"]:
+            p["role"] += f" and {role}"
+    return list(out.values())
+
+
+class LatviaRegistrySource(_Registry):
+    name = "lv-registry"
+    country = "LV"
+    kinds = ("company", "name")
+    description = ("Latvia's Register of Enterprises (open data): officers with birth dates, and every Latvian company a "
+                   "person is an officer of")
+    API = "https://data.gov.lv/dati/lv/api/3/action/datastore_search"
+    COMPANIES, OFFICERS = "25e80bf3-f107-4ab4-89ef-251b5b9374e9", "e665114a-73c2-4375-9470-55874b4cfa6b"
+
+    async def _rows(self, ctx, resource: str, **kw) -> list[dict]:
+        if "filters" in kw:
+            kw["filters"] = json.dumps(kw["filters"])
+        try:
+            d = await ctx.get_json(self.API, params={"resource_id": resource, "limit": 60, **kw}, headers=HEADERS, timeout=30)
+        except (httpx.HTTPError, ValueError):
+            return []
+        return (d.get("result") or {}).get("records") or []
+
+    def applies(self, entity: Entity, ctx: Context) -> bool:
+        if entity.kind == "name":
+            known = ctx.knowledge.country_code() if ctx.knowledge else None
+            return bool(known) and known.upper() == "LV"
+        return super().applies(entity, ctx)
+
+    async def search(self, entity: Entity, ctx: Context):
+        if not self.applies(entity, ctx):
+            return
+        if entity.kind == "name":
+            async for f in self._person(entity, ctx):
+                yield f
+            return
+        c = next((x for x in await self._rows(ctx, self.COMPANIES, q=bare(entity.value)) if any(
+            same_company(str(n).replace('"', ""), entity.value) for n in (x.get("name_in_quotes"), x.get("name")) if n)), None)
+        if not c:
+            return
+        url = f"https://info.ur.gov.lv/#/legal-entity/{c['regcode']}"
+        yield _f(self.name, entity, "company", "Latvian company (register)", f"{c['name']} ({c['regcode']})", url, 0.92,
+                 id=c["regcode"], address=c.get("address"), founded=(c.get("registered") or "")[:10],
+                 closed=(c.get("terminated") or "")[:10])
+        officers = await self._rows(ctx, self.OFFICERS, filters={"at_legal_entity_registration_number": c["regcode"]})
+        people = [{"name": _lv_name(o), "role": _lv_role(o), "born": _lv_born(o), "since": (o.get("registered_on") or "")[:10]}
+                  for o in officers if o.get("entity_type") == "NATURAL_PERSON"]
+        for f in self.people(ctx, entity, c["name"], url, people):
+            yield f
+
+    async def _person(self, entity: Entity, ctx: Context):
+        from panoptes.sources.social_direct import same_person_name
+        mine = [o for o in await self._rows(ctx, self.OFFICERS, q=entity.value) if same_person_name(_lv_name(o), entity.value)]
+        conf = 0.7 if len({_lv_born(o) for o in mine}) == 1 else 0.5      # several people of that name: leads only
+        for o in mine[:10]:
+            code = o.get("at_legal_entity_registration_number")
+            c = next(iter(await self._rows(ctx, self.COMPANIES, filters={"regcode": code})), {})
+            company = c.get("name") or f"company {code}"
+            yield _f(self.name, entity, "relationship", f"{_lv_role(o).capitalize()} of a Latvian company",
+                     f"{_lv_name(o)} - {company}", f"https://info.ur.gov.lv/#/legal-entity/{code}", conf,
+                     born=_lv_born(o), company=company, address=c.get("address"), since=(o.get("registered_on") or "")[:10])
+
+
+def _lv_name(o: dict) -> str:
+    """The register writes the family name first: 'Bērziņš Jānis' -> 'Jānis Bērziņš'."""
+    last, _, first = str(o.get("name") or "").partition(" ")
+    return f"{first} {last}".strip()
+
+
+def _lv_role(o: dict) -> str:
+    return str(o.get("position") or "").replace("_", " ").lower() or "officer"
+
+
+def _lv_born(o: dict) -> str | None:
+    if o.get("birth_date"):
+        return str(o["birth_date"])[:10]
+    m = re.match(r"(\d\d)(\d\d)(\d\d)-", o.get("latvian_identity_number_masked") or "")
+    if not m or not 1 <= int(m[2]) <= 12 or not 1 <= int(m[1]) <= 31:
+        return None                                  # codes given out since 2017 no longer hold the date
+    century = "20" if int(m[3]) <= dt.date.today().year % 100 - 14 else "19"
+    return f"{century}{m[3]}-{m[2]}-{m[1]}"
 
 
 class CodeSearchSource(Source):

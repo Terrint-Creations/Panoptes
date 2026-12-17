@@ -108,7 +108,7 @@ class IPReputationSource(Source):
 class DomainReputationSource(Source):
     name = "domain-reputation"
     kinds = ("domain",)
-    description = "Domain blocklists (Spamhaus DBL, SURBL, URIBL)"
+    description = "Domain blocklists (Spamhaus DBL, SURBL, URIBL) and how much traffic the domain gets (Tranco rank)"
 
     async def search(self, entity: Entity, ctx: Context):
         listings = await _dnsbl(entity.value, DOMAIN_BLOCKLISTS, ctx)
@@ -118,3 +118,61 @@ class DomainReputationSource(Source):
         if not listings:
             yield Finding(category="threat", title="Domain blocklists", value=f"Not listed on {len(DOMAIN_BLOCKLISTS)} blocklists",
                           source=self.name, target=entity, confidence=0.8, data={"severity": "info"})
+        try:
+            r = await ctx.get(f"https://tranco-list.eu/api/ranks/domain/{entity.value}", headers=API_HEADERS)
+            ranks = r.json().get("ranks") or [] if r.status_code == 200 else []
+        except (httpx.HTTPError, ValueError):
+            ranks = []
+        if ranks:
+            yield Finding(category="domain", title="Traffic rank (Tranco)", value=f"#{ranks[0]['rank']:,} of the top million",
+                          source=self.name, target=entity, confidence=0.95, url="https://tranco-list.eu/",
+                          data={"date": ranks[0].get("date")})
+
+
+class AbuseReportsSource(Source):
+    name = "abuse-reports"
+    kinds = ("email", "ip")
+    description = ("Abuse reports: forum spam reports by email or IP (Stop Forum Spam), attacks seen from an IP and its "
+                   "threat lists (SANS Internet Storm Center)")
+
+    async def search(self, entity: Entity, ctx: Context):
+        base = dict(source=self.name, target=entity)
+        if entity.kind == "ip" and not ipaddress.ip_address(entity.value).is_global:
+            return
+        d = await self._json(ctx, "https://api.stopforumspam.org/api", {entity.kind: entity.value, "json": ""})
+        d = d.get(entity.kind) or {}
+        if d.get("appears"):
+            n = int(d.get("frequency") or 1)
+            yield Finding(category="threat", title="Reported for forum spam", confidence=0.85,
+                          value=f"{n} report{'' if n == 1 else 's'}, last {str(d.get('lastseen') or '?')[:10]}",
+                          url=f"https://www.stopforumspam.com/search/{entity.value}",
+                          data={"severity": "medium" if n >= 10 else "low", "reports": n,
+                                "note": "anybody can file a report; a few say little"}, **base)
+        if entity.kind != "ip":
+            return
+        d = (await self._json(ctx, f"https://isc.sans.edu/api/ip/{entity.value}", {"json": ""})).get("ip") or {}
+        url = f"https://isc.sans.edu/ipinfo/{entity.value}"
+        if d.get("attacks"):
+            yield Finding(category="threat", title="Attacks seen (SANS ISC)", confidence=0.9, url=url,
+                          value=f"{d['attacks']} targets, {d.get('count')} packets, last {d.get('maxdate')}",
+                          data={"severity": "high"}, **base)
+        ssh = d.get("ssh") or {}
+        if ssh.get("attempts"):
+            yield Finding(category="threat", title="SSH password guessing (SANS ISC)", confidence=0.9, url=url,
+                          value=f"{ssh['attempts']} attempts, {ssh.get('start')} to {ssh.get('end')}",
+                          data={"severity": "medium"}, **base)
+        feeds = d.get("threatfeeds") or {}
+        if feeds:
+            last = max(str(v.get("lastseen") or "") for v in feeds.values())
+            yield Finding(category="threat", title="On threat lists (SANS ISC)", value=", ".join(sorted(feeds)), confidence=0.85,
+                          url=url, data={"severity": "medium", "last_seen": last}, **base)
+        if d.get("asabusecontact"):
+            yield Finding(category="network", title="Abuse contact", value=d["asabusecontact"], confidence=0.9, url=url, **base)
+
+    async def _json(self, ctx, url, params) -> dict:
+        try:
+            r = await ctx.get(url, params=params, headers=API_HEADERS)
+            d = r.json() if r.status_code == 200 else {}
+            return d if isinstance(d, dict) else {}
+        except (httpx.HTTPError, ValueError):
+            return {}

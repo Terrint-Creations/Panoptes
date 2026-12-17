@@ -189,7 +189,7 @@ class GravatarSource(Source):
 class PGPKeySource(Source):
     name = "pgp-keys"
     kinds = ("email",)
-    description = "PGP public keys on keys.openpgp.org and keyserver.ubuntu.com (often reveal real names)"
+    description = "PGP public keys on keys.openpgp.org, Mailvelope and keyserver.ubuntu.com (often reveal real names)"
 
     async def search(self, entity: Entity, ctx: Context):
         email = entity.value.strip()
@@ -200,6 +200,19 @@ class PGPKeySource(Source):
                 yield Finding(category="key", title="PGP key (keys.openpgp.org)", value="Verified public key published",
                               url=f"https://keys.openpgp.org/search?q={quote(email)}", confidence=0.95, **base)
         except httpx.HTTPError:
+            pass
+        try:
+            r = await ctx.get("https://keys.mailvelope.com/api/v1/key", params={"email": email})
+            d = r.json() if r.status_code == 200 else {}
+            for uid in d.get("userIds") or []:
+                if uid.get("verified") and (uid.get("email") or "").lower() == email.lower():
+                    yield Finding(category="key", title="PGP key (Mailvelope)", value=d.get("fingerprint") or "published key",
+                                  url="https://keys.mailvelope.com/manage.html", confidence=0.95,
+                                  data={"created": (d.get("created") or "")[:10], "uploaded": (d.get("uploaded") or "")[:10]}, **base)
+                    if uid.get("name") and "@" not in uid["name"]:
+                        yield Finding(category="profile", title="Name on PGP key", value=uid["name"], confidence=0.9,
+                                      pivots=[Entity("name", uid["name"])], **base)
+        except (httpx.HTTPError, ValueError):
             pass
         try:
             r = await ctx.get("https://keyserver.ubuntu.com/pks/lookup",

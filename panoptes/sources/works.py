@@ -13,13 +13,13 @@ from urllib.parse import quote
 
 import httpx
 
-from panoptes.models import Entity, Finding
+from panoptes.models import Entity, Finding, translit
 from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails
 from panoptes.sources.exposure import strip_legal
 
 
 def _fold(s: str) -> str:
-    s = unicodedata.normalize("NFKD", (s or "").lower().replace("ð", "d").replace("þ", "th").replace("ø", "o"))
+    s = unicodedata.normalize("NFKD", translit((s or "").lower()))
     return " ".join(re.sub(r"[^a-z0-9 ]", " ", "".join(c for c in s if not unicodedata.combining(c))).split())
 
 
@@ -56,12 +56,93 @@ class PublishedWorksSource(_Named):
     name = "published-works"
     kinds = ("name",)
     description = ("Works by a person of this name: papers with affiliation (Crossref, PubMed), books (Open Library), "
-                   "music (MusicBrainz), film/TV (TVmaze) and clinical trials they lead")
+                   "music (MusicBrainz), film/TV (TVmaze), podcasts (Apple), clinical trials they lead, and researcher "
+                   "profiles with jobs, degrees and linked handles (Open Science Framework, DataCite, HAL)")
 
     async def search(self, entity: Entity, ctx: Context):
         if len(entity.value.split()) >= 2:
             async for f in super().search(entity, ctx):
                 yield f
+
+    async def _on_osf(self, e, ctx):
+        """Open Science Framework: researchers fill in their jobs, degrees, websites and other handles."""
+        parts = e.value.split()
+        d = await self._json(ctx, "https://api.osf.io/v2/users/",
+                             params={"filter[given_name]": parts[0], "filter[family_name]": parts[-1]})
+        out = []
+        for row in (d.get("data") or [])[:8]:
+            a = row.get("attributes") or {}
+            if not same_person(a.get("full_name", ""), e.value):
+                continue
+            url = (row.get("links") or {}).get("html") or f"https://osf.io/{row['id']}/"
+            jobs, schools = a.get("employment") or [], a.get("education") or []
+            out.append(self._f(e, "account", "Open Science Framework (name match)", url, url, 0.55,
+                               display_name=a["full_name"], created=(a.get("date_registered") or "")[:10],
+                               timezone=a.get("timezone") if a.get("timezone") != "Etc/UTC" else None))
+            for title, rows, role in (("Employer (OSF)", jobs, "title"), ("Education (OSF)", schools, "degree")):
+                for j in rows[:6]:
+                    if not j.get("institution"):
+                        continue
+                    years = f"{j.get('startYear') or '?'}-{'now' if j.get('ongoing') else j.get('endYear') or '?'}"
+                    out.append(self._f(e, "profile", title, j["institution"], url, 0.5, role=j.get(role),
+                                       department=j.get("department"), years=years if years != "?-?" else None))
+            social = a.get("social") or {}
+            for site in ("github", "twitter"):
+                h = social.get(site)
+                h = str((h[0] if isinstance(h, list) and h else h) or "").strip().lstrip("@").rsplit("/", 1)[-1]
+                if re.fullmatch(r"[\w.\-]{2,40}", h):
+                    out.append(self._f(e, "alias", f"OSF linked {site} handle", h, url, 0.5, [Entity("username", h)]))
+            for w in (social.get("profileWebsites") or [])[:3]:
+                if str(w).startswith("http"):
+                    out.append(self._f(e, "profile", "OSF website", w, w, 0.5))
+            orcid = ((a.get("external_identity") or {}).get("ORCID") or {}).get("id")
+            if orcid:
+                out.append(self._f(e, "profile", "ORCID iD", orcid, f"https://orcid.org/{orcid}", 0.55))
+        return out
+
+    async def _on_datacite(self, e, ctx):
+        """Datasets, software and theses, with the affiliation their authors gave."""
+        parts = e.value.replace('"', "").split()
+        d = await self._json(ctx, "https://api.datacite.org/dois", params={
+            "query": f'creators.familyName:"{parts[-1]}" AND creators.givenName:"{parts[0]}"', "page[size]": 20})
+        out, seen = [], set()
+        for row in d.get("data") or []:
+            a = row.get("attributes") or {}
+            me = next((c for c in a.get("creators") or [] if same_person(
+                f"{c.get('givenName') or ''} {c.get('familyName') or ''}", e.value)), None)
+            title = next((t.get("title") for t in a.get("titles") or [] if t.get("title")), None)
+            if not me or not title or title.lower() in seen:
+                continue
+            seen.add(title.lower())
+            where = [x.get("name") if isinstance(x, dict) else x for x in me.get("affiliation") or []]
+            out.append(self._f(e, "record", "Dataset, software or thesis (DataCite)", re.sub(r"<[^>]+>", "", title).strip(), f"https://doi.org/{a['doi']}",
+                               0.45, year=a.get("publicationYear"), publisher=a.get("publisher"),
+                               affiliation=", ".join(x for x in where if x)))
+        return out[:10]
+
+    async def _on_hal(self, e, ctx):
+        """France's open archive: papers and theses with the laboratory."""
+        name = e.value.replace('"', "")
+        d = await self._json(ctx, "https://api.archives-ouvertes.fr/search/", params={
+            "q": f'authFullName_t:"{name}"', "fl": "title_s,uri_s,producedDateY_i,labStructName_s,authFullName_s",
+            "rows": 10, "wt": "json"})
+        out = []
+        for w in (d.get("response") or {}).get("docs") or []:
+            if w.get("title_s") and any(same_person(x, e.value) for x in w.get("authFullName_s") or []):
+                out.append(self._f(e, "record", "Paper or thesis (HAL)", w["title_s"][0], w.get("uri_s"), 0.45,
+                                   year=w.get("producedDateY_i"), laboratories=(w.get("labStructName_s") or [])[:3]))
+        return out
+
+    async def _on_podcasts(self, e, ctx):
+        r = await ctx.get("https://itunes.apple.com/search", params={"term": e.value, "entity": "podcast",
+                                                                     "attribute": "artistTerm", "limit": 25}, timeout=25)
+        out = []
+        for p in (r.json().get("results") or []) if r.status_code == 200 else []:
+            if any(same_person(x, e.value) for x in re.split(r",|&| and | with ", p.get("artistName") or "")):
+                out.append(self._f(e, "record", "Podcast (Apple Podcasts)", p["collectionName"], p.get("collectionViewUrl"),
+                                   0.45, genre=p.get("primaryGenreName"), last_episode=(p.get("releaseDate") or "")[:10],
+                                   episodes=p.get("trackCount"), feed=p.get("feedUrl")))
+        return out[:6]
 
     async def _on_crossref(self, e, ctx):
         d = await self._json(ctx, "https://api.crossref.org/works", params={

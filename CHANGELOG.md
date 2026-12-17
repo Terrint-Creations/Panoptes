@@ -1,5 +1,26 @@
 # Changelog
 
+## Unreleased
+
+- **A bell.** The bell button at the top right turns sound on or off, and Panoptes remembers the choice. When it is on,
+  the bell rings once a search has finished. It stays quiet after Stop and while follow-up searches are still queued.
+- **Enter adds the next target.** Pressing Enter in the search box now does the same as typing `;`: it closes the
+  target and lets you type the next one. Start the search with the Search button or Ctrl+Enter.
+- **More profiles by username.** Kaggle, CodeChef, DMOJ, Manifold, Monkeytype, TETR.IO, Online-Go, Bandcamp, Mixcloud,
+  Audius, ListenBrainz, Untappd, PeerTube and Fandom: name, town, employer, bio, and the other handles the profile links.
+- **Software authors and radio amateurs.** Hex.pm, MetaCPAN, RubyGems, NuGet, Arch Linux AUR, Puppet Forge and
+  Bitbucket, often with a public email address, and the licence behind a US amateur radio call sign.
+- **More by name.** US Chess, the European Go Database, UTMB trail running, OpenPowerlifting, speed skating and
+  Olympedia; Open Science Framework profiles (jobs, degrees, websites, linked handles), DataCite, HAL and Apple Podcasts.
+- **US open records by name.** Company officers and agents in New York, Colorado, Oregon and Connecticut, health
+  licences with birth year in Washington State, Chicago business owners, and Chicago and New York City employees.
+- **Four more national company registers.** Czech Republic, Slovakia, Estonia and Latvia: address, founding date, and
+  directors and owners, with birth dates everywhere but Slovakia. Latvia also lists every company a person is an officer of.
+- **More about emails, IPs and domains.** Stop Forum Spam, SANS Internet Storm Center, Tranco traffic rank, AnubisDB
+  subdomains and Mailvelope PGP keys.
+- **Fits smaller screens.** The window used to need 1,500 pixels of width. On a narrow screen the filter controls now
+  move to a second line.
+
 ## 1.5.0
 
 Panoptes works out who the pages belong to, takes descriptions as well as identifiers, and answers with a one-page

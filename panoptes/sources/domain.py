@@ -166,13 +166,14 @@ class SubdomainSource(Source):
     name = "subdomains"
     kinds = ("domain",)
     description = ("Passive subdomain discovery merged from crt.sh, CertSpotter, HackerTarget, subdomain.center, "
-                   "urlscan.io, RapidDNS and AlienVault OTX (with otx_api_key), then resolved to find live hosts")
+                   "urlscan.io, RapidDNS, AnubisDB and AlienVault OTX (with otx_api_key), then resolved to find live hosts")
 
     async def search(self, entity: Entity, ctx: Context):
         domain = entity.value
         providers = {
             "crt.sh": self._crtsh, "certspotter": self._certspotter, "hackertarget": self._hackertarget,
             "subdomain.center": self._subcenter, "urlscan": self._urlscan, "rapiddns": self._rapiddns,
+            "anubisdb": self._anubis,
         }
         if ctx.config.get("otx_api_key"):
             providers["alienvault"] = self._otx
@@ -234,6 +235,10 @@ class SubdomainSource(Source):
         if "API count exceeded" in r.text or "error" in r.text[:50].lower():
             return set()
         return {line.split(",")[0] for line in r.text.splitlines() if "," in line}
+
+    async def _anubis(self, domain, ctx):
+        r = await ctx.get(f"https://anubisdb.com/anubis/subdomains/{domain}", timeout=30)
+        return set(r.json()) if r.status_code == 200 else set()
 
     async def _otx(self, domain, ctx):
         r = await ctx.get(f"https://otx.alienvault.com/api/v1/indicators/domain/{domain}/passive_dns",

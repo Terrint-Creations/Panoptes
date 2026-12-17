@@ -37,12 +37,9 @@ def _same(a, b) -> bool:
     return str(a or "").lower() == str(b or "").lower()
 
 
-class CommunityProfilesSource(Source):
-    name = "community-profiles"
-    kinds = ("username",)
-    description = ("Profiles and activity on Reddit (public archive), Wikipedia, OpenStreetMap, Stack Overflow, Hugging "
-                   "Face, Kick, Freelancer, iNaturalist, Launchpad, Lemmy, Liberapay, SourceForge, Lobsters, Kitsu, "
-                   "Modrinth, Open Library, Scratch, Imgur, PyPI and Hypothesis")
+class ProfileReaders(Source):
+    """A source made of many small profile readers: every `_on_<site>` method is asked about the handle at once, and one
+    that fails or changes its answer never stops the others."""
 
     async def search(self, entity: Entity, ctx: Context):
         u = entity.value.strip()
@@ -65,6 +62,14 @@ class CommunityProfilesSource(Source):
     async def _json(self, ctx, url, accept=None, **kw):
         r = await ctx.get(url, headers={**API_HEADERS, **({"Accept": accept} if accept else {})}, timeout=20, **kw)
         return r.json() if r.status_code == 200 else None
+
+
+class CommunityProfilesSource(ProfileReaders):
+    name = "community-profiles"
+    kinds = ("username",)
+    description = ("Profiles and activity on Reddit (public archive), Wikipedia, OpenStreetMap, Stack Overflow, Hugging "
+                   "Face, Kick, Freelancer, iNaturalist, Launchpad, Lemmy, Liberapay, SourceForge, Lobsters, Kitsu, "
+                   "Modrinth, Open Library, Scratch, Imgur, PyPI and Hypothesis")
 
     async def _on_reddit(self, u, e, ctx):
         base = "https://arctic-shift.photon-reddit.com/api/users"

@@ -13,6 +13,7 @@ from panoptes.sources.infra import (ASNSource, MailSecuritySource, ThreatFeedsSo
 from panoptes.sources.objects import HashLookupSource, MacVendorSource, VINSource
 from panoptes.sources.works import EmailFootprintSource, OrganisationRecordsSource, PublishedWorksSource
 from panoptes.sources.pursuits import PursuitsSource
+from panoptes.sources.interests import InterestProfilesSource, PackageAuthorsSource
 from panoptes.sources.clues import ClueSearchSource
 from panoptes.sources.darkweb import AhmiaSource, OnionScanSource, OnionSearchSource
 from panoptes.sources.deep import AltAccountSource, SiteDiscoverySource, UsernameDomainsSource
@@ -33,7 +34,8 @@ from panoptes.sources.records import (OffshoreLeaksSource, SexOffenderRegistrySo
 from panoptes.sources.recon import DNSBruteSource, LookalikeSource, TLSCertificateSource
 from panoptes.sources.social import (InstagramSource, LinkPagesSource, RedditSource, TelegramSource, TikTokSource,
                                      XSource)
-from panoptes.sources.threat import DomainReputationSource, IPReputationSource
+from panoptes.sources.openrecords import USOpenRecordsSource
+from panoptes.sources.threat import AbuseReportsSource, DomainReputationSource, IPReputationSource
 from panoptes.sources.urls import HistoricalURLSource
 from panoptes.sources.emailfind import EmailDiscoverySource
 from panoptes.sources.imageanalysis import (AIVisionSource, ImageLocationVerdictSource, ImageTextSource,
@@ -46,8 +48,10 @@ from panoptes.sources.social_direct import (SocialPageReaderSource, EmailIdentit
 from panoptes.sources.synthesis import AliasSource, LocationSynthesisSource
 from panoptes.sources.more import FediverseSource, ProtonSource
 from panoptes.sources.sitereader import SiteReaderSource
-from panoptes.sources.registries import (CodeSearchSource, DenmarkRegistrySource, FinlandRegistrySource,
-                                         FranceRegistrySource, IcelandRegistrySource, NorwayRegistrySource)
+from panoptes.sources.registries import (CodeSearchSource, CzechRegistrySource, DenmarkRegistrySource,
+                                         EstoniaRegistrySource, FinlandRegistrySource, FranceRegistrySource,
+                                         IcelandRegistrySource, LatviaRegistrySource, NorwayRegistrySource,
+                                         SlovakiaRegistrySource)
 from panoptes.sources.whitepages import WhitePagesSource
 from panoptes.sources.peoplesearch import USPeopleSource
 from panoptes.sources.leakdb import (CombUsernameSource, DeHashedSource, IntelXSource, LeakCheckProSource,
@@ -62,7 +66,8 @@ SOURCES: list[Source] = [
     InfostealerSource(), ProfileMetadataSource(), LinkPagesSource(), SiteDiscoverySource(), AltAccountSource(),
     EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
     LinkedInSource(), SteamSource(), GamingSource(), SocialDiscoverySource(), FacebookSearchSource(),
-    LinkedInSearchSource(), InstagramSearchSource(), CommunityProfilesSource(), Web3IdentitySource(),
+    LinkedInSearchSource(), InstagramSearchSource(), CommunityProfilesSource(), InterestProfilesSource(),
+    PackageAuthorsSource(), Web3IdentitySource(),
     # search engines, news, public records
     WebSearchSource(), CorrelatedSearchSource(), NewsSource(), PublicRecordsSource(),
     # email
@@ -73,17 +78,18 @@ SOURCES: list[Source] = [
     PhoneInfoSource(), PhoneRegistrationSource(), NumverifySource(), PhoneLeadsSource(), NameUsernamesSource(),
     NameLeadsSource(), NameDirectorySource(), WikidataSource(), WhitePagesSource(), USPeopleSource(), SocialPageReaderSource(), PublishedWorksSource(), PursuitsSource(), ClueSearchSource(),
     # companies & people networks
-    SexOffenderRegistrySource(), USRecordsSource(), OffshoreLeaksSource(), USASpendingSource(),
+    SexOffenderRegistrySource(), USRecordsSource(), USOpenRecordsSource(), OffshoreLeaksSource(), USASpendingSource(),
     GLEIFSource(), OpenCorporatesSource(), CompaniesHouseSource(), EDGARSource(), LittleSisSource(), OpenSanctionsSource(),
     IcelandRegistrySource(), NorwayRegistrySource(), DenmarkRegistrySource(), FinlandRegistrySource(),
-    FranceRegistrySource(), CodeSearchSource(), OrganisationRecordsSource(), SiteBreachSource(), RansomwareSource(),
+    FranceRegistrySource(), CzechRegistrySource(), SlovakiaRegistrySource(), EstoniaRegistrySource(),
+    LatviaRegistrySource(), CodeSearchSource(), OrganisationRecordsSource(), SiteBreachSource(), RansomwareSource(),
     # domain
     DNSSource(), RDAPDomainSource(), SubdomainSource(), DNSBruteSource(), TLSCertificateSource(), WebsiteSource(),
     SiteReaderSource(),
     HarvesterSource(), HistoricalURLSource(), LookalikeSource(), DomainReputationSource(), WaybackSource(),
     ThreatFeedsSource(), MailSecuritySource(), WebSecuritySource(),
     # ip
-    GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), ReverseDNSSource(), ReverseIPSource(), VulnIntelSource(), ASNSource(),
+    GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), AbuseReportsSource(), ReverseDNSSource(), ReverseIPSource(), VulnIntelSource(), ASNSource(),
     # geo / wifi
     LocationSource(), WigleSource(), MacVendorSource(),
     # dark web

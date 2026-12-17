@@ -20,6 +20,14 @@ PROBES = {
     "vin": "1HGCM82633A004352", "hash": "44d88612fea8a8f36de82e1278abb02f",
     "clues": "Linus, Linux kernel developer, from Helsinki, Finland, born 1969",
 }
+# Sources that only cover one country or one kind of member need a target they know.
+OWN_PROBES = {
+    "is-registry": ("company", "Icelandair ehf"), "no-registry": ("company", "Equinor ASA"), "dk-registry": ("company", "Novo Nordisk A/S"),
+    "fi-registry": ("company", "Nokia Oyj"), "fr-registry": ("company", "Free Mobile SAS"), "cz-registry": ("company", "Avast Software s.r.o."),
+    "sk-registry": ("company", "ESET, spol. s r.o."), "ee-registry": ("company", "Bolt Technology OÜ"),
+    "lv-registry": ("company", "Printful Latvia SIA"), "us-open-records": ("name", "John Smith"),
+    "abuse-reports": ("ip", "185.220.101.1"), "pgp-keys": ("email", "info@mailvelope.com"), "pursuits": ("name", "Fabiano Caruana"),
+}
 # sources that check thousands of sites: too heavy for a quick health check, run with --all
 HEAVY = {"accounts", "walled-accounts", "registrations", "site-discovery", "alt-accounts", "darkweb-search",
          "darkweb-index", "social-analyzer"}
@@ -47,7 +55,7 @@ async def check(names: set[str] | None = None, everything: bool = False, limit: 
     gate = asyncio.Semaphore(parallel)
 
     async def one(s, ctx) -> Health:
-        kind = next((k for k in s.kinds if k in PROBES), None)
+        kind, target = OWN_PROBES.get(s.name) or next(((k, PROBES[k]) for k in s.kinds if k in PROBES), (None, None))
         if kind is None:
             return Health(s.name, ",".join(s.kinds), "skipped", note="no public test target for this kind")
         ok, why = s.available(cfg)
@@ -60,7 +68,7 @@ async def check(names: set[str] | None = None, everything: bool = False, limit: 
             try:
                 async def run():
                     nonlocal n
-                    async for _ in s.search(Entity(kind, PROBES[kind]), ctx):
+                    async for _ in s.search(Entity(kind, target), ctx):
                         n += 1
                 await asyncio.wait_for(run(), limit)
                 h = Health(s.name, kind, "working" if n else "empty", n,

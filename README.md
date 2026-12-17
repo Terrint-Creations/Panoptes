@@ -89,7 +89,7 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **TikTok, Telegram, Reddit** | Public profile parsing; Reddit (app keys) adds top communities and an activity-hour timezone |
 | **Email → accounts** | Holehe (121 modules) + Blackbird email checks; Gravatar, GitHub, PGP keyservers, public Google Calendar (GHunt-style) |
 | **Descriptions** | Type what you know in your own words; exact identifiers are searched, loose clues (first name, town, school, hobby, age, partial email) are searched together and every candidate is ranked against them |
-| **Competitions & hobbies** | FIDE chess ratings, World Cube Association, professional athletes (TheSportsDB), iNaturalist, plus searches by field: sport, competitions, school and research, hobbies, work |
+| **Competitions & hobbies** | Chess (FIDE, US Chess), Go, World Cube Association, trail running (UTMB), powerlifting, speed skating, Olympians, professional athletes (TheSportsDB), iNaturalist, plus searches by field: sport, competitions, school and research, hobbies, work |
 | **Phone** | PhoneInfoga + Moriarty: numbering-plan analysis, **Ignorant** (Instagram / Snapchat / Amazon registration), numverify, search leads |
 | **Breaches & leaks** | HIBP + XposedOrNot + LeakCheck + Hudson Rock infostealer logs + COMB (presence only, passwords never stored) |
 | **Reverse image search** | Yandex (URL or uploaded file - **local photos are sent to Yandex**; turn off with `--no-reverse-image`), Google Lens via SerpAPI, plus TinEye / Bing / PimEyes / FaceCheck.ID / Search4faces / Lenso links |
@@ -98,17 +98,20 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **File & image metadata** | ExifTool-style EXIF/GPS, PDF/Office authors, hashes; full `exiftool` dump if installed |
 | **GEOINT** | GEOINT toolkits / Geo-Sleuth / SunCalc: geocoding, nearby landmarks, time zone, elevation, sun position & shadows, historical weather at a photo's capture time, satellite/street-level links, WiGLE Wi-Fi geolocation |
 | **Companies & power networks** | OpenCorporates, GLEIF, SEC EDGAR, UK Companies House (officers + appointments), OpenSanctions, LittleSis (the data behind **Oligrapher**) |
-| **National company registers** (original) | Iceland, Norway, Denmark, Finland and France, free: address, founding date, website, board, managers and beneficial owners (birth month, share). The subject's own roles are picked out; France also lists every company a person runs |
+| **National company registers** (original) | Iceland, Norway, Denmark, Finland, France, Czech Republic, Slovakia, Estonia and Latvia, free: address, founding date, website, board, managers and beneficial owners (birth month, share). The subject's own roles are picked out; France and Latvia also list every company a person runs |
+| **US open records** (original) | By name: company officers and agents (New York, Colorado, Oregon, Connecticut), health licences with birth year (Washington State), Chicago business owners, Chicago and New York City employees |
 | **Phone directories** (original) | Iceland, Norway, Sweden, Denmark, Finland, Germany and Canada, by name or by number: listed numbers, street address, title, email |
 | **US people search** | Reverse email and phone lookups, and names of US subjects: aliases, birth month, addresses, relatives (ThatsThem, in the local browser) |
 | **Code search** | Where an email or uncommon handle appears in public code (grep.app); `Name <email>` lines become name leads |
-| **Domains** | Amass/Subfinder (8 passive datasets + brute force + AXFR + resolution), theHarvester/Photon/Metagoofil crawling + document metadata, gau historical URLs, dnstwist lookalikes, TLS, tracking IDs, Shodan favicon hash |
-| **IPs** | 3-provider geolocation vote, RDAP, Shodan InternetDB, reverse DNS, Tor / GreyNoise / DNSBL / RIPEstat |
+| **Domains** | Amass/Subfinder (9 passive datasets + brute force + AXFR + resolution), theHarvester/Photon/Metagoofil crawling + document metadata, gau historical URLs, dnstwist lookalikes, TLS, tracking IDs, Shodan favicon hash |
+| **IPs** | 3-provider geolocation vote, RDAP, Shodan InternetDB, reverse DNS, Tor / GreyNoise / DNSBL / RIPEstat, Stop Forum Spam, SANS ISC |
 | **Dark web** | OnionScan-style .onion audits through Tor (status pages, open dirs, clearnet leaks, tracking IDs, wallets) + Ahmia index search |
 | **Namechk** | Registered domains named after the username |
 | **Crypto** | Wallet activity on Bitcoin, Ethereum and other chains, OFAC sanctions check, ENS / Farcaster / Lens identities |
 | **Domain & company exposure** | Breaches of the site itself, ransomware leak-site claims, infostealer exposure, OTX and urlscan reports, mail and web security posture |
 | **Community profiles** (original) | 20 more platforms and archives through their public APIs: Reddit archive, Wikimedia, OpenStreetMap, Stack Overflow, Hugging Face, Kick, PyPI (with package authors), Scratch, Hypothesis and others |
+| **Interest profiles** (original) | Kaggle, CodeChef, DMOJ, Manifold, Monkeytype, TETR.IO, Online-Go, Bandcamp, Mixcloud, Audius, ListenBrainz, Untappd, PeerTube and Fandom: name, town, employer, bio and linked handles |
+| **Software authors & call signs** (original) | Hex.pm, MetaCPAN, RubyGems, NuGet, AUR, Puppet Forge, Bitbucket, and US amateur radio licences |
 | **Hashes, CVEs, networks, vehicles** | Which known file a hash is, exploited vulnerabilities (KEV, EPSS), AS numbers, VIN decoding and recalls, MAC vendors |
 | **Facebook, LinkedIn, Instagram without login** (original) | Public profile pages read like a browser would: real name, Facebook user ID, LinkedIn city / job / employer / school / About, Instagram name and counts. Full names are tried as the usual vanity URLs and kept only on an exact name match |
 | **Steam & gaming** (original) | Steam community search by persona or real name (real name, location); FACEIT (country, time zone, linked Steam), speedrun.com, Epic Games via Fortnite-API key |

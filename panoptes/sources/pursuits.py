@@ -1,11 +1,14 @@
-"""What a person does with their time, found by name: chess ratings (FIDE), speedcubing competitions (World Cube
-Association), professional sport (TheSportsDB) and nature observation (iNaturalist).
+"""What a person does with their time, found by name: chess (FIDE, US Chess), Go (European Go Database), speedcubing
+(World Cube Association), trail running (UTMB), powerlifting (OpenPowerlifting), speed skating, the Olympics
+(Olympedia), professional sport (TheSportsDB) and nature observation (iNaturalist).
 
 Every result is somebody of that name: each comes back as a page of its own with the name, country and birth year
 it shows, and the identity resolver decides whether it is the subject or a namesake, as for any other page."""
 from __future__ import annotations
 
+import csv
 import html as _html
+import io
 import re
 from urllib.parse import quote
 
@@ -16,8 +19,9 @@ from panoptes.sources.works import _Named, same_person
 class PursuitsSource(_Named):
     name = "pursuits"
     kinds = ("name",)
-    description = ("Competitions, sport and hobbies by name: FIDE chess ratings, World Cube Association results, "
-                   "professional athletes (TheSportsDB) and iNaturalist observers")
+    description = ("Competitions, sport and hobbies by name: chess (FIDE, US Chess), Go (European Go Database), World Cube "
+                   "Association, trail running (UTMB), powerlifting, speed skating, Olympians (Olympedia), professional "
+                   "athletes (TheSportsDB) and iNaturalist observers")
 
     def _page(self, e: Entity, site: str, url: str, shown: str, conf: float = 0.5, place: str = "", born: str = "",
               **extra) -> list[Finding]:
@@ -32,6 +36,8 @@ class PursuitsSource(_Named):
             out.append(Finding(category="profile", title=f"{site} born", value=born, url=url, source=self.name,
                                target=e, confidence=conf))
         for title, value in extra.items():
+            if value in (None, "", 0):
+                continue
             out.append(Finding(category="profile", title=f"{site} {title.replace('_', ' ')}", value=str(value), url=url,
                                source=self.name, target=e, confidence=conf))
         return out
@@ -79,6 +85,115 @@ class PursuitsSource(_Named):
                               competitor_id=p["wca_id"], first_competed=p["wca_id"][:4])
         return out
 
+    async def _on_uschess(self, e: Entity, ctx) -> list[Finding]:
+        d = await self._json(ctx, "https://ratings-api.uschess.org/api/v1/members", params={"Fuzzy": e.value, "Size": 20})
+        out = []
+        for p in d.get("items") or []:
+            shown = f"{p.get('firstName', '')} {p.get('lastName', '')}".strip()
+            if not same_person(shown, e.value):
+                continue
+            rated = {x.get("ratingSystem"): x.get("rating") for x in p.get("ratings") or [] if x.get("rating")}
+            state = p.get("stateRep") or ""
+            out += self._page(e, "US Chess", f"https://ratings.uschess.org/player/{p['id']}", shown.title(),
+                              place=f"{state}, United States" if state else "",
+                              member_id=p["id"], rating=", ".join(f"{n} {rated[k]}" for k, n in
+                                                                  (("R", "regular"), ("Q", "quick"), ("B", "blitz")) if k in rated))
+        return out[:30]
+
+    async def _on_go(self, e: Entity, ctx) -> list[Finding]:
+        from panoptes.sources.works import _fold
+        parts = _fold(e.value).split()
+        if len(parts) < 2:
+            return []
+        d = await self._json(ctx, "https://www.europeangodatabase.eu/EGD/GetPlayerDataByData.php",
+                             params={"lastname": parts[-1], "name": parts[0]})
+        out = []
+        for p in (d.get("players") or [])[:20]:
+            shown = f"{p.get('Real_Name') or p.get('Name', '')} {p.get('Real_Last_Name') or p.get('Last_Name', '')}".strip()
+            if not same_person(shown, e.value):
+                continue
+            last = re.match(r"[A-Z](\d\d)", p.get("Last_Appearance") or "")
+            out += self._page(e, "European Go Database",
+                              f"https://www.europeangodatabase.eu/EGD/Player_Card.php?key={p['Pin_Player']}", shown,
+                              place=_country(p.get("Country_Code")), grade=p.get("Grade") or "", club=p.get("Club") or "",
+                              tournaments=p.get("Tot_Tournaments") or "",
+                              last_played=(("19" if last.group(1) > "80" else "20") + last.group(1)) if last else "")
+        return out
+
+    async def _on_utmb(self, e: Entity, ctx) -> list[Finding]:
+        d = await self._json(ctx, "https://api.utmb.world/search/runners",
+                             params={"category": "general", "limit": 20, "offset": 0, "search": e.value})
+        out = []
+        for p in d.get("runners") or []:
+            if not same_person(p.get("fullname", ""), e.value):
+                continue
+            out += self._page(e, "UTMB trail running", f"https://utmb.world/runner/{p['uri']}", p["fullname"].title(),
+                              place=_country(p.get("nationality")), age_group=p.get("ageGroup") or "",
+                              performance_index=p.get("ip") or "")
+        return out[:30]
+
+    async def _on_speedskating(self, e: Entity, ctx) -> list[Finding]:
+        parts = e.value.split()
+        if len(parts) < 2:
+            return []
+        d = await self._json(ctx, "https://speedskatingresults.com/api/json/skater_lookup.php",
+                             params={"givenname": parts[0], "familyname": parts[-1]})
+        out = []
+        for p in (d.get("skaters") or [])[:10]:
+            shown = f"{p.get('givenname', '')} {p.get('familyname', '')}".strip()
+            if same_person(shown, e.value):
+                out += self._page(e, "Speed skating results", f"https://speedskatingresults.com/index.php?p=17&s={p['id']}",
+                                  shown, place=FED.get(p.get("country"), p.get("country") or ""), sport="Speed skating")
+        return out
+
+    async def _on_olympedia(self, e: Entity, ctx) -> list[Finding]:
+        r = await ctx.get("https://www.olympedia.org/athletes/quick_search", params={"query": e.value}, timeout=25)
+        out = []
+        for row in re.findall(r"<tr>(.*?)</tr>", r.text, re.S)[:60] if r.status_code == 200 else []:
+            cells = [" ".join(_html.unescape(re.sub(r"<[^>]+>", " ", c)).split()) for c in re.findall(r"<td[^>]*>(.*?)</td>", row, re.S)]
+            m = re.search(r'href="/athletes/(\d+)"', row)
+            if not m or len(cells) < 6 or not same_person(cells[1], e.value):
+                continue
+            out += self._page(e, "Olympedia", f"https://www.olympedia.org/athletes/{m.group(1)}", cells[1],
+                              place=FED.get(cells[2], cells[2]), role=cells[3], sport=OLYMPIC.get(cells[4], cells[4]), years=cells[5])
+        return out[:30]
+
+    async def _on_powerlifting(self, e: Entity, ctx) -> list[Finding]:
+        from panoptes.sources.works import _fold
+        slug = _fold(e.value).replace(" ", "")
+        site = "https://www.openpowerlifting.org"
+        r = await ctx.get(f"{site}/u/{slug}", timeout=25)
+        if r.status_code != 200:
+            return []
+        # several lifters of one name: the page lists them as name1, name2...
+        slugs = list(dict.fromkeys(re.findall(rf'href="/u/({re.escape(slug)}\d+)"', r.text)))[:4] or [slug]
+        out = []
+        for one in slugs:
+            page = r if one == slug else await ctx.get(f"{site}/u/{one}", timeout=25)
+            head = re.search(r"<h1>(.*?)</h1>", page.text, re.S)
+            c = await ctx.get(f"{site}/api/liftercsv/{one}", timeout=25)
+            rows = list(csv.DictReader(io.StringIO(c.text))) if c.status_code == 200 else []
+            if not head or not rows:
+                continue
+            shown = re.sub(r"\s*#\d+$", "", rows[0].get("Name", ""))
+            if not same_person(shown, e.value):
+                continue
+            rows.sort(key=lambda x: x.get("Date") or "", reverse=True)
+            home = next((x for x in rows if x.get("Country")), {})
+            age = next((x for x in rows if re.fullmatch(r"\d+(\.5)?", x.get("Age") or "")), None)
+            got = self._page(e, "OpenPowerlifting", f"{site}/u/{one}", shown,
+                             place=", ".join(x for x in (home.get("State"), home.get("Country")) if x),
+                             competitions=len(rows), sport="Powerlifting",
+                             last_meet=" · ".join(x for x in (rows[0].get("Date"), rows[0].get("MeetName"),
+                                                              rows[0].get("MeetTown"), rows[0].get("MeetCountry")) if x),
+                             age=f"{int(float(age['Age']))} in {age['Date'][:4]}" if age else "")
+            for handle in re.findall(r"instagram\.com/([\w.]+)", head.group(1))[:1]:
+                got.append(Finding(category="alias", title="OpenPowerlifting linked instagram handle", value=handle,
+                                   url=f"{site}/u/{one}", source=self.name, target=e, confidence=0.5,
+                                   pivots=[Entity("username", handle)]))
+            out += got
+        return out
+
     async def _on_sportsdb(self, e: Entity, ctx) -> list[Finding]:
         d = await self._json(ctx, f"https://www.thesportsdb.com/api/v1/json/123/searchplayers.php?p={quote(e.value)}")
         out = []
@@ -105,7 +220,20 @@ class PursuitsSource(_Named):
         return out
 
 
+def _country(code) -> str:
+    from panoptes.sources.interests import country_name
+    return country_name(code) or str(code or "")
+
+
 # FIDE federation codes for the countries most searched; others are shown as the code itself
+OLYMPIC = {"ATH": "Athletics", "SWM": "Swimming", "GYM": "Gymnastics", "GAR": "Gymnastics", "ROW": "Rowing",
+           "FBL": "Football", "HBL": "Handball", "BKB": "Basketball", "VVO": "Volleyball", "JUD": "Judo", "WRE": "Wrestling",
+           "BOX": "Boxing", "FEN": "Fencing", "SHO": "Shooting", "SAL": "Sailing", "CSP": "Canoe sprint", "WLF": "Weightlifting",
+           "TEN": "Tennis", "TTE": "Table tennis", "BDM": "Badminton", "HOK": "Hockey", "IHO": "Ice hockey",
+           "ALP": "Alpine skiing", "CCS": "Cross-country skiing", "SJP": "Ski jumping", "BTH": "Biathlon",
+           "SSK": "Speed skating", "FSK": "Figure skating", "SBD": "Snowboarding", "CUR": "Curling", "CRD": "Road cycling",
+           "CTR": "Track cycling", "MTB": "Mountain biking", "TRI": "Triathlon", "WPO": "Water polo", "DIV": "Diving",
+           "ARC": "Archery", "TKW": "Taekwondo", "GOL": "Golf"}
 FED = {"ISL": "Iceland", "NOR": "Norway", "SWE": "Sweden", "DEN": "Denmark", "FIN": "Finland", "FAI": "Faroe Islands",
        "ENG": "England", "SCO": "Scotland", "WLS": "Wales", "IRL": "Ireland", "USA": "United States", "CAN": "Canada",
        "GER": "Germany", "FRA": "France", "ESP": "Spain", "POR": "Portugal", "ITA": "Italy", "NED": "Netherlands",
@@ -114,4 +242,6 @@ FED = {"ISL": "Iceland", "NOR": "Norway", "SWE": "Sweden", "DEN": "Denmark", "FI
        "UKR": "Ukraine", "RUS": "Russia", "EST": "Estonia", "LAT": "Latvia", "LTU": "Lithuania", "CRO": "Croatia",
        "SRB": "Serbia", "SLO": "Slovenia", "ISR": "Israel", "EGY": "Egypt", "RSA": "South Africa", "IND": "India",
        "CHN": "China", "JPN": "Japan", "KOR": "South Korea", "AUS": "Australia", "NZL": "New Zealand", "BRA": "Brazil",
-       "ARG": "Argentina", "MEX": "Mexico", "CHI": "Chile", "COL": "Colombia", "PER": "Peru", "UAE": "United Arab Emirates"}
+       "ARG": "Argentina", "MEX": "Mexico", "CHI": "Chile", "COL": "Colombia", "PER": "Peru", "JAM": "Jamaica",
+       "KEN": "Kenya", "ETH": "Ethiopia", "MAR": "Morocco", "NGR": "Nigeria", "GBR": "United Kingdom", "CUB": "Cuba",
+       "KAZ": "Kazakhstan", "BLR": "Belarus", "UAE": "United Arab Emirates"}
