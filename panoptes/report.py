@@ -284,18 +284,21 @@ file:'#a5d6ff',account:'#2ea04366',breach:'#f85149',location:'#e3b341','related-
 const N=d.nodes.map((n,i)=>({...n,x:Math.cos(i)*200+Math.random()*50,y:Math.sin(i)*200+Math.random()*50,vx:0,vy:0}));
 const idx=Object.fromEntries(N.map((n,i)=>[n.id,i]));const E=d.edges.map(e=>[idx[e.from],idx[e.to],e.label]).filter(e=>e[0]!=null&&e[1]!=null);
 let scale=1,ox=0,oy=0,drag=null,pan=null;
-for(let it=0;it<400;it++){for(let i=0;i<N.length;i++)for(let j=i+1;j<N.length;j++){let dx=N[i].x-N[j].x,dy=N[i].y-N[j].y,
-dd=dx*dx+dy*dy+.01,f=2200/dd;N[i].vx+=dx*f/Math.sqrt(dd);N[i].vy+=dy*f/Math.sqrt(dd);N[j].vx-=dx*f/Math.sqrt(dd);N[j].vy-=dy*f/Math.sqrt(dd)}
+let it=0,T=Math.max(120,Math.min(400,160000/N.length|0)),pull=.002;
+function step(){for(let i=0;i<N.length;i++){const a=N[i];for(let j=i+1;j<N.length;j++){const b=N[j];const dx=a.x-b.x,dy=a.y-b.y,
+dd=dx*dx+dy*dy+.01,f=2200/(dd*Math.sqrt(dd)*(1+dd/67600));a.vx+=dx*f;a.vy+=dy*f;b.vx-=dx*f;b.vy-=dy*f}}
 for(const [a,b] of E){let dx=N[b].x-N[a].x,dy=N[b].y-N[a].y,dist=Math.sqrt(dx*dx+dy*dy)+.01,L=N[b].entity&&N[a].entity?160:70,f=(dist-L)*.02;
 N[a].vx+=dx/dist*f;N[a].vy+=dy/dist*f;N[b].vx-=dx/dist*f;N[b].vy-=dy/dist*f}
-for(const n of N){n.vx-=n.x*.002;n.vy-=n.y*.002;n.x+=Math.max(-20,Math.min(20,n.vx));n.y+=Math.max(-20,Math.min(20,n.vy));n.vx*=.6;n.vy*=.6}}
+for(const n of N){n.vx-=n.x*pull;n.vy-=n.y*pull;if(n!==drag){n.x+=Math.max(-20,Math.min(20,n.vx));n.y+=Math.max(-20,Math.min(20,n.vy))}n.vx*=.6;n.vy*=.6}it++}
+/* a few steps per frame, so the page stays usable while a big graph settles */
+function settle(){const t=performance.now();do step();while(it<T&&performance.now()-t<14);draw();if(it<T)requestAnimationFrame(settle)}
 const dark=matchMedia('(prefers-color-scheme: dark)').matches;
 function draw(){x.setTransform(dpr,0,0,dpr,0,0);x.clearRect(0,0,c.width,c.height);x.translate(c.clientWidth/2+ox,c.clientHeight/2+oy);x.scale(scale,scale);
-x.strokeStyle=dark?'#30363d':'#d0d7de';x.lineWidth=1/scale;for(const [a,b] of E){x.beginPath();x.moveTo(N[a].x,N[a].y);x.lineTo(N[b].x,N[b].y);x.stroke()}
+x.strokeStyle=dark?'#30363d':'#d0d7de';x.lineWidth=1/scale;x.beginPath();for(const [a,b] of E){x.moveTo(N[a].x,N[a].y);x.lineTo(N[b].x,N[b].y)}x.stroke();
 for(const n of N){const r=n.entity?11:5;x.beginPath();x.arc(n.x,n.y,r,0,7);x.fillStyle=col[n.group]||'#8b949e';x.fill();
 if(n.entity){x.lineWidth=2/scale;x.strokeStyle='#d4a017';x.stroke()}
 if(n.entity||scale>1.3){x.fillStyle=dark?'#e6edf3':'#1f2328';x.font=(n.entity?'600 12px':'10px')+' system-ui';x.fillText(n.label,n.x+r+3,n.y+4)}}}
-draw();function pt(e){const r=c.getBoundingClientRect();return[(e.clientX-r.left-c.clientWidth/2-ox)/scale,(e.clientY-r.top-c.clientHeight/2-oy)/scale]}
+settle();function pt(e){const r=c.getBoundingClientRect();return[(e.clientX-r.left-c.clientWidth/2-ox)/scale,(e.clientY-r.top-c.clientHeight/2-oy)/scale]}
 c.onmousedown=e=>{const[px,py]=pt(e);drag=N.find(n=>(n.x-px)**2+(n.y-py)**2<150);if(!drag)pan=[e.clientX-ox,e.clientY-oy]};
 c.onmousemove=e=>{if(drag){[drag.x,drag.y]=pt(e);draw()}else if(pan){ox=e.clientX-pan[0];oy=e.clientY-pan[1];draw()}};
 onmouseup=()=>{drag=null;pan=null};c.onwheel=e=>{e.preventDefault();scale*=e.deltaY<0?1.1:.9;draw()};
