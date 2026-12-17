@@ -441,6 +441,7 @@ class WalledAccountsSource(AccountsSource):
     """Account checks that hit a bot wall (Cloudflare and the like), done again in the local browser."""
 
     name = "walled-accounts"
+    slow = True
     kinds = ("username",)
     stage = "enrich"
     heavy = False

@@ -380,6 +380,86 @@ class GeoClipComponent(Component):
             shutil.rmtree(staging, ignore_errors=True)
 
 
+# ----------------------------------------------------------------------------- graphics card
+
+def nvidia() -> bool:
+    """Is there an NVIDIA graphics card with its driver?"""
+    return shutil.which("nvidia-smi") is not None or (sys.platform == "win32" and Path(
+        os.environ.get("SystemRoot", "C:/Windows"), "System32", "nvidia-smi.exe").exists())
+
+
+class GpuComponent(Component):
+    """Reading text in pictures on the graphics card. Measured on a laptop with an RTX 4070: 0.5 s a picture with
+    DirectML against 4 s on the processor, the same text read. Face detection takes 12 ms either way and stays where it
+    is. On macOS the standard runtime already uses the Neural Engine (CoreML), so there is nothing to install."""
+    key = "gpu"
+    title = "Graphics card acceleration"
+    description = ("Reads text in pictures on the graphics card, about eight times faster than on the processor. "
+                   "Windows: DirectML, which works with NVIDIA, AMD and Intel graphics. Linux: NVIDIA CUDA. Used "
+                   "whenever it is installed; Panoptes falls back to the processor by itself if the card can't be used.")
+
+    @property
+    def size_hint(self) -> str:
+        return ("about 75 MB download" if sys.platform == "win32" else
+                "about 2 GB download (CUDA libraries)" if nvidia() else "needs an NVIDIA graphics card on Linux")
+
+    @property
+    def site(self) -> Path:
+        return self.path / "site"
+
+    def activate(self) -> bool:
+        """First on the path, before the runtime that comes with Panoptes is loaded."""
+        if not self.installed() or sys.platform == "darwin":
+            return False
+        site = str(self.site)
+        if site not in sys.path:
+            sys.path.insert(0, site)
+        return True
+
+    def install(self, progress: Progress, cancel: threading.Event) -> None:
+        if sys.platform == "darwin":
+            raise RuntimeError("not needed on macOS: the Neural Engine is used without it")
+        if sys.platform != "win32" and not nvidia():
+            raise RuntimeError("no NVIDIA graphics card found")
+        py = Path(sys.executable)
+        if py.name.lower() == "pythonw.exe" and (py.parent / "python.exe").exists():
+            py = py.parent / "python.exe"
+        staging = COMP_DIR / "gpu.new"
+        shutil.rmtree(staging, ignore_errors=True)
+        (staging / "site").mkdir(parents=True)
+        env = {**os.environ, "PIP_USER": "0", "PYTHONNOUSERSITE": "1", "PYTHONIOENCODING": "utf-8"}
+        # only the runtime itself: numpy and the rest come from Panoptes
+        wanted = ["--no-deps", "onnxruntime-directml"] if sys.platform == "win32" else ["onnxruntime-gpu[cuda,cudnn]"]
+        cmd = [str(py), "-m", "pip", "install", "--disable-pip-version-check", "--no-warn-script-location",
+               "--target", str(staging / "site"), *wanted]
+        try:
+            progress(None, "Installing the graphics card runtime…")
+            proc = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                                    encoding="utf-8", errors="replace", creationflags=_flags())
+            tail: list[str] = []
+            for line in proc.stdout:          # type: ignore[union-attr]
+                if cancel.is_set():
+                    proc.kill()
+                    raise Cancelled()
+                if line.strip():
+                    tail = (tail + [line.strip()])[-15:]
+                    progress(None, line.strip()[:120])
+            if proc.wait() != 0:
+                raise RuntimeError("\n".join(tail[-6:]) or "installation failed")
+            if sys.platform != "win32":       # keep only what CUDA needs next to the runtime; the rest is Panoptes'
+                for extra in (staging / "site").iterdir():
+                    if not extra.name.lower().startswith(("onnxruntime", "nvidia")):
+                        shutil.rmtree(extra, ignore_errors=True) if extra.is_dir() else extra.unlink()
+            scanned = scan(staging, progress, "the graphics card runtime")
+            self.remove()
+            staging.rename(self.path)
+            self._write_meta(installed=True, version="DirectML" if sys.platform == "win32" else "CUDA",
+                             when=time.strftime("%Y-%m-%d"), scanned=bool(scanned))
+            progress(1.0, "Graphics card acceleration installed")
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
+
 # ----------------------------------------------------------------------------- Tor
 
 TOR_BASE = "https://dist.torproject.org/torbrowser/"
@@ -498,7 +578,7 @@ class ExifToolComponent(Component):
             shutil.rmtree(staging, ignore_errors=True)
 
 
-COMPONENTS: dict[str, Component] = {c.key: c for c in (BrowserComponent(), GeoClipComponent(), TorComponent(),
+COMPONENTS: dict[str, Component] = {c.key: c for c in (BrowserComponent(), GeoClipComponent(), GpuComponent(), TorComponent(),
                                                           ExifToolComponent())}
 
 

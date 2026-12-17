@@ -560,6 +560,7 @@ def social_platform(url: str) -> str | None:
 
 class SocialDiscoverySource(Source):
     name = "social-discovery"
+    slow = True
     kinds = ("name", "username", "email")
     option = "websearch"
     description = ("Search engines restricted to social networks (Facebook, Instagram, LinkedIn, TikTok, X, YouTube, "
@@ -587,7 +588,9 @@ class SocialDiscoverySource(Source):
                 queries.append('"%s" (%s)' % (v, " OR ".join(f"site:{s}" for s in group)))
         else:
             queries += ['"%s" (%s)' % (v, " OR ".join(f"site:{s}" for s in group)) for group in SOCIAL_GROUPS]
-        tasks = [asyncio.ensure_future(web(ctx, q)) for q in queries]
+        from panoptes.search import search_every
+        tasks = [asyncio.ensure_future((search_every if q == queries[0] and entity.kind == "name" else web)(ctx, q))
+                 for q in queries]
         try:
             batches = asyncio.as_completed(tasks)
             for i, batch in enumerate(batches):

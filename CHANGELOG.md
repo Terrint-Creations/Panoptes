@@ -2,6 +2,43 @@
 
 ## Unreleased
 
+- **A confirmed username is searched in full.** When an account found by name shows the subject's whole name, middle
+  name included, or their own email or phone, its username is treated as theirs: it gets the same full search as the
+  name, on every site, and its own leads are followed. A guessed handle that turns out to be theirs is searched again in
+  full. A first name and surname alone are shared by too many people and don't count.
+- **Confidence fixed for accounts found by name.** An account found by name was doubted twice, once for being found by
+  name and again for possibly being someone else's, so a GitHub account showing the full name could end at 36%. It is now
+  judged once, on whose it is. GitHub accounts found by name are opened, so the name, place and bio on them are read.
+- **Fewer false accounts.** Sites that answer "found" for any name of a certain shape are now tested with a made-up name
+  of the same shape (same dots, underscores and length), so they no longer pass as accounts.
+- **Faster.** Searches no longer wait for the search engines and the dark web before reading what other sources already
+  found, and the next steps start right away. A test search that took 534 seconds now takes 431, with more results.
+- **Graphics card.** Text in pictures can be read on the graphics card, about eight times faster: 0.5 seconds a picture
+  instead of 4 on a laptop with an RTX 4070. Install "Graphics card acceleration" in Settings > Components (DirectML on
+  Windows, which works with NVIDIA, AMD and Intel; CUDA on Linux; macOS needs nothing). Face detection takes 12 ms either
+  way and stays on the processor. GeoCLIP uses an NVIDIA card when its PyTorch supports one.
+- **Iceland in depth.** Icelandic names are searched in all their declined forms ("Helga Páli Árnasyni"), and with the
+  middle name shortened. New: local papers (Akureyri.net, Feykir, Sunnlenska, Kópavogsblaðið, Fjarðarfréttir, Trölli,
+  Útvarp Saga, Lifðu núna), Heimildin, the athletics, golf, basketball and chess sites, music history, grave records,
+  and the public registers of lawyers, estate agents, securities brokers and driving instructors. Search engines are
+  also asked about Icelandic news, sport results, schools and local papers.
+- **Britain and Germany.** Britain: company officers with birth month, address and companies (no key needed), members of
+  both Houses of Parliament, and court judgments. Germany: politicians and candidates at every level. Search engines are
+  asked about each Nordic country's, Britain's and Germany's news and sport.
+- **Search engines asked together.** The most important query for a name goes to every search engine that answers, and
+  the results are combined. Engines know different pages.
+- **The browser closes when the search ends.** A stopped search could leave the hidden browser running, and so could
+  Panoptes itself if it crashed. Now it always closes, and the Browser tab's browser closes too when a search ends and
+  the tab isn't open.
+- **A new Overview.** The subject's picture at the top, every picture found in a gallery, one card per account with its
+  picture and what the profile says, and every section in full when you click "Show all". The People tab is gone: whose
+  pages were found, and "Is this them?", are now at the end of the Overview.
+- **Given in purple.** What you entered is marked purple, so it is no longer confused with grey, unverified items.
+- **Graph cards can be clicked.** Clicking the card of a dot in the graph takes you to that item in the results with its
+  details open; links on the card open.
+- **Tab arrows at both ends.** When the tabs don't fit, the left arrow is on the left and the right arrow on the right.
+- **Error-reporting keys aren't email addresses.** Keys such as `...@o418887.ingest.sentry.io` in a page's scripts are no
+  longer followed as emails.
 - **A bell.** The bell button at the top right turns sound on or off, and Panoptes remembers the choice. When it is on,
   the bell rings once a search has finished. It stays quiet after Stop and while follow-up searches are still queued.
 - **Enter adds the next target.** Pressing Enter in the search box now does the same as typing `;`: it closes the

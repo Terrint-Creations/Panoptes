@@ -407,6 +407,7 @@ class GraphPanel(QWidget):
     search_entity = Signal(object)          # Entity -> extend the case with a full search
     run_transform = Signal(object, str)     # (Entity, source name) -> single transform
     open_url = Signal(str, str)             # (url, "" | "panoptes" | "system")
+    show_item = Signal(object)              # the card was clicked: Finding or Entity to go to
     _arranged = Signal(object)              # a finished layout, from its thread
     SMALL = 120                             # up to here a layout is quick enough to do at once
 
@@ -462,7 +463,10 @@ class GraphPanel(QWidget):
         from PySide6.QtWidgets import QTextBrowser
         self.info = QTextBrowser(self.view)
         self.info.setOpenLinks(False)
-        self.info.anchorClicked.connect(lambda u: self.open_url.emit(u.toString(), ""))
+        self.info.anchorClicked.connect(self._card_link)
+        self.info.viewport().installEventFilter(self)       # a click anywhere else on the card goes to the item
+        self.info.setToolTip("Click to go to this item · click a link to open it")
+        self._card = None
         self.info.setStyleSheet("QTextBrowser{background:rgba(22,27,34,235);border:1px solid #30363d;border-radius:8px;"
                                 "padding:8px;color:#e6edf3;font-size:12px}")
         self.info.setFixedWidth(340)
@@ -587,28 +591,54 @@ class GraphPanel(QWidget):
         if obj is not None:
             self.node_selected.emit(obj)
 
+    def _card_link(self, url):
+        if url.scheme() == "panoptes":
+            self.show_item.emit(self._card)
+        else:
+            self.open_url.emit(url.toString(), "")
+
+    def eventFilter(self, watched, event):
+        if watched is self.info.viewport() and event.type() == QEvent.MouseButtonRelease and event.button() == Qt.LeftButton \
+                and self._card is not None and not self.info.anchorAt(event.position().toPoint()) \
+                and not self.info.textCursor().hasSelection():
+            self.show_item.emit(self._card)
+            return True
+        return super().eventFilter(watched, event)
+
+    @staticmethod
+    def _linked(text: str) -> str:
+        """Text with every web address in it as a link."""
+        import html as h
+        import re
+        return "".join(f"<a href='{h.escape(x, quote=True)}' style='color:#58a6ff'>{h.escape(x[:90])}{'…' if len(x) > 90 else ''}</a>"
+                       if x.startswith(("http://", "https://")) else h.escape(x)
+                       for x in re.split(r"(https?://[^\s<>\"',]+)", text) if x)
+
     def _show_info(self, d: dict):
         import html as h
+        self._card = d["finding"] if d["finding"] is not None else d["entity"]
+        self.info.viewport().setCursor(Qt.PointingHandCursor if self._card is not None else Qt.ArrowCursor)
         f, e = d["finding"], d["entity"]
         rows: list[str] = []
         if f is not None:
             link = f.url or (f.value if f.value.startswith("http") else None)
             value = h.escape(f.value[:400])
-            rows.append(f"<div style='color:#8b949e'>{h.escape(f.category)}</div><b>{h.escape(f.title)}</b>")
+            rows.append(f"<span style='color:#8b949e'>{h.escape(f.category)}</span> &nbsp;<b>{h.escape(f.title)}</b>")
             rows.append(f"<a href='{h.escape(link)}' style='color:#58a6ff'>{value}</a>" if link else value)
             rows.append(f"confidence <b>{int(f.confidence * 100)}%</b> · found about <i>{h.escape(str(f.target))}</i>")
             rows.append("sources: " + h.escape(", ".join(sorted(f.sources))))
             shown = 0
             for k, v in f.data.items():
-                if shown >= 8 or k in ("trust_adjusted",) or v in (None, "", [], {}):
+                if shown >= 10 or k in ("trust_adjusted", "databases", "verified", "disputed", "http_status", "pass") or v in (None, "", [], {}):
                     continue
                 text = ", ".join(map(str, v)) if isinstance(v, (list, tuple, set)) else str(v)
-                rows.append(f"<span style='color:#8b949e'>{h.escape(k.replace('_', ' '))}:</span> {h.escape(text[:160])}")
+                rows.append(f"<span style='color:#8b949e'>{h.escape(k.replace('_', ' '))}:</span> "
+                            + self._linked(text if text.startswith("http") else text[:160]))
                 shown += 1
         elif e is not None:
             n = sum(1 for x in (self.report.findings.values() if self.report else []) if x.target.key() == e.key())
             info = self.report.entities.get(e.key()) if self.report else None
-            rows.append(f"<div style='color:#8b949e'>{h.escape(e.kind)}</div><b>{h.escape(e.value)}</b>")
+            rows.append(f"<span style='color:#8b949e'>{h.escape(e.kind)}</span> &nbsp;<b>{h.escape(e.value)}</b>")
             rows.append(f"{n} findings about it")
             if info:
                 rows.append("searched as one of the targets" if info[1] == 0 else
@@ -617,6 +647,8 @@ class GraphPanel(QWidget):
         else:
             rows.append(f"<div style='color:#8b949e'>{h.escape(d['group'])}</div><b>{h.escape(d['label'])}</b>")
             rows.append(f"groups {self.view.neighbours(d['id'])} connected item(s)")
+        if self._card is not None:
+            rows.append("<a href='panoptes://item' style='color:#d4a017'>Go to this item</a>")
         self.info.setHtml("<br>".join(rows))
         self.info.document().setTextWidth(320)
         height = min(int(self.info.document().size().height()) + 24, max(120, self.view.height() - 20))

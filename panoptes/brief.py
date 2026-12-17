@@ -2,7 +2,7 @@
 be, what is still missing, and the one question whose answer would settle the most.
 
 Nothing here is new evidence: it reads the profile and the identity resolver and says it in a few lines. Everything
-behind it stays in the profile, the People board and the findings."""
+behind it stays in the profile, the list of people and the findings."""
 from __future__ import annotations
 
 import html
@@ -64,7 +64,7 @@ def build_brief(profile) -> Brief:
         # a rival is somebody: a group of pages that only shows a place or a picture isn't
         others = [p for p in who.people[1:] if p.probability >= 0.1 and p.answered != "wrong"
                   and any(p.facts.get(k) for k in IDENTIFYING) and p.facts.get("name")]
-        # (pages with an address or handle but no name stay on the People board; here they'd read as
+        # (pages with an address or handle but no name stay on the list of people; here they'd read as
         # "could also be: someone@example.com", which says nothing about who that is)
         for p in others[:4]:
             apart = [w for w in p.why if w.startswith("different")][:1]
@@ -103,18 +103,19 @@ def brief_html(b: Brief, accent: str = "#d4a017") -> str:
     if b.because:
         out.append(f"<div><span style='color:#8b949e'>How we know:</span> {e('; '.join(b.because))}</div>")
     if b.facts:
-        out.append("<div style='margin-top:4px'>" + " · ".join(
-            f"<span style='color:#8b949e'>{e(label)}:</span> {e(value)} <small style='color:#6e7681'>{e(conf)}</small>"
-            for label, value, conf in b.facts) + "</div>")
+        out.append("<table cellspacing='0' cellpadding='2' style='margin-top:6px'>" + "".join(
+            f"<tr><td style='color:#8b949e;padding-right:14px'>{e(label)}</td><td>{e(value)}</td>"
+            f"<td style='padding-left:10px'><small style='color:#8b949e'>{e(conf)}</small></td></tr>"
+            for label, value, conf in b.facts) + "</table>")
     if b.rivals:
         out.append("<div style='margin-top:4px'><span style='color:#8b949e'>Could also be:</span> " + "; ".join(
             f"{e(name)} <small style='color:#6e7681'>{p:.0%} · {e(apart)}</small>" for name, p, apart in b.rivals)
-            + " <small>(see People)</small></div>")
+            + " <small>(compared below)</small></div>")
     if b.missing:
         out.append(f"<div style='margin-top:4px'><span style='color:#8b949e'>Still missing:</span> {e(', '.join(b.missing))}</div>")
     if b.ask:
         out.append(f"<div style='margin-top:4px'><b style='color:{accent}'>Next:</b> {e(b.ask)} "
-                   f"<small>(answer in People)</small></div>")
+                   f"<small>(answer below, under Whose pages these are)</small></div>")
     out.append("</td></tr></table>")
     return "".join(out)
 

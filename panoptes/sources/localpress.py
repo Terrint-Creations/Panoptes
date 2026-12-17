@@ -1,0 +1,213 @@
+"""Iceland close up, and Britain and Germany by name.
+
+Iceland: what local papers, sports associations and special-interest sites wrote about a person (through the search each
+site offers, with the name in all its declined forms), and the public registers of licensed professions. Britain: company
+officers, Parliament and court judgments. Germany: politicians at every level."""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import xml.etree.ElementTree as ET
+from urllib.parse import quote
+
+from panoptes.models import Entity, Finding
+from panoptes.names import declined
+from panoptes.sources.base import API_HEADERS
+from panoptes.sources.nordic import _PAGES, PAGE_HEADERS, _first, _People, _text, _utf8, mentions
+from panoptes.sources.works import same_person
+
+# sites that answer WordPress' open search: host -> what it is
+WORDPRESS = {"fri.is": "Icelandic athletics association", "www.golf.is": "Icelandic golf association",
+             "www.karfan.is": "Karfan (basketball)", "www.sunnlenska.is": "Sunnlenska", "www.trolli.is": "Trölli",
+             "www.fjardarfrettir.is": "Fjarðarfréttir", "www.lifdununa.is": "Lifðu núna",
+             "www.utvarpsaga.is": "Útvarp Saga", "kopavogsbladid.is": "Kópavogsblaðið", "legstadaleit.is": "Legstaðaleit"}
+FEEDS = {"skak.is": "Skák.is (chess)", "glatkistan.com": "Glatkistan (music history)"}
+MOYA = {"www.akureyri.net": "Akureyri.net", "www.feykir.is": "Feykir"}
+REGISTERS = (("getLawyers", "name licenceType", "Lawyer's licence (Iceland)", "https://island.is/logmannaskra"),
+             ("getRealEstateAgents", "name location", "Estate agent's licence (Iceland)", "https://island.is/listi-yfir-fasteignasala"),
+             ("getBrokers", "name", "Securities licence (Iceland)", "https://island.is/verdbrefamidlarar"),
+             ("drivingLicenseTeachersV4", "name", "Driving instructor (Iceland)", "https://island.is/okukennarar"))
+
+
+class IcelandLocalSource(_People):
+    name = "iceland-local"
+    country = "IS"
+    countries = {"IS"}
+    description = ("Iceland close up, by name in every declined form: local papers and Heimildin, the athletics, golf, "
+                   "basketball and chess sites, music history, graves, and the registers of lawyers, estate agents, "
+                   "brokers and driving instructors")
+
+    def _hit(self, e, site, title, url, text, when="") -> Finding | None:
+        """Kept only when the page really names the person, in whatever case."""
+        title, text = _text(title), _text(text)
+        if not url or not mentions(f"{title} {text}", e.value):
+            return None
+        at = next((m.start() for m in re.finditer(re.escape(e.value.split()[0][:4]), text, re.I)
+                   if mentions(text[m.start():m.start() + 80], e.value)), 0)
+        # the whole name, in any case: all its parts in a row
+        whole = len(e.value.split()) > 2 and any(f.lower() in f"{title} {text}".lower() for f in [e.value, *declined(e.value)])
+        return self._f(e, "news", f"{site}: {title}"[:160], text[max(0, at - 120):at + 280].strip() or title, url,
+                       0.65 if whole else 0.5 if mentions(title, e.value) else 0.42, date=(when or "")[:10])
+
+    async def _each(self, ask, sites) -> list[Finding]:
+        """Every site at once; one that fails takes nothing from the others."""
+        got = await asyncio.gather(*(ask(h, label) for h, label in sites.items()), return_exceptions=True)
+        return [f for part in got if isinstance(part, list) for f in part if f]
+
+    async def _on_papers(self, e: Entity, ctx) -> list[Finding]:
+        forms = [e.value, *declined(e.value)]
+
+        async def ask(host, label):
+            out, seen = [], set()
+            for form in forms:
+                r = await ctx.get(f"https://{host}/wp-json/wp/v2/posts", headers=PAGE_HEADERS, timeout=30, params={
+                    "search": f'"{form}"', "per_page": "20", "_fields": "link,title,date,content"})
+                for x in (r.json() if r.status_code == 200 else []):
+                    if x["link"] not in seen:
+                        seen.add(x["link"])
+                        out.append(self._hit(e, label, x["title"]["rendered"], x["link"], x["content"]["rendered"], x["date"]))
+            return out
+        return await self._each(ask, WORDPRESS)
+
+    async def _on_feeds(self, e: Entity, ctx) -> list[Finding]:
+        async def ask(host, label):
+            r = await ctx.get(f"https://{host}/", params={"s": e.value, "feed": "rss2"}, headers=PAGE_HEADERS, timeout=30)
+            if r.status_code != 200 or "<item>" not in _utf8(r):
+                return []
+            body = "{http://purl.org/rss/1.0/modules/content/}encoded"
+            return [self._hit(e, label, i.findtext("title"), i.findtext("link"),
+                              i.findtext(body) or i.findtext("description"), i.findtext("pubDate"))
+                    for i in ET.fromstring(_utf8(r).encode("utf-8")).iter("item")]
+        return await self._each(ask, FEEDS)
+
+    async def _on_moya(self, e: Entity, ctx) -> list[Finding]:
+        async def ask(host, label):
+            r = await ctx.get(f"https://{host}/is/leit", params={"q": e.value}, headers=PAGE_HEADERS, timeout=30)
+            out = []
+            for item in _utf8(r).split("<article>")[1:] if r.status_code == 200 else []:
+                link = re.search(r'<div class="title"><a href="([^"]+)"[^>]*>(.*?)</a>', item, re.S)
+                if link:
+                    out.append(self._hit(e, label, link.group(2), f"https://{host}{link.group(1)}",
+                                         _first(r'<div class="content">(.*?)</div>', item)))
+            return out
+        return await self._each(ask, MOYA)
+
+    async def _on_heimildin(self, e: Entity, ctx) -> list[Finding]:
+        r = await ctx.get("https://heimildin.is/leit/", params={"q": e.value}, headers=PAGE_HEADERS, timeout=30)
+        out = []
+        for item in _utf8(r).split("<article")[1:] if r.status_code == 200 else []:
+            link = _first(r'<a href="(/[^"]+)"><div class="article-item__headlines"', item)
+            out.append(self._hit(e, "Heimildin", _first(r"<h2[^>]*>(.*?)</h2>", item), link and "https://heimildin.is" + link,
+                                 _first(r"</time>(.*?)</div>", item).replace("\xad", ""), _first(r'datetime="([^"]+)"', item)))
+        return [f for f in out if f]
+
+    async def _on_licences(self, e: Entity, ctx) -> list[Finding]:
+        """Registers everybody may look up: each is one list, fetched once however many people are searched."""
+        async def ask(field, wanted, label, link):
+            key = "island.is " + field
+            if key not in _PAGES:
+                r = await ctx.post("https://island.is/api/graphql", headers=API_HEADERS, timeout=40,
+                                   json={"query": f"query Register {{ {field} {{ {wanted} }} }}"})
+                rows = (r.json().get("data") or {}).get(field) if r.status_code == 200 else None
+                if not rows:
+                    return []
+                _PAGES[key] = json.dumps(rows)
+            return [self._f(e, "record", label, " - ".join(x for x in (p["name"], p.get("licenceType") or p.get("location")) if x),
+                            link, 0.6, place=p.get("location"), occupation=label.split(" (")[0])
+                    for p in json.loads(_PAGES[key]) if same_person(p.get("name") or "", e.value)]
+        got = await asyncio.gather(*(ask(*x) for x in REGISTERS), return_exceptions=True)
+        return [f for part in got if isinstance(part, list) for f in part]
+
+
+class BritainSource(_People):
+    name = "britain"
+    country = "GB"
+    countries = {"GB", "UK"}
+    description = ("Britain by name, without a key: company officers with birth month, address and their companies "
+                   "(Companies House), members of Parliament and the Lords, and court judgments")
+
+    async def _on_officers(self, e: Entity, ctx) -> list[Finding]:
+        base = "https://find-and-update.company-information.service.gov.uk"
+
+        async def data(url, **kw):
+            r = await ctx.get(url, headers={**PAGE_HEADERS, "Accept": "application/json"}, timeout=30, **kw)
+            return r.json() if r.status_code == 200 and r.text[:1] == "{" else {}
+        d = await data(f"{base}/search/officers", params={"q": e.value})
+        rows = [(base + x["links"]["self"], x["title"].title(), x.get("date_of_birth") or "", x.get("address_snippet"))
+                for x in d.get("items") or [] if x.get("kind") == "searchresults#officer" and same_person(x["title"], e.value)]
+
+        async def one(url, shown, born, address):
+            d = await data(url)
+            firms = [(x.get("appointed_to") or {}).get("company_name") for x in d.get("items") or []]
+            return self._page(e, "Companies House", url, shown, conf=0.5, place="United Kingdom", born=born,
+                              address=address, companies="; ".join(dict.fromkeys(x for x in firms if x)))
+        got = await asyncio.gather(*(one(*x) for x in rows[:10]), return_exceptions=True)
+        return [f for part in got if isinstance(part, list) for f in part]
+
+    async def _on_parliament(self, e: Entity, ctx) -> list[Finding]:
+        d = await self._json(ctx, "https://members-api.parliament.uk/api/Members/Search", params={"Name": e.value, "take": "10"})
+        out = []
+        for x in d.get("items") or []:
+            m = x["value"]
+            if same_person(re.sub(r"^(Sir|Dame|Lord|Baroness|Mr|Mrs|Ms|Miss|Dr)\s+", "", m["nameDisplayAs"]), e.value):
+                seat = m.get("latestHouseMembership") or {}
+                out += self._page(e, "UK Parliament", f"https://members.parliament.uk/member/{m['id']}/contact",
+                                  m["nameDisplayAs"], conf=0.6, place="United Kingdom",
+                                  party=(m.get("latestParty") or {}).get("name"), seat=seat.get("membershipFrom"),
+                                  member_since=(seat.get("membershipStartDate") or "")[:10])
+        return out
+
+    async def _on_judgments(self, e: Entity, ctx) -> list[Finding]:
+        r = await ctx.get("https://caselaw.nationalarchives.gov.uk/atom.xml", params={"query": f'"{e.value}"'},
+                          headers=PAGE_HEADERS, timeout=30)
+        ns = {"a": "http://www.w3.org/2005/Atom"}
+        out = []
+        for x in (ET.fromstring(r.content).findall("a:entry", ns) if r.status_code == 200 else [])[:20]:
+            title = _text(x.findtext("a:title", "", ns))
+            party = e.value.lower() in title.lower()
+            out.append(self._f(e, "record", "UK court judgment, " + ("party" if party else "named in the judgment"), title,
+                               x.find("a:link", ns).get("href"), 0.55 if party else 0.35,
+                               court=x.findtext("a:author/a:name", "", ns), date=x.findtext("a:published", "", ns)[:10]))
+        return out
+
+
+class GermanySource(_People):
+    name = "germany"
+    country = "DE"
+    countries = {"DE"}
+    description = "German politicians and candidates at every level, with birth year, occupation and education"
+
+    async def _on_politicians(self, e: Entity, ctx) -> list[Finding]:
+        parts = e.value.split()
+        d = await self._json(ctx, "https://www.abgeordnetenwatch.de/api/v2/politicians",
+                             params={"first_name": parts[0], "last_name": parts[-1]})
+        out = []
+        for p in d.get("data") or []:
+            out += self._page(e, "Abgeordnetenwatch", p["abgeordnetenwatch_url"], p["label"], conf=0.55, place="Germany",
+                              born=str(p.get("year_of_birth") or ""), party=(p.get("party") or {}).get("label"),
+                              occupation=p.get("occupation"), education=p.get("education"), residence=p.get("residence"))
+        return out
+
+
+def local_queries(q: str, country: str | None) -> list[tuple[str, str]]:
+    """What a search engine is asked about a person in this country: its news sites, its sport, its schools and clubs."""
+    return [(label, f"{q} ({' OR '.join('site:' + s for s in sites.split())})") for label, sites in PLACES.get(country or "", [])]
+
+
+PLACES = {
+    "IS": [("Icelandic news", "visir.is ruv.is dv.is mbl.is vb.is"),
+           ("Icelandic sport & results", "timataka.net hlaup.is ksi.is kki.is hsi.is"),
+           ("Icelandic schools & science", "hi.is ru.is unak.is skemman.is hugvis.is"),
+           ("Icelandic local news", "vf.is skessuhorn.is bb.is austurfrett.is kaffid.is")],
+    "NO": [("Norwegian news", "nrk.no vg.no dagbladet.no aftenposten.no nettavisen.no"),
+           ("Norwegian sport & results", "fotball.no skiforbundet.no minidrett.no kondis.no")],
+    "SE": [("Swedish news", "svt.se aftonbladet.se expressen.se dn.se svd.se"),
+           ("Swedish sport & results", "svenskfotboll.se friidrott.se laget.se svenskalag.se")],
+    "DK": [("Danish news", "dr.dk tv2.dk jp.dk bt.dk ekstrabladet.dk"),
+           ("Danish sport & results", "dbu.dk badmintonplayer.dk haandbold.dk sportstiming.dk")],
+    "GB": [("British news", "bbc.co.uk theguardian.com dailymail.co.uk telegraph.co.uk independent.co.uk"),
+           ("British sport & results", "thepowerof10.info parkrun.org.uk thefa.com play-cricket.com")],
+    "DE": [("German news", "spiegel.de bild.de welt.de faz.net sueddeutsche.de"),
+           ("German sport & results", "fussball.de dfb.de ladv.de tischtennis.de")],
+}

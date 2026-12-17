@@ -29,6 +29,7 @@ from panoptes.sources import SOURCES, SearchOptions
 from panoptes.sources import accounts as accounts_mod
 from panoptes.sources import sitedb
 from panoptes import storage
+from panoptes.gui.overview import STATUS_COLORS, Overview
 
 ACCENT = "#d4a017"
 FONTS = "-apple-system, 'Segoe UI', 'Helvetica Neue', Ubuntu, 'Noto Sans', Arial, sans-serif"
@@ -44,8 +45,6 @@ CATEGORY_COLORS = {"account": "#3fb950", "profile": "#58a6ff", "email": "#d2a8ff
                    "activity": "#8b949e", "relationship": "#d2a8ff", "company": "#79c0ff", "geo": "#e3b341",
                    "sun": "#e3b341", "weather": "#e3b341", "history": "#d2a8ff", "alias": "#ffa657",
                    "record": "#d2a8ff", "news": "#8b949e", "code": "#79c0ff"}
-STATUS_COLORS = {"given": ACCENT, "confirmed": "#3fb950", "likely": "#e3b341", "possible": "#f0883e",
-                 "unverified": "#6e7681", "rejected": "#f85149"}
 EXPANDED_SECTIONS = {"identity", "insights", "contact", "places", "social", "gaming", "dev", "accounts", "associates", "work",
                      "exposure", "finance", "activity"}
 SEV_COLORS = {"high": "#f85149", "medium": "#d29922", "low": "#58a6ff", "info": "#8b949e"}
@@ -852,7 +851,8 @@ class MainWindow(QMainWindow):
         vsplit = QSplitter(Qt.Vertical)
         hsplit = QSplitter(Qt.Horizontal)
         hsplit.addWidget(self._build_results())
-        self.right_tabs = QTabWidget()
+        from panoptes.gui.tabs import EdgeTabs
+        self.right_tabs = EdgeTabs()
         self.overview = QTextBrowser()
         self.overview.setOpenLinks(False)
         self.overview.anchorClicked.connect(self._on_link)
@@ -868,6 +868,13 @@ class MainWindow(QMainWindow):
         self.graph.search_entity.connect(lambda e: self.extend_case([e]))
         self.graph.run_transform.connect(lambda e, src: self.extend_case([e], only={src}))
         self.images: dict[str, object] = {}
+        self._thumbs: dict[tuple[str, int], object] = {}
+        self._opened_sections: set[str] = set()
+        self._redraw = QTimer(self)                  # pictures arrive one by one: the page is redrawn once for several
+        self._redraw.setSingleShot(True)
+        self._redraw.timeout.connect(lambda: self.last_profile is not None and self._dossier_live
+                                     and self.right_tabs.currentWidget() is self.overview
+                                     and self._render_dossier(self.last_profile))
         self._detail_obj = None
         from PySide6.QtNetwork import QNetworkAccessManager
         self.net = QNetworkAccessManager(self)
@@ -897,10 +904,6 @@ class MainWindow(QMainWindow):
         self.breaches.anchorClicked.connect(self._on_link)
         self._breach_report: Report | None = None
         self.right_tabs.addTab(self.breaches, "Breaches")
-        self.people = QTextBrowser()
-        self.people.setOpenLinks(False)
-        self.people.anchorClicked.connect(self._on_link)
-        self.right_tabs.addTab(self.people, "People")
         self.right_tabs.addTab(self.graph, "Graph")
         self.right_tabs.addTab(self.replay_view, "Replay")
         from panoptes.gui.browser_tab import BrowserTab
@@ -911,6 +914,7 @@ class MainWindow(QMainWindow):
             lambda t: self.right_tabs.setTabText(self.right_tabs.indexOf(self.browser_tab),
                                                  f"Browser · {t[:28]}" if t else "Browser"))
         self.graph.open_url.connect(self.open_url)
+        self.graph.show_item.connect(self._go_to)
         self.right_tabs.currentChanged.connect(self._tab_changed)
         hsplit.addWidget(self.right_tabs)
         hsplit.setSizes([900, 520])
@@ -1351,6 +1355,8 @@ class MainWindow(QMainWindow):
         self.profile_sections.clear()
         self.profile_qitems.clear()
         self.last_profile = None
+        self._opened_sections.clear()
+        self._thumbs.clear()
         self._graph_dirty = None
         self.entity_items.clear()
         self.category_items.clear()
@@ -1372,6 +1378,8 @@ class MainWindow(QMainWindow):
         self.search_btn.setEnabled(True)
         self.stop_btn.setVisible(False)
         self.stop_btn.setEnabled(True)
+        if self.right_tabs.currentWidget() is not self.browser_tab:
+            self.browser_tab.shutdown()                  # nothing needs the browser once the search is over
         if report:
             report.meta.update(self.meta)
             elapsed = time.time() - self.started_at
@@ -1396,7 +1404,6 @@ class MainWindow(QMainWindow):
             self._show_graph(report, final=True)
             self._show_breaches(report)
             self.last_profile = profile
-            self._show_people(profile)
         self._ring(report)
         if self.pending:
             ents, only = self.pending.pop(0)
@@ -1431,80 +1438,53 @@ class MainWindow(QMainWindow):
         head = html.escape(a.text().splitlines()[0])
         self.ask_answer.setHtml(f"<p>{head}</p><ul>{''.join(rows)}</ul>{more}")
 
+    def _fetch_image(self, u: str):
+        """The picture if it is here, None while it is being fetched, False if there is none."""
+        from PySide6.QtGui import QImage
+        from PySide6.QtNetwork import QNetworkRequest
+        if u not in self.images:
+            if u.startswith("http"):
+                self.images[u] = None
+                req = QNetworkRequest(QUrl(u))
+                req.setRawHeader(b"User-Agent", b"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36")
+                req.setTransferTimeout(20000)
+                self.net.get(req)
+            else:
+                img = QImage(u)
+                self.images[u] = img if not img.isNull() else False
+        return self.images[u]
+
+    def _thumb(self, u: str, size: int) -> str:
+        """An <img> for the Overview: a square with round corners, sharp on high-resolution screens."""
+        from PySide6.QtGui import QImage, QPainterPath
+        img = self._fetch_image(u)
+        if not img:
+            return ""
+        name = f"thumb:{size}:{u}"
+        if (u, size) not in self._thumbs:
+            side = size * 2
+            part = img.scaled(side, side, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+            out = QImage(side, side, QImage.Format_ARGB32_Premultiplied)
+            out.fill(Qt.transparent)
+            p = QPainter(out)
+            p.setRenderHint(QPainter.Antialiasing)
+            shape = QPainterPath()
+            shape.addRoundedRect(0, 0, side, side, side / 8, side / 8)
+            p.setClipPath(shape)
+            p.drawImage((side - part.width()) // 2, (side - part.height()) // 2, part)
+            p.end()
+            self._thumbs[(u, size)] = out
+        self.overview.document().addResource(3, QUrl(name), self._thumbs[(u, size)])
+        return f'<img src="{html.escape(name, quote=True)}" width="{size}" height="{size}">'
+
     def _render_dossier(self, profile):
-        """The Overview tab: the merged profile as a readable dossier."""
-        e = html.escape
+        """The Overview tab: the merged profile as a page to read (gui/overview.py)."""
         self.last_profile = profile
-        h = profile.headline
-        case = (self.meta or {}).get("case")
-        notes = (self.meta or {}).get("notes")
-        badge = ("<span style='color:#3fb950'>● final</span>" if profile.final else
-                 f"<span style='color:{ACCENT}'>● live - updating as results arrive</span>")
-        facts = [x for x in (h.get("place"), h.get("time_zone")) if x]
-        chips = [f"{h.get('accounts', 0)} accounts", f"{h.get('emails', 0)} emails", f"{h.get('phones', 0)} phones",
-                 f"{h.get('confirmed', 0)} confirmed facts"]
-        if h.get("exposure"):
-            chips.append(f"exposure {h['exposure']}")
-        parts = [f"""<div style="font-family:{FONTS};color:#e6edf3">
-        <div style="color:#8b949e;font-size:11px;letter-spacing:1px">PROFILE · {badge}</div>
-        <h1 style="color:{ACCENT};margin:4px 0 2px 0">{e(h.get('name') or case or 'Unknown subject')}</h1>
-        {f'<div style="font-size:14px;color:#c9d1d9">{e(" · ".join(facts))}</div>' if facts else ''}
-        <p style="color:#8b949e;margin-top:6px">{' · '.join(e(c) for c in chips)}<br>
-        {profile.findings} findings · {profile.entities} entities searched</p>
-        {f'<p style="color:#c9d1d9">{e(notes)}</p>' if notes else ''}"""]
-        if profile.final or profile.people:
-            from panoptes.brief import brief_html, build_brief
-            parts.append(brief_html(build_brief(profile), ACCENT))      # open on the answer
-        limits = {"identity": 12, "insights": 10, "contact": 12, "places": 8, "social": 15, "gaming": 12, "dev": 12,
-                  "accounts": 10, "timeline": 15}
-        for sec in profile.sections:
-            n = limits.get(sec.key, 6)
-            items = sec.items[-n:] if sec.key == "timeline" else sec.items[:n]
-            rows = []
-            for it in items:
-                if sec.key == "insights":
-                    color = SEV_COLORS.get(it.severity or "info", "#8b949e")
-                    rows.append(f"<tr><td style='color:{color};font-weight:700;padding-right:10px'>{e((it.severity or 'info').upper())}"
-                                f"</td><td><b>{e(it.label)}</b> - {e(it.value)}</td></tr>")
-                    continue
-                val = e(it.value)
-                if it.url:
-                    val = f'<a href="{e(it.url)}" style="color:#58a6ff">{val}</a>'
-                dot = STATUS_COLORS.get(it.status, "#8b949e")
-                src = ", ".join(sorted(it.sources - {"correlation"}))[:90]
-                rows.append(f"<tr><td style='color:#8b949e;padding-right:10px;white-space:nowrap'>"
-                            f"<span style='color:{dot}'>●</span> {e(it.label[:48])}</td><td>{val}"
-                            f"{f' <small style=color:#6e7681>· {e(src)}</small>' if src else ''}</td></tr>")
-            more = (f"<tr><td></td><td style='color:#6e7681'>… {sec.total - len(items)} more in the Profile list"
-                    "</td></tr>") if sec.total > len(items) else ""
-            parts.append(f"<h3 style='margin-bottom:4px'>{e(sec.title)} <small style='color:#8b949e;font-weight:400'>"
-                         f"{sec.total}</small></h3><table cellpadding='2'>{''.join(rows)}{more}</table>")
-        if not profile.sections:
-            parts.append("<p style='color:#8b949e'>Nothing found yet.</p>")
-        parts.append("<p style='color:#6e7681;font-size:11px'>● given · <span style='color:#3fb950'>● confirmed</span> · "
-                     "<span style='color:#e3b341'>● likely</span> · <span style='color:#f0883e'>● possible</span> · "
-                     "<span style='color:#6e7681'>● unverified</span> · <span style='color:#f85149'>● rejected by you</span></p></div>")
+        meta = self.meta or {}
+        page = Overview(self._thumb, self._opened_sections, self.overview.viewport().width()).page(profile, meta.get("case") or "", meta.get("notes") or "")
         bar = self.overview.verticalScrollBar()
         pos = bar.value()
-        self.overview.setHtml("".join(parts))
-        bar.setValue(pos)
-
-    def _show_people(self, profile):
-        """The People tab: whose pages were found, how likely each person is the subject, and 'Is this them?'."""
-        from panoptes.report import people_html
-        who = profile.people
-        n = len(who.people) if who else 0
-        asks = bool(who and who.question())
-        self.right_tabs.setTabText(self.right_tabs.indexOf(self.people),
-                                   ("People" + (f" · {n}" if n else "") + (" ?" if asks else "")))
-        if self.right_tabs.currentWidget() is not self.people:
-            return
-        bar = self.people.verticalScrollBar()
-        pos = bar.value()
-        body = people_html(who, links=True) if who and (n or who.blank) else ""
-        self.people.setHtml(f"<style>a{{color:#58a6ff}} small{{color:#8b949e}}</style>"
-                            f'<div style="font-family:{FONTS};color:#e6edf3">'
-                            + (body or "<p style='color:#8b949e'>No pages to tell apart yet.</p>") + "</div>")
+        self.overview.setHtml(page)
         bar.setValue(pos)
 
     def _answer_person(self, key: str, said: str):
@@ -1526,7 +1506,6 @@ class MainWindow(QMainWindow):
         profile = build_profile(self.report, final=True)
         self._render_profile(profile)
         self._render_dossier(profile)
-        self._show_people(profile)
 
     def _show_breaches(self, report: Report | None):
         """The Breaches tab: drawn now if it's visible, otherwise when it's opened. The tab names how many there are."""
@@ -1555,7 +1534,6 @@ class MainWindow(QMainWindow):
             self._render_dossier(snap.profile)
         self._show_graph(snap.report, final=snap.final)
         self._show_breaches(snap.report)
-        self._show_people(snap.profile)
 
     def _show_graph(self, report, final: bool):
         """Draw now if the Graph tab is visible, otherwise when it's opened."""
@@ -1573,8 +1551,6 @@ class MainWindow(QMainWindow):
             self._graph_dirty = None
         elif w is self.breaches:
             self._render_breaches()
-        elif w is self.people and self.last_profile is not None:
-            self._show_people(self.last_profile)
         elif w is self.overview and self.last_profile is not None:
             self._render_dossier(self.last_profile)
         elif w is self.replay_view and self.report is not None:
@@ -1792,7 +1768,6 @@ class MainWindow(QMainWindow):
             self._show_graph(report, final=True)
             self._show_breaches(report)
             self.target.setText(" ; ".join(t.value for t in report.targets))
-            self._show_people(profile)
             self.last_profile = profile
             self.status_label.setText(f"Opened case #{dlg.selected} · {len(report.findings)} findings")
             if "journal" in report.meta and QMessageBox.question(
@@ -2030,6 +2005,26 @@ class MainWindow(QMainWindow):
                 self.tree.blockSignals(False)
             self._render_details(obj, switch=False)
 
+    def _go_to(self, obj):
+        """The graph's card was clicked: to the item in the results, with its details open."""
+        if isinstance(obj, Finding):
+            item = self.finding_items.get(obj.key())
+        else:
+            item = self.entity_items.get(obj.key())
+        if item is not None:
+            up = item.parent()
+            while up is not None:
+                up.setExpanded(True)
+                up = up.parent()
+            self.tree.blockSignals(True)
+            self.tree.setCurrentItem(item)
+            self.tree.blockSignals(False)
+            self.tree.scrollToItem(item, QAbstractItemView.PositionAtCenter)
+            self.tree.setFocus()
+        if isinstance(obj, Finding):
+            self._dossier_live = False
+            self._render_details(obj)
+
     def _images_for(self, f: Finding) -> list[str]:
         urls = []
         if f.category in ("image", "face") and (f.url or f.value or "").startswith("http"):
@@ -2051,20 +2046,9 @@ class MainWindow(QMainWindow):
         return list(dict.fromkeys(urls))[:6]
 
     def _image_html(self, urls: list[str]) -> str:
-        from PySide6.QtGui import QImage
-        from PySide6.QtNetwork import QNetworkRequest
         out = []
         for u in urls:
-            if u not in self.images:
-                if u.startswith("http"):
-                    self.images[u] = None
-                    req = QNetworkRequest(QUrl(u))
-                    req.setRawHeader(b"User-Agent", b"Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0 Safari/537.36")
-                    self.net.get(req)
-                else:
-                    img = QImage(u)
-                    self.images[u] = img if not img.isNull() else False
-            img = self.images.get(u)
+            img = self._fetch_image(u)
             if img:
                 self.details.document().addResource(3, QUrl(u), img)  # 3 = QTextDocument.ImageResource
                 w = min(360, img.width())
@@ -2080,6 +2064,8 @@ class MainWindow(QMainWindow):
         ok = reply.error() == reply.NetworkError.NoError and img.loadFromData(reply.readAll())
         self.images[u] = img if ok else False
         reply.deleteLater()
+        if ok and not self._redraw.isActive():
+            self._redraw.start(400)
         if isinstance(self._detail_obj, Finding) and u in self._images_for(self._detail_obj):
             self._render_details(self._detail_obj, switch=False)
         elif hasattr(self._detail_obj, "findings") and any(u in self._images_for(f) for f in self._detail_obj.findings[:8]):
@@ -2275,6 +2261,10 @@ class MainWindow(QMainWindow):
     def _on_link(self, url: QUrl):
         if url.scheme() == "panoptes":
             q = parse_qs(urlparse(url.toString(QUrl.FullyEncoded)).query)
+            if url.host() in ("unfold", "fold"):
+                (self._opened_sections.add if url.host() == "unfold" else self._opened_sections.discard)(q["section"][0])
+                self._render_dossier(self.last_profile)
+                return
             if url.host() == "person":
                 self._answer_person(q["key"][0], q["answer"][0])
                 return

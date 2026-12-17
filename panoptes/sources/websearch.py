@@ -35,6 +35,10 @@ GOV_SITES = {
 }
 
 
+# the queries that matter most for a name are asked of every engine that answers, not only the first free one
+ASK_EVERY = {"Web mention", "Web mention (no accents)", "Web mention (declined)", "Local web"}
+
+
 async def web_search(ctx: Context, query: str) -> list[dict]:
     """Best available engine (keyed, or the first keyless one that isn't blocking) - see panoptes.search."""
     from panoptes.search import search
@@ -154,6 +158,7 @@ LEGAL_WORDS = {"ehf", "hf", "slf", "sf", "ltd", "limited", "inc", "llc", "gmbh",
 
 class WebSearchSource(Source):
     name = "web-search"
+    slow = True
     kinds = ("username", "email", "name", "phone", "company")
     option = "websearch"
     description = "Search-engine queries & dorks: exact mentions, social profiles, documents, news and government sites"
@@ -176,9 +181,14 @@ class WebSearchSource(Source):
                ("Government / public sector", f"{q} ({gov})"),
                ("Document", f"{q} (filetype:pdf OR filetype:doc OR filetype:docx OR filetype:xlsx)")]
         if country:
+            from panoptes.sources.localpress import local_queries
             out.append(("Local web", f"{q} site:.{country.lower()}"))
+            out += local_queries(q, country)
         if _ascii(v) != v:
             out.append(("Web mention (no accents)", f'"{_ascii(v)}"'))
+        from panoptes.names import written_forms
+        for label, form in written_forms(v, country):
+            out.append((label, f'"{form}"'))
         return out
 
     def deep_queries(self, entity: Entity, ctx: Context) -> list[tuple[str, str]]:
@@ -234,7 +244,8 @@ class WebSearchSource(Source):
             queries += self.deep_queries(entity, ctx)
 
         async def one(label, query):
-            return label, query, await web_search(ctx, query)
+            from panoptes.search import search_every
+            return label, query, await (search_every if label in ASK_EVERY and entity.kind == "name" else web_search)(ctx, query)
 
         # every query starts at once; the search layer paces each engine and spreads queries across engines
         tasks = [asyncio.ensure_future(one(label, query)) for label, query in queries]
@@ -267,6 +278,9 @@ class WebSearchSource(Source):
                     exact = _number_in(text, entity.value, country)
                 else:
                     exact = _mentions(text, entity.value) or _mentions(url, entity.value.replace(" ", ""))
+                    if not exact and entity.kind == "name":
+                        from panoptes.names import named_in
+                        exact = named_in(text, entity.value, country)
                 if not exact:
                     continue  # engines silently drop quotes when throttled - a result without the term is noise
                 handle = social_handle(url)
@@ -430,6 +444,7 @@ class CorrelatedSearchSource(WebSearchSource):
 
 class NewsSource(Source):
     name = "news"
+    slow = True
     kinds = ("name", "company")
     option = "websearch"
     description = "News coverage: Google News and GDELT worldwide news index"

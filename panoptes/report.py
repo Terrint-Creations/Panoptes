@@ -34,7 +34,7 @@ def to_json(report: Report) -> str:
     return json.dumps(data, indent=2, ensure_ascii=False, default=str)
 
 
-STATUS_CSS = {"given": "var(--acc)", "confirmed": "#3fb950", "likely": "#d29922", "possible": "#f0883e",
+STATUS_CSS = {"given": "#a371f7", "confirmed": "#3fb950", "likely": "#d29922", "possible": "#f0883e",
               "unverified": "var(--mut)"}
 
 
@@ -70,7 +70,7 @@ def profile_html(report: Report) -> str:
                         f'<td>{it.confidence_label} <small class="src">{e(it.status)}</small></td></tr>')
         out.append(f'<details open><summary>{e(sec.title)} '
                    f'<small>{sec.total}</small></summary><table><tbody>{"".join(rows)}</tbody></table></details>')
-    out.append('<p class="src legend">● given · <span style="color:#3fb950">● confirmed</span> (2+ independent pieces of evidence, or your own verdict) · '
+    out.append('<p class="src legend"><span style="color:#a371f7">● given by you</span> · <span style="color:#3fb950">● confirmed</span> (2+ independent pieces of evidence, or your own verdict) · '
                '<span style="color:#d29922">● likely</span> · <span style="color:#f0883e">● possible</span> · ● unverified</p>'
                '</section>')
     return "".join(out)

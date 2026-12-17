@@ -103,6 +103,7 @@ def us_phone(value: str) -> str | None:
 
 class USPeopleSource(Source):
     name = "us-people"
+    slow = True
     kinds = ("name", "email", "phone")
     stage = "enrich"
     description = ("US people-search records (ThatsThem): who an email or phone is registered to; a person's aliases, "

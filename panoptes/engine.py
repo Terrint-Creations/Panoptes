@@ -461,6 +461,7 @@ class Engine:
             async with make_client(self.config, self.options) as client:
                 ctx = Context(client, self.config, self.options, self.events)
                 ctx.report, ctx.knowledge = report, self.knowledge
+                ctx.shared["browser"] = None         # the search was stopped: don't open the browser again
                 await asyncio.wait_for(self._finalize(ctx, report), budget)
         except (asyncio.TimeoutError, Exception):
             pass
@@ -787,17 +788,12 @@ class Engine:
                 self._used[s.name] = s               # its global pass at the end still runs
         run = [s for s in run if (s.name, str(entity)) not in self._done]
         self._unfinished |= {(s.name, str(entity)) for s in run}
-        if self._clock:
-            await self._search_timed(entity, run, ctx, report)
-            return
-        for stage in STAGES:
-            await asyncio.gather(*(self._run_source(s, entity, ctx, report) for s in run if s.stage == stage))
-            if stage == "enrich":
-                self._crosscheck(report)  # late-stage sources (aliases, alts, emails) see corroborated accounts
+        await self._search_staged(entity, run, ctx, report)
 
-    async def _search_timed(self, entity: Entity, run: list[Source], ctx: Context, report: Report) -> None:
-        """With a time limit, a stage doesn't wait for its slow sources: the next one starts on what there is, and the
-        sources that started too early look again once the slow ones have brought something new."""
+    async def _search_staged(self, entity: Entity, run: list[Source], ctx: Context, report: Report) -> None:
+        """A stage doesn't wait for sources that queue at search engines or Tor (with a time limit: for any slow source).
+        The next stage starts on what there is, and the sources that started too early look again once the slow ones
+        have brought something new."""
         tasks: dict[asyncio.Task, Source] = {}
         started: dict[str, float] = {}
         brought: dict[str, float] = {}           # source -> when it finished, if it brought anything new
@@ -819,7 +815,11 @@ class Engine:
                         stage_tasks[asyncio.ensure_future(one(s))] = s
                 tasks.update(stage_tasks)
                 if stage_tasks and stage != STAGES[-1]:
-                    await asyncio.wait(list(stage_tasks), timeout=self._clock.gate())
+                    quick = [t for t, s in stage_tasks.items() if not s.slow]
+                    if self._clock:
+                        await asyncio.wait(list(stage_tasks), timeout=self._clock.gate())
+                    elif quick:
+                        await asyncio.wait(quick)
                 if stage == "enrich":
                     self._crosscheck(report)
             if tasks:
@@ -837,7 +837,7 @@ class Engine:
                         again.append(s)
                     else:
                         self._done.add(key)
-                if again and not self._clock.up():
+                if again and not (self._clock and self._clock.up()):
                     await asyncio.gather(*(one(s) for s in again))
                 self._crosscheck(report)
         finally:

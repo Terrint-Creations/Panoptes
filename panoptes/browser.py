@@ -297,6 +297,29 @@ class _CDP:
 
 # ----------------------------------------------------------------------------- the browser process
 
+def _end_with_us(proc: subprocess.Popen):
+    """Windows closes the browser when Panoptes goes away, even after a crash: the two share a job object."""
+    if sys.platform != "win32":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    try:
+        k = ctypes.WinDLL("kernel32", use_last_error=True)
+        k.CreateJobObjectW.restype = wintypes.HANDLE
+        k.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        job = k.CreateJobObjectW(None, None)
+        size = 144 if ctypes.sizeof(ctypes.c_void_p) == 8 else 112      # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        info = (ctypes.c_byte * size)()
+        ctypes.c_uint32.from_buffer(info, 16).value = 0x2000            # KILL_ON_JOB_CLOSE
+        if job and k.SetInformationJobObject(job, 9, info, size):
+            k.AssignProcessToJobObject(job, int(proc._handle))
+        return job
+    except (OSError, AttributeError):
+        return None
+
+
 class _Process:
     """One browser process per Panoptes process, shared by every search running at that moment."""
 
@@ -305,6 +328,7 @@ class _Process:
         self.ws_url: str | None = None
         self.users = 0
         self.temp_profile: str | None = None
+        self.job = None                 # kept open: closing it closes the browser
         import threading
         self.lock = threading.RLock()
 
@@ -358,6 +382,7 @@ class _Process:
             flags = 0x08000000 if sys.platform == "win32" else 0       # CREATE_NO_WINDOW
             self.proc = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                          stdin=subprocess.DEVNULL, creationflags=flags)
+            self.job = _end_with_us(self.proc)
             deadline = time.time() + 20
             while time.time() < deadline and self.proc.poll() is None:
                 if port_file.exists():
@@ -384,6 +409,10 @@ class _Process:
                 self.proc.wait(5)
             except subprocess.TimeoutExpired:
                 self.proc.kill()
+        if self.job:                    # helpers the browser left behind go with it
+            import ctypes
+            ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(self.job))
+            self.job = None
         self.proc, self.ws_url = None, None
         if self.temp_profile:
             shutil.rmtree(self.temp_profile, ignore_errors=True)
@@ -716,11 +745,9 @@ class Browser:
         return (r.get("result") or {}).get("value")
 
     async def close(self, quit_browser: bool = False):
-        for session, target in list(self.targets.items()):
-            try:
-                await self.cdp.send("Target.closeTarget", {"targetId": target}, timeout=5)
-            except Exception:
-                pass
+        if not quit_browser:            # otherwise the tabs go with the browser
+            await asyncio.gather(*(self.cdp.send("Target.closeTarget", {"targetId": t}, timeout=5)
+                                   for t in list(self.targets.values())), return_exceptions=True)
         if quit_browser:
             try:                       # a clean exit: no "Restore pages?" next time
                 await self.cdp.send("Browser.close", timeout=5)
@@ -756,14 +783,20 @@ async def get(ctx) -> Browser | None:
         window = window if window in ("hidden", "visible", "headless") else "hidden"
         extensions = [x.strip() for x in (ctx.config.get("browser_extensions") or "").split(";")
                       if x.strip() and Path(x.strip()).is_dir()]
+        _process.acquire()              # counted before it starts, so a search stopped meanwhile still closes it
+        ready = False
         try:
             ws_url = await asyncio.to_thread(_process.start, exe, window, extensions)
             cdp = _CDP(await _WebSocket.connect(ws_url))
             await settle_window(cdp, window)
+            ready = not ctx.shared.get("browser-released")
         except (RuntimeError, OSError, ConnectionError) as exc:
             ctx.log(f"local search: could not start {Path(exe).stem} ({exc})", "warning")
+        finally:
+            if not ready and _process.release():
+                _process.stop()
+        if not ready:
             return None
-        _process.acquire()
         tabs = TABS.get(ctx.options.profile, 3)
         ctx.shared["browser"] = Browser(cdp, tabs, ctx, window)
         who = "the Panoptes browser" if is_own_browser(exe) else f"{Path(exe).stem} on this computer"
@@ -795,7 +828,9 @@ async def settle_window(cdp, window: str) -> None:
 
 async def release(ctx) -> None:
     """End of a search: close its tabs; the browser process exits when no other search is using it."""
-    b = ctx.shared.pop("browser", None)
+    b = ctx.shared.get("browser")
+    ctx.shared["browser"] = None            # a straggler that still wants a page must not start it again
+    ctx.shared["browser-released"] = True
     if b is None:
         return
     last = _process.release()
@@ -803,8 +838,9 @@ async def release(ctx) -> None:
         await asyncio.wait_for(b.close(quit_browser=last), 10)
     except Exception:
         pass
-    if last:
-        await asyncio.to_thread(_process.stop)
+    finally:                                # also when the search was stopped while this was waiting
+        if last:
+            _process.stop()
 
 
 WALL = ("just a moment", "cf-chl", "challenge-platform", "checking your browser", "attention required",

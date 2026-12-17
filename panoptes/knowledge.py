@@ -379,6 +379,9 @@ def confirmed_handles(report: Report) -> dict[tuple, tuple[Entity, str]]:
         shown = f.data.get("display_name") or f.data.get("matched_name") or (
             f.value if f.category == "profile" and NAME_TITLE.search(title) else "")
         if f.target.kind == "username":
+            # Facebook opens 'anna.b.smith' for 'annabsmith' too: the page's own address says which handle is theirs
+            if f.url and f.target.value.lower() not in f.url.lower():
+                continue
             handles = [f.target]
         elif f.category == "account" and f.data.get("handle"):
             handles = [Entity("username", str(f.data["handle"]).split("@")[0])]

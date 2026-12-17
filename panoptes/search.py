@@ -301,7 +301,40 @@ async def _engine_chrome(b, name: str, url: str, host: str) -> set[str]:
     return _chrome[name]
 
 
-async def _browser(ctx, query: str) -> list[dict] | None:
+async def search_every(ctx, query: str) -> list[dict]:
+    """The same question to every engine that answers, results together. Engines know different pages: a name that one
+    has never seen is often on another's first page. For the one or two queries that matter most."""
+    from panoptes import browser
+    cache = ctx.shared.setdefault("search-every", {})
+    key = _norm(query)
+    if key not in cache:
+        async def ask():
+            stored = _disk_get("every:" + key)
+            if stored is not None:
+                return stored
+            if not (browser.available(ctx.config) and await browser.get(ctx)):
+                return await search(ctx, query)
+            _health_load()
+            up = [e[0] for e in BROWSER_ENGINES if _breaker.get("browser:" + e[0], 0) <= time.time() and not _full("browser:" + e[0])]
+            got = await asyncio.gather(*(_browser(ctx, query, only=name) for name in up), return_exceptions=True)
+            lists = [x for x in got if isinstance(x, list)]
+            out: dict[str, dict] = {}
+            for i in range(max(map(len, lists), default=0)):           # best of each engine first
+                for found in lists:
+                    if i < len(found):
+                        out.setdefault(_key(found[i]["url"]), found[i])
+            results = list(out.values()) or await search(ctx, query)
+            if results:
+                _disk_put("every:" + key, results)
+            return results
+        cache[key] = asyncio.ensure_future(ask())
+    while not cache[key].done():
+        await asyncio.wait({cache[key]}, timeout=5)
+        ctx.touch()
+    return [dict(x) for x in cache[key].result()]
+
+
+async def _browser(ctx, query: str, only: str | None = None) -> list[dict] | None:
     """Search through the local browser, spreading queries over the healthy engines so several run at once.
     None when the browser isn't available or every engine is resting."""
     from urllib.parse import quote_plus
@@ -315,7 +348,7 @@ async def _browser(ctx, query: str) -> list[dict] | None:
         now = time.monotonic()
         _health_load()
         healthy = [e for e in BROWSER_ENGINES if _breaker.get("browser:" + e[0], 0) <= time.time() and e[0] not in tried
-                   and not _full("browser:" + e[0])]
+                   and not _full("browser:" + e[0]) and only in (None, e[0])]
         if not healthy:
             return None
         # the engine free soonest (ties: the preferred order) - queries fan out across engines in parallel
@@ -351,8 +384,7 @@ async def _browser(ctx, query: str) -> list[dict] | None:
         # judged on what a person would see - page scripts mention "captcha" and "blocked" all the time
         if not found and (BROWSER_BLOCK.search(visible or "") or re.search(r"captcha|/sorry/|challenge", final)):
             blocked_js = f"/{BROWSER_BLOCK.pattern}/i.test(document.body ? document.body.innerText : '')"
-            # first by itself: many checks pass on a real click on the "I'm human" box
-            passed = await b.auto_pass(url.format(q=quote_plus(query)), RESULTS_READY.split(" || ")[0], blocked_js)
+            passed = None if only else await b.auto_pass(url.format(q=quote_plus(query)), RESULTS_READY.split(" || ")[0], blocked_js)
             if passed:
                 found = [x for x in parse_links(passed[1], host) if _key(x["url"]) not in chrome]
                 if found:
@@ -363,7 +395,7 @@ async def _browser(ctx, query: str) -> list[dict] | None:
                     st["local"] = True
                     return found
             asked = st.setdefault("captcha-asked", set())
-            if b.can_ask and name not in asked and not st.get("captcha-unanswered"):
+            if not only and b.can_ask and name not in asked and not st.get("captcha-unanswered"):
                 asked.add(name)                  # the person is asked once per engine per search
                 solved = await b.solve(url.format(q=quote_plus(query)), RESULTS_READY.split(" || ")[0],
                                        f"/{BROWSER_BLOCK.pattern}/i.test(document.body ? document.body.innerText : '')",
@@ -458,7 +490,7 @@ def _disk_put(key: str, results: list[dict]) -> None:
     p = _disk_path(key)
     try:
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps({"query": key, "results": results[:40]}), encoding="utf-8")
+        p.write_text(json.dumps({"query": key, "results": results[:80]}), encoding="utf-8")
     except OSError:
         pass
 

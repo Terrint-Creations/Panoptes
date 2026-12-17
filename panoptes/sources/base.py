@@ -349,6 +349,7 @@ class Source:
     requires: tuple[str, ...] = ()      # config keys that must ALL be set for this source to run
     option: str | None = None           # SearchOptions flag that must be true for this source to run
     heavy: bool = False                 # bulk source (thousands of requests) - gets the large connection pool
+    slow: bool = False                  # waits its turn at search engines or the Tor network: later stages start beside it
     country: str | None = None          # a national registry: only that country's people and companies
 
     def available(self, config: Config) -> tuple[bool, str]:
@@ -376,10 +377,14 @@ IGNORED_EMAIL_PARTS = ("example.", "@sentry", "noreply", "no-reply", "@email.com
                        ".png", ".jpg", ".gif", ".svg", ".webp", "@2x", "u003e", "users.noreply.github.com")
 
 
+# an error-reporting key in a page's scripts ('9f05...6e@o418887.ingest.sentry.io'), not anybody's address
+TRACKER = re.compile(r"^[0-9a-f]{24,}@|@(?:[\w-]+\.)*(?:ingest|error-tracking)\.")
+
+
 def extract_emails(text: str) -> set[str]:
     out = set()
     for m in EMAIL_IN_TEXT.findall(text or ""):
         low = m.lower().strip(".")
-        if not any(bad in low for bad in IGNORED_EMAIL_PARTS):
+        if not any(bad in low for bad in IGNORED_EMAIL_PARTS) and not TRACKER.search(low):
             out.add(low)
     return out

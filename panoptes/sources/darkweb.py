@@ -44,6 +44,7 @@ def find_trackers(page: str) -> dict[str, set[str]]:
 
 class AhmiaSource(Source):
     name = "darkweb-index"
+    slow = True
     kinds = ("username", "email", "domain", "name", "crypto", "company")
     description = "Searches the Ahmia .onion index (clearnet) for dark-web pages mentioning the target"
     option = "darkweb"
@@ -103,6 +104,7 @@ class OnionSearchSource(Source):
     """Searches dark-web search engines over Tor (Panoptes starts its own Tor if none is running)."""
 
     name = "darkweb-search"
+    slow = True
     kinds = ("username", "email", "domain", "name", "crypto")
     option = "darkweb"
     description = "Searches Torch, Haystak and Ahmia's onion service through Tor for the target (built-in Tor, no setup)"

@@ -127,11 +127,32 @@ def description_lead(text: str) -> tuple[str, str] | None:
 _ocr_engine = None
 
 
+def ocr_device() -> dict:
+    """Where text is read: the graphics card when its runtime is there (Settings > Components), else the processor."""
+    from panoptes.components import get
+    if not get("gpu").activate():
+        return {}
+    import onnxruntime
+    have = onnxruntime.get_available_providers()
+    if "CUDAExecutionProvider" in have:
+        if hasattr(onnxruntime, "preload_dlls"):
+            onnxruntime.preload_dlls()             # the CUDA libraries that came with the component
+        return {f"{p}_use_cuda": True for p in ("det", "cls", "rec")}
+    if "DmlExecutionProvider" in have:
+        return {f"{p}_use_dml": True for p in ("det", "cls", "rec")}
+    return {}
+
+
 def run_ocr(data: bytes) -> list[tuple[str, float]]:
     global _ocr_engine
-    from rapidocr_onnxruntime import RapidOCR
     if _ocr_engine is None:
-        _ocr_engine = RapidOCR()
+        device = {}
+        try:
+            device = ocr_device()
+        except Exception:                          # a broken runtime: the processor still reads
+            device = {}
+        from rapidocr_onnxruntime import RapidOCR
+        _ocr_engine = RapidOCR(**device)
     result, _ = _ocr_engine(data)
     return [(r[1], float(r[2])) for r in (result or [])]
 
@@ -351,6 +372,12 @@ def run_geoclip(data: bytes, top_k: int = 20):
     from PIL import Image
     if _geoclip is None:
         _geoclip = GeoCLIP()
+        try:
+            import torch
+            if torch.cuda.is_available():       # a PyTorch with CUDA and an NVIDIA card: on the card
+                _geoclip = _geoclip.to("cuda")
+        except Exception:
+            pass
     fd, path = tempfile.mkstemp(suffix=".jpg")
     try:
         with os.fdopen(fd, "wb") as fh:
