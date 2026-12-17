@@ -29,6 +29,10 @@
 - **Fewer captchas.** Each search engine learns how many queries it takes in a quarter of an hour before asking for a
   captcha, and Panoptes keeps below that, spreading the rest across other engines. What the engines taught is kept
   between runs, so a restart doesn't go straight back to an engine that just refused.
+- **Middle names you give are binding.** Search "Helgi Sighvatur Árnason" and a "Helgi Jón Árnason" is someone else:
+  listed under other people near 0% with the reason, never offered as the subject, and his pages never lend support
+  to the person who fits your name. A middle name left out ("Helgi Árnason") or added ("Helgi Sighvatur Jón
+  Árnason") still fits.
 - `panoptes benchmark --vague` measures descriptions on invented people (six people per first name): with a first name
   and one clue the subject is among the top three candidates 73% of the time, with two 92%, with three 100%.
   `--lookalike` makes the strangers share the subject's first name or surname.

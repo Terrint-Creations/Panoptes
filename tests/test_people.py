@@ -194,3 +194,24 @@ def test_a_shorter_form_of_a_name_rules_nothing_out():
     assert compare(group, {"name": {"helgi sighvatur": 1}}, [])[0] > 0
     fuller = {"name": {"hlynur jonsson": 1, "hlynur orn jonsson": 1}}
     assert compare(fuller, {"name": {"hlynur ingi jonsson": 1}}, [])[0] < 0
+
+
+def test_a_swapped_middle_name_is_someone_else_an_added_one_is_not():
+    from panoptes.identity import middle_swapped
+    g = "helgi sighvatur arnasson"
+    assert name_evidence("helgi arnasson", g, []) > 0                      # left out: fine
+    assert name_evidence("helgi sighvatur jon arnasson", g, []) > 0         # added: fine
+    assert name_evidence("helgi s arnasson", g, []) > 0                    # an initial of it: fine
+    assert name_evidence("helgi jon arnasson", g, []) < 0                  # swapped: someone else
+    assert name_evidence("helgi j arnasson", g, []) < 0
+    assert middle_swapped(["maria", "bjork"], ["maria", "osk"]) and not middle_swapped(["maria"], ["maria", "osk"])
+    r = _named_case("Helgi Sighvatur Árnasson", [
+        ("helgiarnasson", "a", "Helgi Jón Árnasson", [("location", "location", "Reykjavik")]),
+        ("helgiarnasson", "b", "Helgi Jón Árnasson", []),
+        ("garnasson", "c", "Helgi Árnasson", []),
+        ("helgisighvatur", "d", "Helgi Sighvatur Jón Árnasson", [])])
+    who = resolve(r)
+    jon = next(p for p in who.people if p.label == "Helgi Jón Árnasson")
+    assert jon.probability < 0.05 and jon.why[0].startswith("a different middle name from the name you gave")
+    assert max(who.people, key=lambda p: p.probability).label != "Helgi Jón Árnasson"
+    assert any(p.label == "Helgi Sighvatur Jón Árnasson" and p.probability > jon.probability for p in who.people)

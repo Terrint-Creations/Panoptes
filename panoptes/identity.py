@@ -165,6 +165,29 @@ def _token_same(a: str, b: str) -> bool:
     return a == b or _initial_of(a, b)
 
 
+def middle_swapped(mx: list[str], my: list[str]) -> bool:
+    """Has a middle name been swapped for another? Each side shows one the other lacks: 'Helgi Sighvatur Árnason' /
+    'Helgi Jón Árnason'. A middle name added ('Helgi Sighvatur Jón Árnason') or left out ('Helgi Árnason') is
+    how people write their own names; swapping one is how two different people are named. 'S.' fits 'Sighvatur'."""
+    only_x = [m for m in mx if not any(_token_same(m, n) for n in my)]
+    only_y = [n for n in my if not any(_token_same(m, n) for m in mx)]
+    return bool(only_x and only_y)
+
+
+def given_name_clash(names, given) -> tuple[str, str] | None:
+    """A name on these pages that swaps a middle name of a name you gave, while none of their names fits yours: they
+    are someone else, whatever else they share. Returns (their name, your name) or None."""
+    full = [y for y in given if len(y.split()) > 2]
+    if not full or any(name_evidence(x, y, []) > 0 for x in names for y in given):
+        return None
+    for x in names:
+        for y in full:
+            a, b = x.split(), y.split()
+            if len(a) > 2 and _token_same(a[0], b[0]) and a[-1] == b[-1] and middle_swapped(a[1:-1], b[1:-1]):
+                return x, y
+    return None
+
+
 def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozenset()) -> float:
     """Two folded names: the same person's, or not?
 
@@ -188,7 +211,7 @@ def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozense
         else:
             return DIFFER["name"]
     mx, my = x[1:-1], y[1:-1]
-    if mx and my and not any(_token_same(m, n) for m in mx for n in my):
+    if middle_swapped(mx, my):
         return -2.0                                                      # 'Jane Mary Doe' and 'Jane Ruth Doe'
     if _initial_of(x[0], y[0]):
         return 1.0                                                       # 'J. Doe' and 'Jane Doe'
@@ -479,15 +502,32 @@ def resolve(report: Report) -> Resolution:
     told = sorted((p for p in pages.values() if p.facts), key=lambda p: (-sum(map(len, p.facts.values())), p.key))
     res.blank = [p for p in pages.values() if not p.facts]
 
-    def joinable(g: Person, v: str | None) -> bool:
+    given = _given(report)
+    gnames = list(given.get("name", ()))
+
+    def side(facts: dict) -> str | None:
+        """'swap' for pages whose name swaps a middle name you gave, 'fit' for pages whose name fits yours."""
+        names = facts.get("name", ())
+        if not names or not any(len(y.split()) > 2 for y in gnames):
+            return None
+        if given_name_clash(names, gnames):
+            return "swap"
+        return "fit" if any(name_evidence(x, y, []) > 0 for x in names for y in gnames) else None
+
+    def apart(a: dict, b: dict) -> bool:
+        # 'Helgi Jón Árnason' shares 'Jón' with 'Helgi Sighvatur Jón Árnason', but when you said 'Helgi Sighvatur
+        # Árnason' the first is someone else and must not lend his pages to the second
+        return {side(a), side(b)} == {"swap", "fit"}
+
+    def joinable(g: Person, v: str | None, facts: dict | None = None) -> bool:
         have = {decided[p.key] for p in g.pages if p.key in decided}
-        return not (v and have and v not in have)
+        return not (v and have and v not in have) and not (facts is not None and apart(facts, g.facts))
     for p in told:
         v = decided.get(p.key)
         best, score = None, LOOSE
         for g in res.people:
             s, why = compare(p.facts, g.facts, handles, made)
-            if s < score or not joinable(g, v):
+            if s < score or not joinable(g, v, p.facts):
                 continue
             # Evidence enough (people move, so a different town alone doesn't part them) - or only the same name, which
             # lists the page with them as long as nothing at all speaks against it.
@@ -508,7 +548,7 @@ def resolve(report: Report) -> Resolution:
         for i, a in enumerate(res.people):
             for b in res.people[i + 1:]:
                 va = next((decided[p.key] for p in a.pages if p.key in decided), None)
-                if compare(a.facts, b.facts, handles, made)[0] >= JOIN and joinable(b, va):
+                if compare(a.facts, b.facts, handles, made)[0] >= JOIN and joinable(b, va, a.facts):
                     for p in b.pages:
                         a.take(p)
                     res.people.remove(b)
@@ -517,13 +557,17 @@ def resolve(report: Report) -> Resolution:
             if merged:
                 break
 
-    given = _given(report)
     roots = {e.key() for e, d, _ in list(report.entities.values()) if d == 0} | {t.key() for t in report.targets}
     trust = report.meta.get("trust", {})
     logits, priors = [], []
     for g in res.people:
         lo, why = compare(g.facts, given, handles, made)
-        own_handle = any(p.target.key() in roots for p in g.pages)
+        swapped = given_name_clash(g.facts.get("name", ()), given.get("name", ()))
+        if swapped:       # you gave a middle name and theirs is a different one: someone else, shown but never offered
+            lo -= 12.0
+            why = [w for w in why if not w.startswith("different name")]
+            why.insert(0,f"a different middle name from the name you gave ({swapped[0]} / {swapped[1]})")
+        own_handle =any(p.target.key() in roots for p in g.pages)
         hits = sorted({h for p in g.pages if p.target.kind == "name"
                        for h in report.meta.get("clue_hits", {}).get(p.target.value, [])})
         if hits:      # a search of your clues found this name beside them (a snippet, not their page: worth less)
@@ -579,7 +623,7 @@ def resolve(report: Report) -> Resolution:
                         g.why += [f"{w} as the likely subject" for w in why]
                 p = max(p, alone)
             g.probability = min(TOP, max(FLOOR, p))
-            unexplained = not any(w.startswith(("different", "you said")) for w in g.why)
+            unexplained = not any(w.startswith(("different", "a different", "you said")) for w in g.why)
             if g.probability < 0.2 and unexplained and lead is not None and i != lead:
                 g.why.append(f"less supported than {res.people[lead].label}, the likely subject")
         res.people.sort(key=lambda g: (-g.probability, -len(g.pages), g.label))
