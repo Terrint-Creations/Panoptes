@@ -33,6 +33,11 @@
   listed under other people near 0% with the reason, never offered as the subject, and his pages never lend support
   to the person who fits your name. A middle name left out ("Helgi Árnason") or added ("Helgi Sighvatur Jón
   Árnason") still fits.
+- **Þ, Ð, Æ, Ø and friends are converted, not dropped.** "Ægir Guðmundsson" used to become the handle guess
+  `girgumundsson`; it is now `aegirgudmundsson`, and "Þór" matches "Thor" everywhere names are compared, guessed or
+  searched.
+- **Nicknames:** "Bill Smith" and "William Smith", "Siggi" and "Sigurður" are matched as one name (a little less
+  surely than an exact match).
 - `panoptes benchmark --vague` measures descriptions on invented people (six people per first name): with a first name
   and one clue the subject is among the top three candidates 73% of the time, with two 92%, with three 100%.
   `--lookalike` makes the strangers share the subject's first name or surname.

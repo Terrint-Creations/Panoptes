@@ -22,6 +22,7 @@ import httpx
 from panoptes.detect import social_handle
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails
+from panoptes.models import translit
 
 WIKI_HEADERS = {"User-Agent": "PanoptesOSINT/0.4 (https://github.com/panoptes-osint/panoptes) python-httpx"}
 GOV_SITES = {
@@ -52,7 +53,7 @@ COUNTRY_LANG = {"IS": "is", "NO": "no", "SE": "sv", "DK": "da", "FI": "fi", "DE"
 
 def _ascii(s: str) -> str:
     import unicodedata
-    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode()
+    return unicodedata.normalize("NFKD", translit(s)).encode("ascii", "ignore").decode()
 
 
 def _mentions(text: str, term: str) -> bool:

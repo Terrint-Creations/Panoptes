@@ -217,3 +217,13 @@ class Report:
                 self.findings.values(), key=lambda f: (str(f.target), f.category, -f.confidence))],
             "errors": self.errors,
         }
+
+
+# Letters that don't break down into a base letter and an accent: written as people type them on a keyboard without
+# them ('Þór' is 'Thor', 'Guðmundsson' 'Gudmundsson', 'Ægir' 'Aegir'), never dropped.
+_LETTERS = str.maketrans({"þ": "th", "Þ": "Th", "ð": "d", "Ð": "D", "æ": "ae", "Æ": "Ae", "ø": "o", "Ø": "O",
+                          "œ": "oe", "Œ": "Oe", "ł": "l", "Ł": "L", "đ": "d", "Đ": "D", "ı": "i", "ß": "ss"})
+
+
+def translit(s: str) -> str:
+    return (s or "").translate(_LETTERS)

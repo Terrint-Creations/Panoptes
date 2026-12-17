@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 from panoptes.evidence import page
 from panoptes.knowledge import looks_like_name
+from panoptes.models import translit
 from panoptes.models import Entity, Finding, Report
 
 NAME_TITLE = re.compile(r"\bname\b", re.I)
@@ -42,7 +43,7 @@ WORDS = {"email": "email", "phone": "phone number", "born": "birth date", "link"
 
 
 def fold(s: str) -> str:
-    s = unicodedata.normalize("NFKD", str(s)).casefold()
+    s = unicodedata.normalize("NFKD", translit(str(s))).casefold()
     s = "".join(c for c in s if not unicodedata.combining(c))
     return " ".join(re.sub(r"[^\w@.+\-]+", " ", s).split()).strip(".- ")
 
@@ -165,6 +166,35 @@ def _token_same(a: str, b: str) -> bool:
     return a == b or _initial_of(a, b)
 
 
+# everyday short forms of first names (English and Nordic): the same person writes 'Bill' on one site and 'William'
+# on another. Each group is one name.
+NICKNAMES = [
+    "william bill will billy liam", "robert bob rob bobby robbie", "richard rick dick rich richie",
+    "james jim jimmy jamie", "john johnny jack", "jonathan jon jonny", "michael mike mikey mick",
+    "thomas tom tommy", "christopher chris kit", "christian chris", "matthew matt", "andrew andy drew",
+    "anthony tony", "daniel dan danny", "david dave davey", "joseph joe joey", "edward ed eddie ted ned",
+    "alexander alex sasha xander", "alexandra alex sasha lexi", "benjamin ben benji", "samuel sam sammy",
+    "samantha sam sammy", "nicholas nick nicky", "patrick pat paddy", "peter pete", "stephen steve stevie",
+    "steven steve stevie", "timothy tim timmy", "charles charlie chuck chas", "henry harry hank",
+    "elizabeth liz lizzie beth betty eliza", "katherine kate katie kathy kat", "catherine cate cathy kate",
+    "margaret maggie meg peggy", "jennifer jen jenny", "rebecca becca becky", "victoria vicky tori",
+    "susan sue susie", "deborah debbie deb", "patricia pat patty trish", "jessica jess jessie",
+    "kristjan kiddi", "sigurdur siggi", "gudmundur gummi", "gudrun gunna", "kristinn kiddi",
+    "thorsteinn steini", "einar einsi", "johann joi", "johannes joi hannes", "magnus maggi", "gunnar gunni",
+    "olafur oli", "sigridur sigga", "kristin stina", "ingibjorg imba inga", "hjalmar hjalli",
+    "fridrik frikki", "jakob kobbi", "arnar addi", "karl kalli", "bjarni baddi", "thordur doddi",
+]
+_NICK = {}
+for _group in NICKNAMES:
+    for _n in _group.split():
+        _NICK.setdefault(_n, set()).update(_group.split())
+
+
+def nickname_of(a: str, b: str) -> bool:
+    """'bill' and 'william': two forms of one first name."""
+    return a != b and b in _NICK.get(a, ())
+
+
 def middle_swapped(mx: list[str], my: list[str]) -> bool:
     """Has a middle name been swapped for another? Each side shows one the other lacks: 'Helgi Sighvatur Árnason' /
     'Helgi Jón Árnason'. A middle name added ('Helgi Sighvatur Jón Árnason') or left out ('Helgi Árnason') is
@@ -196,6 +226,9 @@ def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozense
     side but must not differ when both show them. A name the handle spells out says much less: every page found by
     searching for 'janedoe' shows a Jane Doe, whoever she is, so it can't tie two such pages together on its own."""
     x, y = a.split(), b.split()
+    if len(x) >= 2 and len(y) >= 2 and nickname_of(x[0], y[0]):
+        # 'Bill Smith' and 'William Smith': the same name, a little less surely the same person
+        return name_evidence(" ".join([y[0]] + x[1:]), b, handles, made) - 1.0
     if len(x) < 2 or len(y) < 2:
         # a single word ('Gunnar', a nickname) is shared by thousands of people
         return 0.2 if set(x) & set(y) and len((x + y)[0]) > 3 else 0.0

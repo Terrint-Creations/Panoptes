@@ -20,6 +20,7 @@ import httpx
 
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import API_HEADERS, Context, Source, findings_for
+from panoptes.models import translit
 
 PROVIDERS = ["gmail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com", "proton.me", "protonmail.com",
              "live.com", "gmx.com", "yandex.ru", "mail.ru"]
@@ -34,7 +35,7 @@ def candidate_locals(username: str, name: str | None) -> list[tuple[str, str]]:
         out.append((bare, "username without separators"))
     if name:
         import unicodedata
-        clean = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode().lower()
+        clean = unicodedata.normalize("NFKD", translit(name)).encode("ascii", "ignore").decode().lower()
         parts = [p for p in re.split(r"[^a-z]+", clean) if p]
         if len(parts) >= 2:
             f, l = parts[0], parts[-1]

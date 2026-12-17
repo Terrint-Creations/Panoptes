@@ -11,6 +11,7 @@ from phonenumbers.phonenumberutil import NumberParseException, PhoneNumberType
 
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import Context, Source
+from panoptes.models import translit
 
 TYPE_NAMES = {v: k.replace("_", " ").title() for k, v in vars(PhoneNumberType).items() if k.isupper()}
 
@@ -180,7 +181,7 @@ def username_candidates(full_name: str) -> list[str]:
     """Handles a person of this name might use, the telling ones first. 'hlynuringijonsson' is nearly always one
     person; 'hlynurjonsson' is a few; 'bjonsson' is every Bjarki, Bengt and Brenda Jonsson there is."""
     import unicodedata
-    clean = unicodedata.normalize("NFKD", full_name).encode("ascii", "ignore").decode().lower()
+    clean = unicodedata.normalize("NFKD", translit(full_name)).encode("ascii", "ignore").decode().lower()
     parts = [p for p in re.split(r"[^a-z]+", clean) if p]
     if len(parts) < 2:
         return parts
@@ -196,7 +197,7 @@ def username_candidates(full_name: str) -> list[str]:
 def initial_handle(handle: str, full_name: str) -> bool:
     """Is this handle just an initial and a surname (or a name and an initial)?"""
     import unicodedata
-    clean = unicodedata.normalize("NFKD", full_name).encode("ascii", "ignore").decode().lower()
+    clean = unicodedata.normalize("NFKD", translit(full_name)).encode("ascii", "ignore").decode().lower()
     parts = [p for p in re.split(r"[^a-z]+", clean) if p]
     if len(parts) < 2:
         return False

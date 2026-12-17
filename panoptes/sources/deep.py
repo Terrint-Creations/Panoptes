@@ -23,6 +23,7 @@ import httpx
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import Context, Source, findings_for
 from panoptes.sources.sitedb import OK_2XX, U, Probe, Rule, Site, load_discovered, save_discovered, site_key
+from panoptes.models import translit
 
 GENERIC_HOSTS = ("google.", "youtube.com/watch", "bit.ly", "t.co", "goo.gl", "apple.com", "microsoft.com", "amazon.",
                  "wikipedia.org", "w3.org", "schema.org", "gravatar.com/avatar", "cloudflare", "akamai", "cdn.")
@@ -283,12 +284,12 @@ def _display(title: str, username: str) -> str:
 
 def norm_text_simple(s: str) -> str:
     import unicodedata
-    return unicodedata.normalize("NFKD", s).encode("ascii", "ignore").decode().lower().strip()
+    return unicodedata.normalize("NFKD", translit(s)).encode("ascii", "ignore").decode().lower().strip()
 
 
 def norm_words(text: str) -> list[str]:
     import unicodedata
-    t = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode().lower()
+    t = unicodedata.normalize("NFKD", translit(text)).encode("ascii", "ignore").decode().lower()
     return re.findall(r"[a-z0-9]+", t)
 
 

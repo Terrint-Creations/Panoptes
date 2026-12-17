@@ -15,6 +15,7 @@ import httpx
 
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import API_HEADERS, Context, Source
+from panoptes.models import translit
 
 SEC_HEADERS = {"User-Agent": "Panoptes OSINT research tool admin@panoptes.invalid", "Accept": "application/json"}
 LEGAL_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|gmbh|corp|corporation|plc|sa|ag|bv|nv|srl|oy|ab|as|pty|co|company|"
@@ -22,7 +23,7 @@ LEGAL_SUFFIX = re.compile(r"\b(inc|llc|ltd|limited|gmbh|corp|corporation|plc|sa|
 
 
 def norm_org(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+    s = unicodedata.normalize("NFKD", translit(s or "")).encode("ascii", "ignore").decode().lower()
     s = LEGAL_SUFFIX.sub(" ", s)
     return re.sub(r"[^a-z0-9]+", " ", s).strip()
 

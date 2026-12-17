@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 
 from panoptes.evidence import families, family, independent, page
 from panoptes.models import Entity, Finding, Report, combine_confidence
+from panoptes.models import translit
 
 # Sources whose links/emails are declared by the account owner themselves (not inferred).
 OWNER_DECLARED = {"github", "platform-profiles", "gravatar", "link-pages", "social-profiles", "pgp-keys"}
@@ -25,7 +26,7 @@ GENERIC_NAMES = {"admin", "user", "test", "unknown", "anonymous", "me", "officia
 
 
 def norm_text(s: str) -> str:
-    s = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode().lower()
+    s = unicodedata.normalize("NFKD", translit(s or "")).encode("ascii", "ignore").decode().lower()
     return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9@.\- ]+", " ", s)).strip()
 
 

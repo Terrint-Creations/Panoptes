@@ -215,3 +215,13 @@ def test_a_swapped_middle_name_is_someone_else_an_added_one_is_not():
     assert jon.probability < 0.05 and jon.why[0].startswith("a different middle name from the name you gave")
     assert max(who.people, key=lambda p: p.probability).label != "Helgi Jón Árnasson"
     assert any(p.label == "Helgi Sighvatur Jón Árnasson" and p.probability > jon.probability for p in who.people)
+
+
+def test_letters_and_nicknames():
+    from panoptes.sources.phone import username_candidates
+    assert fold("Hallsteinn Þór Ólason") == "hallsteinn thor olason"
+    assert name_evidence(fold("Hallsteinn Thor Olason"), fold("Hallsteinn Þór Ólason"), []) > 0
+    assert "aegirgudmundsson" in username_candidates("Ægir Guðmundsson")
+    assert 0 < name_evidence("bill smith", "william smith", []) < name_evidence("william smith", "william smith", [])
+    assert name_evidence("siggi jonsson", "sigurdur jonsson", []) > 0
+    assert name_evidence("bill smith", "bob smith", []) < 0
