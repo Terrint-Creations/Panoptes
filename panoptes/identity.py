@@ -363,6 +363,20 @@ def _clue_steps(a: dict, b: dict, step) -> None:
         step("masked", 3.0 if hit else -1.0, hit[0] if hit else "")
 
 
+def _settled(g: "Person") -> dict:
+    """What a well-supported person's pages agree on. A place shown on one page out of many (an impostor's or a
+    namesake's account that joined on the name) doesn't get to say where they are."""
+    if len(g.pages) < 3:
+        return g.facts
+    thin = Counter()          # places from pages that show nothing else but a name
+    for pg in g.pages:
+        if set(pg.facts) <= {"place", "name"}:
+            thin.update(list(pg.facts.get("place") or ()))
+    out = dict(g.facts)
+    out["place"] = Counter({k: v for k, v in (g.facts.get("place") or {}).items() if v >= 2 or not thin.get(k)})
+    return out
+
+
 def _names_clash(a: dict, b: dict, handles: list[str], made: frozenset) -> bool:
     """Does any name on one side rule out any name on the other ('Jane Mary Doe' / 'Jane Ruth Doe')? A page that only
     shares a name may join a group only if it fits every name already there."""
@@ -637,6 +651,7 @@ def resolve(report: Report) -> Resolution:
         total = sum(weights) + math.exp(-top)
         shares = [w / total for w in weights]
         lead = max(range(len(shares)), key=shares.__getitem__) if any(rivals) else None
+        lead_facts = None
         for i, g in enumerate(res.people):
             p = shares[i]
             if g.answered == "right":
@@ -646,9 +661,11 @@ def resolve(report: Report) -> Resolution:
             elif lead is None:
                 p = 1 / (1 + math.exp(-logits[i]))
             elif i != lead:
+                if lead_facts is None:
+                    lead_facts = _settled(res.people[lead])
                 alone = 0.0 if rivals[i] else (1 - shares[lead]) / (1 + math.exp(-logits[i]))
                 # Not contradicted by the likely subject: perhaps simply more of their pages.
-                fit, why = compare(g.facts, res.people[lead].facts, handles, made)
+                fit, why = compare(g.facts, lead_facts, handles, made)
                 if fit > CONTRADICTS:
                     with_lead = shares[lead] / (1 + math.exp(-(priors[i] + fit + min(0.0, logits[i] - priors[i])))) + alone
                     if with_lead > p:
