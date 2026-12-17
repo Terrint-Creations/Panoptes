@@ -38,6 +38,9 @@
   searched.
 - **Nicknames:** "Bill Smith" and "William Smith", "Siggi" and "Sigurður" are matched as one name (a little less
   surely than an exact match).
+- **Paste an email's headers** into the search box (or save them to a file for `--file`): the sender's name and
+  address, the reply and bounce addresses, the public IP addresses the mail servers recorded (nearest the sender
+  first) and the sending domain are each searched. The To and Cc lines are left out, since they are usually you.
 - `panoptes benchmark --vague` measures descriptions on invented people (six people per first name): with a first name
   and one clue the subject is among the top three candidates 73% of the time, with two 92%, with three 100%.
   `--lookalike` makes the strangers share the subject's first name or surname.

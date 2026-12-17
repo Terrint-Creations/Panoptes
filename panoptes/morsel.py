@@ -89,6 +89,8 @@ class Clues:
     work: list[str] = field(default_factory=list)
     jobs: list[str] = field(default_factory=list)
     hobbies: list[str] = field(default_factory=list)
+    ips: list[str] = field(default_factory=list)             # from pasted email headers: the sender's side
+    domains: list[str] = field(default_factory=list)
     born: tuple[int, int] | None = None                     # earliest and latest likely birth year
 
     def to_dict(self) -> dict:
@@ -104,7 +106,8 @@ class Clues:
     def entities(self) -> list[Entity]:
         """The exact identifiers, searched like anything typed into the search box."""
         out = ([Entity("name", n) for n in self.names] + [Entity("email", e) for e in self.emails]
-               + [Entity("phone", p) for p in self.phones] + [Entity("username", h) for h in self.handles])
+               + [Entity("phone", p) for p in self.phones] + [Entity("username", h) for h in self.handles]
+               + [Entity("ip", i) for i in self.ips] + [Entity("domain", d) for d in self.domains])
         for u in self.urls:
             from panoptes.detect import parse_target
             try:
@@ -116,7 +119,8 @@ class Clues:
     def summary(self) -> str:
         bits = [("name", self.names), ("first name", self.first), ("handle", self.handles), ("email", self.emails),
                 ("partial email", self.masked), ("phone", self.phones), ("place", self.places),
-                ("school", self.schools), ("work", self.work + self.jobs), ("hobby", self.hobbies)]
+                ("school", self.schools), ("work", self.work + self.jobs), ("hobby", self.hobbies),
+                ("sender IP", self.ips), ("domain", self.domains)]
         out = [f"{label} {', '.join(v)}" for label, v in bits if v]
         if self.born:
             out.append(f"born {self.born[0]}–{self.born[1]}" if self.born[0] != self.born[1] else f"born {self.born[0]}")
@@ -147,7 +151,75 @@ def expand(entities: list[Entity]) -> list[Entity]:
     return out
 
 
+HEADER = re.compile(r"(?i)(?:^|\s)(from|to|cc|reply-to|return-path|sender|received|message-id|x-originating-ip|"
+                    r"x-sender-ip|x-mailer|subject|date|dkim-signature|authentication-results|mime-version|"
+                    r"content-type|arc-[a-z\-]+|x-[a-z0-9\-]+)\s*:")
+
+
+def is_headers(text: str) -> bool:
+    """Pasted email headers ('Received: from … Message-ID: …'), not a description."""
+    found = {m.group(1).lower() for m in HEADER.finditer(text)}
+    return len(found & {"received", "message-id", "return-path", "dkim-signature", "x-originating-ip",
+                        "authentication-results", "mime-version"}) >= 1 and len(found) >= 3
+
+
+def read_headers(text: str) -> Clues:
+    """What pasted headers say about the sender: their address and name, the addresses replies go to, the IP
+    addresses mail servers recorded on the way (the earliest hop is nearest the sender), and the sending domain.
+    The To and Cc lines are left out: they are usually you."""
+    import ipaddress
+    from panoptes.detect import EMAIL_RE
+    from panoptes.knowledge import looks_like_name
+    from panoptes.sources.email import FREE_PROVIDERS
+    c = Clues(text=text.strip())
+    marks = list(HEADER.finditer(text))
+    hops: list[str] = []
+    for i, m in enumerate(marks):
+        name, body = m.group(1).lower(), text[m.end(): marks[i + 1].start() if i + 1 < len(marks) else len(text)]
+        if name in ("from", "reply-to", "sender", "return-path"):
+            for disp, addr in re.findall(r'"?([^"<>,:]{3,60}?)"?\s*<([^<>\s]+@[^<>\s]+)>', body):
+                if looks_like_name(disp.strip()) and disp.strip() not in c.names:
+                    c.names.append(disp.strip())
+            for addr in re.findall(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+", body):
+                if EMAIL_RE.match(addr) and addr.lower() not in c.emails:
+                    c.emails.append(addr.lower())
+        elif name in ("received", "x-originating-ip", "x-sender-ip"):
+            ips = re.findall(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?![\d.])", body)
+            hops.append([ip for ip in ips if _public(ip, ipaddress)])
+        elif name == "message-id":
+            d = re.search(r"@([\w\-]+(?:\.[\w\-]+)+)", body)
+            if d:
+                dom = d.group(1).lower().strip(".")
+                parts = dom.split(".")
+                if len(parts) > 2 and parts[0] in ("mail", "smtp", "mx", "email", "out", "mta", "mailer"):
+                    dom = ".".join(parts[1:])       # the sending server's name: the domain is what follows it
+                c.domains.append(dom)
+    # Received lines are written newest first: the last one is the hop nearest the sender
+    for ips in reversed([h for h in hops if h]):
+        for ip in ips:
+            if ip not in c.ips:
+                c.ips.append(ip)
+    c.ips = c.ips[:3]
+    for e in c.emails:
+        dom = e.split("@")[1]
+        if dom not in FREE_PROVIDERS and dom not in c.domains:
+            c.domains.append(dom)
+    big = set(FREE_PROVIDERS) | {"mail.gmail.com", "gmail.com", "outlook.com", "prod.outlook.com", "mx.google.com"}
+    c.domains = [d for d in dict.fromkeys(c.domains) if d not in big and not d.endswith(
+        (".prod.outlook.com", ".google.com", ".outlook.com", ".amazonses.com"))][:3]
+    return c
+
+
+def _public(ip: str, ipaddress) -> bool:
+    try:
+        return ipaddress.ip_address(ip).is_global
+    except ValueError:
+        return False
+
+
 def read(text: str, year: int | None = None) -> Clues:
+    if is_headers(text):
+        return read_headers(text)
     import datetime as dt
     from panoptes.detect import EMAIL_RE, detect_kind
     from panoptes.phones import find as find_phones

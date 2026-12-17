@@ -266,7 +266,11 @@ def search(
             lines = file.read_text(encoding="utf-8-sig").splitlines()
         except (OSError, UnicodeDecodeError) as exc:
             raise typer.BadParameter(f"can't read {file}: {exc}")
-        targets += [x.strip() for x in lines if x.strip() and not x.strip().startswith("#")]
+        from panoptes.morsel import is_headers
+        if is_headers("\n".join(lines)):
+            targets.append("\n".join(lines))         # a saved email's headers: one target, read as a whole
+        else:
+            targets += [x.strip() for x in lines if x.strip() and not x.strip().startswith("#")]
     if not targets:
         raise typer.BadParameter("give at least one target, or a --file of them")
     if scope not in ("quick", "standard", "full"):

@@ -1134,7 +1134,10 @@ class MainWindow(QMainWindow):
                 subprocess.Popen([sys.executable, "-P", "-m", "panoptes.gui", *[t for t in [self.target.text()] if t]])
                 self.close()
                 return
-        raw = [t.strip() for t in self.target.text().split(";") if t.strip()]
+        from panoptes.morsel import is_headers
+        text = self.target.text()
+        # several targets are separated by ';' - but pasted email headers are full of them and are one target
+        raw = [text.strip()] if is_headers(text) else [t.strip() for t in text.split(";") if t.strip()]
         if not raw:
             self.target.setFocus()
             return

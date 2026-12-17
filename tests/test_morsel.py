@@ -61,3 +61,18 @@ def test_vague_benchmark_floor():
     from panoptes.benchmark import run_vague
     n, top3, top1 = run_vague(20, seed=41, clues=2)
     assert top3 / n >= 0.75 and top1 / n >= 0.5
+
+
+def test_pasted_email_headers():
+    from panoptes.morsel import is_morsel
+    h = ("Delivered-To: me@example.org Received: by 2002:a05:6400:1234 with SMTP id abc; Thu, 17 Dec 2026 06:11:58 "
+         "Received: from mail.acme-widgets.example (mail.acme-widgets.example [93.184.215.14]) by mx.google.com; "
+         "Received: from [192.168.1.20] (unknown [81.19.104.7]) by mail.acme-widgets.example; Thu, 17 Dec 2026 "
+         "Return-Path: <jane.roe@acme-widgets.example> From: \"Jane Roe\" <jane.roe@acme-widgets.example> "
+         "To: Me <me@example.org> Subject: Invoice 2026-0042 Message-ID: <CAF1234567@mail.acme-widgets.example> "
+         "X-Mailer: Thunderbird 128")
+    assert is_morsel(h)
+    c = read(h)
+    assert c.names == ["Jane Roe"] and c.emails == ["jane.roe@acme-widgets.example"]      # not the To: address
+    assert c.ips == ["81.19.104.7", "93.184.215.14"]               # nearest the sender first; private ones left out
+    assert c.domains == ["acme-widgets.example"] and not c.phones
