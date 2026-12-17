@@ -1,9 +1,9 @@
 # Changelog
 
-## 2.0.0
+## 1.5.0
 
-Investigator release: Panoptes works out who the pages belong to, takes descriptions as well as identifiers,
-and answers with a one-page brief. Includes the never-published 1.5.0 below.
+Panoptes works out who the pages belong to, takes descriptions as well as identifiers, and answers with a one-page
+brief. Confidence means something, and everything found is shown.
 
 - **Tell me what you know.** Type a description instead of an identifier: "Anna, climbs, around Bergen, went to NTNU,
   maybe annak_92, born about 1992". Panoptes reads it into clues. Emails, numbers, handles, links and full names in it
@@ -90,10 +90,6 @@ and answers with a one-page brief. Includes the never-published 1.5.0 below.
   Other people's pages stay listed, with the reason. New People tab, report section and `panoptes cases people`.
 - **Is this them?** One question, about the person whose answer settles the most; it re-scores the whole case.
 - Leads from pages that are probably somebody else's are searched as unverified leads.
-
-## 1.5.0 (not published separately; part of 2.0.0)
-
-Truth release: confidence should mean something, and everything found is shown.
 
 - **Evidence has a lineage.** Four site databases that checked one page, or two readers of one profile, count as one
   piece of evidence. Confidence rises and an item becomes *confirmed* only on independent evidence. Following a lead
