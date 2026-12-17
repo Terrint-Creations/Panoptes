@@ -75,7 +75,10 @@ class NameDirectorySource(Source):
             if per_platform[platform] > 8:
                 continue
             corroborated = handle.lower().split("@")[0].split(".")[0] in known
-            conf = 0.9 if corroborated else 0.35 if common else 0.5
+            from panoptes.sources.social_direct import name_conf
+            shown = extra.get("matched_name") or ""
+            conf = 0.9 if corroborated else name_conf(shown, name, per_platform[platform]) if shown and not common \
+                else 0.35 if common else 0.5
             data = {k: v for k, v in extra.items() if v}
             if corroborated:
                 data["corroborated_by"] = [f"username '{handle}' already tied to the subject"]
@@ -91,10 +94,29 @@ class NameDirectorySource(Source):
         r = await ctx.get(f'https://api.github.com/search/users?q=fullname:"{quote(name)}"&per_page=15', headers=headers)
         if r.status_code != 200:
             return []
+        from panoptes.sources.github import _scrape_profile
+        from panoptes.sources.social_direct import same_person_name
+        users = (r.json().get("items") or [])[:15]
+
+        async def read(u):
+            """The search says who matches, the profile says what name is really on it."""
+            if len(users) > 6:
+                return u, None
+            try:
+                p = await ctx.get(f"https://api.github.com/users/{u['login']}", headers=headers)
+                return u, p.json() if p.status_code == 200 else await _scrape_profile(u["login"], ctx)
+            except (httpx.HTTPError, ValueError):
+                return u, None
         out = []
-        for u in (r.json().get("items") or [])[:15]:
+        for u, p in await asyncio.gather(*map(read, users)):
+            p = p or {}
+            if p.get("name") and not same_person_name(p["name"], name):
+                continue
+            blog = p.get("blog") or ""
             out.append(("GitHub", u["login"], u.get("html_url") or f"https://github.com/{u['login']}",
-                        {"avatar": u.get("avatar_url")}))
+                        {"avatar": u.get("avatar_url"), "matched_name": p.get("name"), "display_name": p.get("name"),
+                         "location": p.get("location"), "bio": p.get("bio"), "company": p.get("company"), "website": blog,
+                         "created": (p.get("created_at") or "")[:10]}))
         return out
 
     async def _bluesky(self, name, ctx):
@@ -107,7 +129,7 @@ class NameDirectorySource(Source):
             h = a.get("handle") or ""
             if h and h != "handle.invalid" and _same_name(a.get("displayName") or "", name):
                 out.append(("Bluesky", h, f"https://bsky.app/profile/{h}",
-                            {"matched_name": a.get("displayName"), "avatar": a.get("avatar"),
+                            {"matched_name": a.get("displayName"), "display_name": a.get("displayName"), "avatar": a.get("avatar"),
                              "created": (a.get("createdAt") or "")[:10], "bio": (a.get("description") or "")[:300]}))
         return out
 
@@ -121,7 +143,7 @@ class NameDirectorySource(Source):
             if _same_name(a.get("display_name") or "", name) and a.get("url"):
                 acct = a.get("acct") or a.get("username")
                 bio = re.sub(r"<[^>]+>", " ", a.get("note") or "")
-                out.append(("Mastodon", acct, a["url"], {"matched_name": a.get("display_name"), "avatar": a.get("avatar"),
+                out.append(("Mastodon", acct, a["url"], {"matched_name": a.get("display_name"), "display_name": a.get("display_name"), "avatar": a.get("avatar"),
                                                          "created": (a.get("created_at") or "")[:10],
                                                          "bio": htmlmod.unescape(bio).strip()[:300]}))
         return out

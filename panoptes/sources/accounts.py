@@ -38,8 +38,14 @@ GUESS_SITES = 300      # sites checked for a guessed (speculative) handle
 WALL_SITES = 12        # bot-walled sites re-checked through the local browser, per username
 
 
-def _random_username() -> str:
-    return "zq" + "".join(random.choices(string.ascii_lowercase + string.digits, k=11))
+def _random_username(like: str = "") -> str:
+    """A name nobody has, shaped like the one that was found: sites that answer oddly to a dot or to 25 letters do so for
+    any name of that shape, and only a decoy of the same shape shows it."""
+    name = "zq" + "".join(random.choices(string.ascii_lowercase + string.digits, k=max(11, len(like) - 2)))
+    for i, c in enumerate(like):
+        if c in "._-" and 0 < i < len(name) - 1:
+            name = name[:i] + c + name[i + 1:]
+    return name
 
 
 def _effective(username: str, rule: Rule) -> str:
@@ -199,11 +205,11 @@ class AccountsSource(Source):
         verified = None
         if ctx.options.verify:
             positive = [r for r, v, _ in results if v]
-            checkable = [r for r in positive if r.applies_to(_random_username())]
+            checkable = [r for r in positive if r.applies_to(_random_username(username))]
             if checkable:
                 decoy_results = []
                 for _ in range(2):  # an unreachable decoy check is retried once rather than trusted
-                    decoy_results = await _run_rules(ctx, checkable, _random_username(), timeout, fetch)
+                    decoy_results = await _run_rules(ctx, checkable, _random_username(username), timeout, fetch)
                     if any(v is not None for _, v, _ in decoy_results):
                         break
                 unreliable = {id(r) for r, v, _ in decoy_results if v}

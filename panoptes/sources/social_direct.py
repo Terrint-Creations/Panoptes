@@ -63,7 +63,7 @@ def name_conf(shown: str, name: str, crowd: int = 1) -> float:
     few accounts carry it; a partial match ('Jane Doe' for 'Jane Q. Doe') or a crowd of namesakes is weaker."""
     a, b = sorted(fold(shown).split()), sorted(fold(name).split())
     if a == b:
-        conf = 0.75 if len(b) >= 3 else 0.6
+        conf = 0.88 if len(b) >= 3 else 0.6
     else:
         conf = 0.5
     if crowd > 3:
@@ -255,8 +255,13 @@ class FacebookSource(Source):
             o.field("education", intro["studied at"], conf=weight)
         items = o.items
         if name_match:
+            # the handle as the page itself writes it ('annab.smith'), not the spelling that was tried
+            own = re.search(r"facebook\.com/([A-Za-z0-9.]{3,50})/?$", f["url"])
+            handle = own.group(1) if own and own.group(1) != "profile.php" else f["user"]
             for x in items:
-                x.pivots = [Entity("username", f["user"])] if x.category == "account" else x.pivots
+                if x.category == "account":
+                    x.data["handle"] = handle
+                x.pivots = [Entity("username", handle)] if x.category == "account" else x.pivots
         return items
 
 

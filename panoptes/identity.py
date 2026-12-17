@@ -249,6 +249,8 @@ def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozense
     if _initial_of(x[0], y[0]):
         return 1.0                                                       # 'J. Doe' and 'Jane Doe'
     extra = 0.5 * sum(1 for m in mx for n in my if m == n)               # a shared middle name is telling
+    if any(len(m) > 1 and m in my for m in mx):
+        return AGREE["name"] + extra         # all three names agree: rare, however the page was found
     if any(x[-1] in h or x[0] in h for h in made):
         return 0.6 + extra       # found by searching a handle made from this very name: anyone of that name shows it
     spelled = any(x[-1] in h or x[0] in h for h in handles)
@@ -629,6 +631,10 @@ def resolve(report: Report) -> Resolution:
 
     roots = {e.key() for e, d, _ in list(report.entities.values()) if d == 0} | {t.key() for t in report.targets}
     trust = report.meta.get("trust", {})
+    from panoptes.knowledge import confirmed_handles
+    sure = {str(e) for e, _ in confirmed_handles(report).values()}
+    made -= {re.sub(r"[^a-z0-9]", "", fold(s.split(":", 1)[1])) for s in sure}
+    trust = {**trust, **{s: max(0.9, trust.get(s, 0)) for s in sure}}
     logits, priors = [], []
     for g in res.people:
         lo, why = compare(g.facts, given, handles, made)

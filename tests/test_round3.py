@@ -5,7 +5,7 @@ from panoptes.sources.social_direct import name_conf
 
 
 def test_name_confidence():
-    assert name_conf("Jane Quinn Doe", "Jane Quinn Doe") == 0.75      # a full three-part name is rare
+    assert name_conf("Jane Quinn Doe", "Jane Quinn Doe") == 0.88      # a full three-part name is rare
     assert name_conf("Doe Jane", "Jane Doe") == 0.6
     assert name_conf("Jane Q. Doe", "Jane Doe") == 0.5                # partial
     assert name_conf("Jane Quinn Doe", "Jane Quinn Doe", crowd=6) == 0.5

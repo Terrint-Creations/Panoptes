@@ -117,6 +117,10 @@ def make_client(config: Config, options: SearchOptions) -> httpx.AsyncClient:
 
 
 AUTOSAVE = 20.0             # seconds between saves of a running search
+# sources that do less, or nothing, for a handle that is only a guess
+GUESS_LIGHT = {"accounts", "walled-accounts", "site-discovery", "alt-accounts", "darkweb-index", "darkweb-search", "web-search",
+               "web-correlate", "social-discovery", "social-pages", "facebook-search", "linkedin-search", "instagram-search",
+               "us-people", "email-discovery", "link-pages", "aliases", "profile-history", "profile-metadata"}
 ROUNDS = 2                  # how many times a finished search may go back to sources whose facts have changed
 UNVERIFIED_NOTE = "about an unverified lead - may be a different person"
 
@@ -521,6 +525,34 @@ class Engine:
             self.knowledge.add_entity(ent, confidence=report.meta.get("trust", {}).get(str(ent), 0.7))
             launch(ent, depth, why)
 
+        confirmed: dict[tuple, str] = {}
+
+        def confirm() -> None:
+            """A username that turns out to be the subject's is searched like the ones you typed: on every site, by
+            every source, and its own leads are followed. One already searched as a guess gets the rest now."""
+            from panoptes.knowledge import confirmed_handles
+            if not (self.options.cooperative and self.options.depth):
+                return
+            trust, spec = report.meta.setdefault("trust", {}), report.meta.setdefault("speculative", [])
+            for key, (ent, why) in confirmed_handles(report).items():
+                if key in confirmed or key not in report.entities:
+                    continue
+                ent, depth, _ = report.entities[key]
+                confirmed[key] = why
+                if depth == 0:
+                    continue
+                trust[str(ent)] = max(0.9, trust.get(str(ent), 0))
+                self.knowledge.add_entity(ent, confidence=0.9)
+                self.events.on_log("info", f"{ent} is the subject's ({why}): searching it in full")
+                if str(ent) in spec:
+                    spec.remove(str(ent))
+                    again = [s for s in self.plan(ent)[0] if s.name in GUESS_LIGHT]
+                    running[asyncio.ensure_future(self._again(ent, again, ctx, report))] = (ent, depth)
+
+        def reach(depth: int) -> bool:
+            """Leads are followed `depth` steps from what you typed, and as far again from a confirmed username."""
+            return depth < self.options.depth
+
         def launch(ent: Entity, depth: int, why: str | None) -> None:
             self._changes += 1
             report.entities[ent.key()] = (ent, depth, why)
@@ -545,7 +577,9 @@ class Engine:
                 busy.setdefault(d, set()).add(e.key())
             for depth, keys in busy.items():
                 room = self.options.max_entities_per_level - launched.get(depth + 1, 0)
-                if depth >= self.options.depth or room <= 0:
+                if not reach(depth):
+                    keys &= set(confirmed)
+                if not keys or depth > self.options.depth or room <= 0:
                     continue
                 for ent, why in self._next_level(report, depth, only=keys, limit=room, min_conf=EARLY_PIVOT):
                     follow(ent, depth + 1, why)
@@ -553,9 +587,10 @@ class Engine:
         def levels() -> None:
             for depth in sorted(finished):
                 room = self.options.max_entities_per_level - launched.get(depth + 1, 0)
-                if depth >= self.options.depth or room <= 0:
+                keys = finished[depth] if reach(depth) else finished[depth] & set(confirmed)
+                if not keys or depth > self.options.depth or room <= 0:
                     continue
-                for ent, why in self._next_level(report, depth, only=finished[depth], limit=room):
+                for ent, why in self._next_level(report, depth, only=keys, limit=room):
                     follow(ent, depth + 1, why)
 
         ticks = 0
@@ -574,10 +609,13 @@ class Engine:
                         # cross-checks mid-search too: a fuller name on the subject's account becomes a lead now,
                         # not when the (long) handle search ends
                         self._crosscheck(report)
+                    confirm()
                     early()
                     continue
                 self._crosscheck(report)
+                confirm()
                 levels()
+                early()
                 if not running and not (clock and clock.up()):
                     # Everything asked has answered. What was learned on the way may change what to ask - as long as
                     # that keeps finding something. Checks that were cut short are always completed.
@@ -644,6 +682,8 @@ class Engine:
         from panoptes.identity import resolve
         who = resolve(report) if self.options.cooperative else None
         doubtful, ambiguous, unsettled, settled = set(), set(), set(), set()
+        from panoptes.knowledge import confirmed_handles
+        sure = confirmed_handles(report) if self.options.cooperative else {}
         if self.options.cooperative:
             from panoptes.knowledge import ambiguous_handles, doubtful_entities, owned
             doubtful = doubtful_entities(report)
@@ -653,7 +693,9 @@ class Engine:
                 if f"doubt:{key}" in told:
                     continue
                 told.append(f"doubt:{key}")
-                self.events.on_log("info", f"not following leads from {key}: its profiles name a different person")
+                self.events.on_log("info", f"not following leads from {key}: " + (
+                    "it is a guess that nothing has tied to the subject yet" if key in report.meta.get("speculative", [])
+                    else "its profiles name a different person"))
             for key in sorted(ambiguous - doubtful):
                 if f"amb:{key}" in told:
                     continue
@@ -670,7 +712,8 @@ class Engine:
         from panoptes.sources.registries import registered_in
         for f in report.findings.values():
             floor = max(self.options.pivot_min_confidence, min_conf or 0)
-            if f.target.key() not in current or f.confidence < floor and not (
+            made = f.title == "Username candidate" and min_conf is not None and f.confidence >= self.options.pivot_min_confidence
+            if f.target.key() not in current or f.confidence < floor and not made and not (
                     # a company with a register we can ask: the register checks it against the subject's name
                     min_conf is None and f.confidence >= 0.45
                     and any(p.kind == "company" and registered_in(p.value) for p in f.pivots)):
@@ -685,7 +728,7 @@ class Engine:
             for p in f.pivots:
                 if p.kind not in self.options.pivot_kinds or p.key() in report.entities:
                     continue
-                if f.confidence < floor and not (p.kind == "company" and registered_in(p.value)):
+                if f.confidence < floor and not made and not (p.kind == "company" and registered_in(p.value)):
                     continue
                 if p.kind == "name":
                     from panoptes.knowledge import looks_like_name
@@ -719,6 +762,8 @@ class Engine:
             t = conf * trust.get(parent, 1.0)
             if any(k in via for k in GUESS_SOURCES) or e.key() in unsettled - settled:
                 t = min(t, 0.6)
+            if e.key() in sure:
+                t = max(t, 0.9)
             if e.kind == "name" and e.value in tied_names:
                 t = max(t, min(0.95, trust.get(parent, 1.0)))   # tied to the subject's known name: as trusted as
                                                                 # the account it came from

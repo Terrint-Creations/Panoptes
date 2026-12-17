@@ -358,6 +358,49 @@ def owned(report: Report, f: Finding, ambiguous: set[str]) -> bool:
 LINKING_EVIDENCE = ("name '", "email '", "phone '", "domain '", "username '", "same face as")
 
 
+def full_name_match(shown: str, wanted: str) -> bool:
+    """The same name in full, middle name included: 'Helgi Páll Árnason' for 'Helgi Pall Arnason'. Three names that all
+    agree are rare together, unlike a first name and a surname."""
+    a, b = norm_text(shown).split(), norm_text(wanted).split()
+    return len(a) >= 3 and len(b) >= 3 and all(len(x) > 1 for x in a + b) and (
+        a == b or sorted(a) == sorted(b) or (a[0] == b[0] and a[-1] == b[-1] and len(set(a) & set(b)) >= 3
+                                             and (set(a) <= set(b) or set(b) <= set(a))))
+
+
+def confirmed_handles(report: Report) -> dict[tuple, tuple[Entity, str]]:
+    """Usernames that are the subject's for certain: an account under that name shows the subject's whole name, or the
+    subject's own email, phone or website. These are searched as thoroughly as what you typed."""
+    own = [e.value for e, d, _ in list(report.entities.values()) if d == 0 and e.kind == "name"]
+    own += [t.value for t in report.targets if t.kind == "name"]
+    out: dict[tuple, tuple[Entity, str]] = {}
+    wrong: set[tuple] = set()
+    for f in list(report.findings.values()):
+        title = re.sub(r"\(.*?\)", " ", f.title)
+        shown = f.data.get("display_name") or f.data.get("matched_name") or (
+            f.value if f.category == "profile" and NAME_TITLE.search(title) else "")
+        if f.target.kind == "username":
+            handles = [f.target]
+        elif f.category == "account" and f.data.get("handle"):
+            handles = [Entity("username", str(f.data["handle"]).split("@")[0])]
+        else:
+            continue
+        if f.data.get("verdict") == "wrong":
+            wrong |= {h.key() for h in handles}
+            continue
+        # an account number is not a name anybody goes by
+        handles = [h for h in handles if len(h.value) >= 3 and not h.value.isdigit()]
+        if shown and any(full_name_match(str(shown), n) for n in own):
+            why = f"{title.strip()} shows the full name"
+        elif f.category in ("account", "profile", "email") and any(
+                "(the subject's own)" in str(x) or str(x).startswith(("email '", "phone '")) for x in f.data.get("corroborated_by") or []):
+            why = f"{title.strip()} shows the subject's own contact details"
+        else:
+            continue
+        for h in handles:
+            out.setdefault(h.key(), (h, why))
+    return {k: v for k, v in out.items() if k not in wrong}
+
+
 RELATIVE = re.compile(r"\b(mother|father|parents?|brother|sister|siblings?|child|children|son|daughter|spouse|wife|"
                       r"husband|partner|relatives?|family)\b", re.I)
 
@@ -387,6 +430,7 @@ def doubtful_entities(report: Report) -> set[str]:
         own_contact = any("the subject's own" in str(e) for e in ev)
         if (f.category != "email" or own_contact) and any(str(e).startswith(LINKING_EVIDENCE) for e in ev):
             corroborated.add(str(f.target))
+    corroborated |= {str(e) for e, _ in confirmed_handles(report).values()}
     roots = {str(e) for e, d, _ in report.entities.values() if d == 0}
     speculative = set(report.meta.get("speculative", []))
     trust = report.meta.get("trust", {})

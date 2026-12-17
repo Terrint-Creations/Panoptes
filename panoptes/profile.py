@@ -412,8 +412,10 @@ def unconfirmed_guesses(report: Report) -> set[str]:
     family = relatives(report)
     if not spec:
         return family
+    from panoptes.knowledge import confirmed_handles
     trust = report.meta.get("trust", {})
-    tied = {str(f.target) for f in report.findings.values() if f.data.get("corroborated_by")}
+    sure = {str(e) for e, _ in confirmed_handles(report).values()}
+    tied = sure | {str(f.target) for f in report.findings.values() if f.data.get("corroborated_by")}
     return {e for e in spec if e not in tied and trust.get(e, 0) < 0.8} | family
 
 
@@ -643,7 +645,11 @@ def _apply_ownership(buckets: dict[str, dict[str, ProfileItem]], who) -> None:
             f, best = max(owned, key=lambda x: x[1])
             it.ownership = round(best, 3)
             it.ownership_why = who.reason(f)
-            it.confidence = round(max([it.confidence * best, *free]), 3)
+            # An account found by name does exist: what is uncertain is whose it is, and that is the ownership. Its
+            # 'might be a namesake' score must not be counted a second time.
+            exists = 0.97 if any("name match" in x.title and x.category == "account" and not x.data.get("namesake")
+                                 for x in real) else it.confidence
+            it.confidence = round(max([exists * best, *free]), 3)
 
 
 FACT_SECTIONS = ("details", "identity", "places", "work", "media", "activity")
