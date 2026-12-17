@@ -205,6 +205,7 @@ panoptes cases resume 3                         # continue a stopped search
 panoptes cases evidence 3 -o pages.zip          # the pages findings were read from, with hashes
 panoptes memory find jdoe42                     # which of your cases it appears in
 panoptes cases people 3                         # whose pages these are, and why; --answer 2=no
+panoptes cases ask 3 "where do they work?"      # answered from the findings, with sources
 panoptes cases verdict 3 "Jane Doe" right       # say whether a finding is right
 panoptes calibration                            # how right Panoptes was, by your verdicts
 panoptes benchmark                              # test the reasoning on invented people (offline)

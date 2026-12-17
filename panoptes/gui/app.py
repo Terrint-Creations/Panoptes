@@ -820,6 +820,21 @@ class MainWindow(QMainWindow):
         self.net.finished.connect(self._image_loaded)
         self.right_tabs.addTab(self.overview, "Overview")
         self.right_tabs.addTab(self.details, "Details")
+        # Ask: a question about the case, answered from its findings with their sources (nothing is looked up)
+        ask_tab = QWidget()
+        ask_box = QVBoxLayout(ask_tab)
+        self.ask_input = QLineEdit()
+        self.ask_input.setPlaceholderText("Ask about this case… e.g. where do they work?  when were they born?  "
+                                          "accounts in 2019?")
+        self.ask_input.returnPressed.connect(self._ask)
+        self.ask_answer = QTextBrowser()
+        self.ask_answer.setOpenLinks(False)
+        self.ask_answer.anchorClicked.connect(self._on_link)
+        self.ask_answer.setHtml("<p style='color:#8b949e'>Answers come from this case's findings, most certain "
+                                "first, each with where it came from.</p>")
+        ask_box.addWidget(self.ask_input)
+        ask_box.addWidget(self.ask_answer)
+        self.right_tabs.addTab(ask_tab, "Ask")
         self.breaches = QTextBrowser()
         self.breaches.setOpenLinks(False)
         self.breaches.anchorClicked.connect(self._on_link)
@@ -1299,6 +1314,29 @@ class MainWindow(QMainWindow):
     def _render_overview(self, report: Report):
         from panoptes.profile import build_profile
         self._render_dossier(build_profile(report, final=bool(report.finished)))
+
+    def _ask(self):
+        from panoptes.ask import ask
+        q = self.ask_input.text().strip()
+        if not q:
+            return
+        if self.last_profile is None:
+            self.ask_answer.setHtml("<p style='color:#8b949e'>Run a search or open a case first.</p>")
+            return
+        a = ask(self.last_profile, q)
+        if not a.items:
+            self.ask_answer.setHtml(f"<p>{html.escape(a.text())}</p>")
+            return
+        rows = []
+        for it in a.items[:25]:
+            link = (f" · <a href='{html.escape(it.url, quote=True)}'>source page</a>"
+                    if it.url and it.url.startswith("http") else "")
+            rows.append(f"<li><b>{html.escape(it.value)}</b> <span style='color:#8b949e'>{html.escape(it.status)} "
+                        f"{it.confidence:.0%} · {html.escape(it.label)} · {html.escape(', '.join(sorted(it.sources)[:2]))}"
+                        f"</span>{link}</li>")
+        more = f"<p style='color:#8b949e'>…and {len(a.items) - 25} more</p>" if len(a.items) > 25 else ""
+        head = html.escape(a.text().splitlines()[0])
+        self.ask_answer.setHtml(f"<p>{head}</p><ul>{''.join(rows)}</ul>{more}")
 
     def _render_dossier(self, profile):
         """The Overview tab: the merged profile as a readable dossier."""

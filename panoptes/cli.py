@@ -911,6 +911,15 @@ def cases_brief(case_id: int):
     console.print(Text(brief_text(build_brief(build_profile(_load_or_exit(case_id), final=True)))))
 
 
+@cases_app.command("ask")
+def cases_ask(case_id: int, question: str = typer.Argument(help='e.g. "where do they work?", "born?", "accounts in 2019"'),
+              limit: int = typer.Option(10, "--limit", "-n")):
+    """Answer a question from a case's findings, most certain first, each with its source. Nothing is looked up."""
+    from panoptes.ask import ask
+    from panoptes.profile import build_profile
+    console.print(Text(ask(build_profile(_load_or_exit(case_id), final=True), question).text(limit)))
+
+
 @cases_app.command("verdict")
 def cases_verdict(case_id: int, value: str = typer.Argument(help="The finding's value, as shown"),
                   verdict: str = typer.Argument(help="right | wrong | clear")):
