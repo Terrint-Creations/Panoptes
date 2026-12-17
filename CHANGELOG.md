@@ -44,6 +44,9 @@
 - **Ask a case a question.** The new Ask tab (and `panoptes cases ask <id> "where do they work?"`) answers from
   the case's findings: the ones that fit, most certain first, each with how sure it is and where it came from. A
   year narrows it ("accounts in 2019"). Nothing new is looked up and no AI is involved.
+- **Descriptions read the pages, not just the snippets.** The leading candidates' result pages are opened and
+  every clue found beside the candidate's name (the town, the club, a birth year in range) is quoted and counts for
+  them. Pages behind logins aren't tried; a site that refuses is left alone.
 - `panoptes benchmark --vague` measures descriptions on invented people (six people per first name): with a first name
   and one clue the subject is among the top three candidates 73% of the time, with two 92%, with three 100%.
   `--lookalike` makes the strangers share the subject's first name or surname.

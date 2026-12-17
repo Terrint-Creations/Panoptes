@@ -76,3 +76,11 @@ def test_pasted_email_headers():
     assert c.names == ["Jane Roe"] and c.emails == ["jane.roe@acme-widgets.example"]      # not the To: address
     assert c.ips == ["81.19.104.7", "93.184.215.14"]               # nearest the sender first; private ones left out
     assert c.domains == ["acme-widgets.example"] and not c.phones
+
+
+def test_reading_a_candidate_page_quotes_the_clues_beside_their_name():
+    from panoptes.sources.clues import quotes
+    c = read("Anna, lives in Tromsø, plays chess, born around 1992", year=2026)
+    q = quotes("Anna Kvalheim is a Chess player from Tromso. Born 1991.", "Anna Kvalheim", c)
+    assert set(q) == {"chess", "born 1991", "Tromsø"} and "Kvalheim" in q["chess"]
+    assert quotes("Tromsø is a city. Chess is a game.", "Anna Kvalheim", c) == {}       # not about her
