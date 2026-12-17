@@ -49,6 +49,8 @@
   them. Pages behind logins aren't tried; a site that refuses is left alone.
 - **Screenshots of a bio:** text read from an image that describes a person (a name or first name plus places,
   schools, work, hobbies or a birth year) is offered as a description lead to search with one click.
+- **Replay:** the new Replay tab (and `panoptes cases replay <id>`) shows how a case unfolded - each identifier in
+  the order it was reached, what led there, and the strongest findings with the time they arrived.
 - `panoptes benchmark --vague` measures descriptions on invented people (six people per first name): with a first name
   and one clue the subject is among the top three candidates 73% of the time, with two 92%, with three 100%.
   `--lookalike` makes the strangers share the subject's first name or surname.

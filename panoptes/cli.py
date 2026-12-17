@@ -920,6 +920,13 @@ def cases_ask(case_id: int, question: str = typer.Argument(help='e.g. "where do 
     console.print(Text(ask(build_profile(_load_or_exit(case_id), final=True), question).text(limit)))
 
 
+@cases_app.command("replay")
+def cases_replay(case_id: int, per_step: int = typer.Option(3, "--per-step", "-n", help="Findings shown per identifier")):
+    """How the case unfolded: each identifier in the order it was reached, what led there, and what it found when."""
+    from panoptes.replay import replay_text
+    console.print(Text(replay_text(_load_or_exit(case_id), per_step)))
+
+
 @cases_app.command("verdict")
 def cases_verdict(case_id: int, value: str = typer.Argument(help="The finding's value, as shown"),
                   verdict: str = typer.Argument(help="right | wrong | clear")):

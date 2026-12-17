@@ -835,6 +835,9 @@ class MainWindow(QMainWindow):
         ask_box.addWidget(self.ask_input)
         ask_box.addWidget(self.ask_answer)
         self.right_tabs.addTab(ask_tab, "Ask")
+        # Replay: how the case unfolded, in the order things were learned
+        self.replay_view = QTextBrowser()
+        self.replay_view.setPlainText("Run a search or open a case to see how it unfolded.")
         self.breaches = QTextBrowser()
         self.breaches.setOpenLinks(False)
         self.breaches.anchorClicked.connect(self._on_link)
@@ -845,6 +848,7 @@ class MainWindow(QMainWindow):
         self.people.anchorClicked.connect(self._on_link)
         self.right_tabs.addTab(self.people, "People")
         self.right_tabs.addTab(self.graph, "Graph")
+        self.right_tabs.addTab(self.replay_view, "Replay")
         from panoptes.gui.browser_tab import BrowserTab
         self.browser_tab = BrowserTab()
         self.browser_tab.want_components.connect(lambda: self.open_settings("Components"))
@@ -1484,6 +1488,9 @@ class MainWindow(QMainWindow):
             self._show_people(self.last_profile)
         elif w is self.overview and self.last_profile is not None:
             self._render_dossier(self.last_profile)
+        elif w is self.replay_view and self.report is not None:
+            from panoptes.replay import replay_text
+            self.replay_view.setPlainText(replay_text(self.report))
 
     def _profile_root_item(self) -> QTreeWidgetItem:
         if self.profile_root is None:
