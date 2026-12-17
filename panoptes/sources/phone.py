@@ -6,11 +6,10 @@ import re
 from urllib.parse import quote_plus
 
 import phonenumbers
-from phonenumbers import carrier, geocoder, timezone
 from phonenumbers.phonenumberutil import NumberParseException, PhoneNumberType
 
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import Context, Source
+from panoptes.sources.base import Context, Source, installed
 from panoptes.models import translit
 
 TYPE_NAMES = {v: k.replace("_", " ").title() for k, v in vars(PhoneNumberType).items() if k.isupper()}
@@ -51,6 +50,7 @@ class PhoneInfoSource(Source):
         if num is None:
             yield Finding(category="phone", title="Parse", value="Could not parse as a phone number", confidence=0.9, **base)
             return
+        from phonenumbers import carrier, geocoder, timezone        # big tables, loaded when a number needs them
         valid = phonenumbers.is_valid_number(num)
         rows = [
             ("Valid", "yes" if valid else "no (possible: %s)" % ("yes" if phonenumbers.is_possible_number(num) else "no")),
@@ -112,11 +112,7 @@ class PhoneRegistrationSource(Source):
     description = "Checks whether the number is registered on Instagram, Snapchat and Amazon (Ignorant module set)"
 
     def available(self, config):
-        try:
-            import ignorant  # noqa: F401
-        except ImportError:
-            return False, "pip install ignorant"
-        return True, ""
+        return (True, "") if installed("ignorant") else (False, "pip install ignorant")
 
     async def search(self, entity: Entity, ctx: Context):
         import importlib

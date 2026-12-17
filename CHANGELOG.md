@@ -18,6 +18,26 @@
   directors and owners, with birth dates everywhere but Slovakia. Latvia also lists every company a person is an officer of.
 - **More about emails, IPs and domains.** Stop Forum Spam, SANS Internet Storm Center, Tranco traffic rank, AnubisDB
   subdomains and Mailvelope PGP keys.
+- **Iceland, the Nordic countries and the EU by name.** For Iceland: court judgments from every court level, members of
+  Alþingi with their life history, newspapers on Tímarit.is, Morgunblaðið's archive with obituaries, and the national
+  library catalogue. Icelandic names are recognised in all their declined forms. For the other Nordic countries:
+  company roles in Norway, Denmark and Sweden with birth dates and addresses, the national parliaments, Norwegian
+  researchers, and the Swedish and Norwegian national libraries. For the EU: members of the European Parliament, the
+  German authority file, French theses and EU research projects.
+- **36 forums, and where an email address is printed.** Handles are looked up on 36 public discussion forums. Email
+  addresses are looked up in scientific papers, npm, Debian, IETF, Red Hat and KDE bug reports, and Hacker News.
+  Observable, Trello, HackerRank, Misskey, Pixelfed and FIS skiing are new too.
+- **Faster searches.** Panoptes used to spend much of a large search managing its own connections. In a test with 6,000
+  requests to 1,500 hosts the time fell from 120 to 9 seconds, with identical answers. If a server drops a connection,
+  the page is asked for once more.
+- **Opens faster.** With text recognition installed, the window took over four seconds to open. It now takes a tenth of a
+  second.
+- **A faster graph.** The graph is arranged in the background, so the window keeps responding. A graph of 1,000 items
+  used to freeze it for over ten seconds. Large graphs are also easier to read, in the app and in exported reports.
+- **Birth dates are compared by what they say.** "1980-03-05", "5 March 1980" and "1980" now count as agreeing, in many
+  languages, which joins more pages about one person and keeps people of the same name apart.
+- **Relatives stay relatives.** Facts from the page of a parent, sibling or child who was followed as a lead no longer
+  appear as facts about the subject.
 - **Fits smaller screens.** The window used to need 1,500 pixels of width. On a narrow screen the filter controls now
   move to a second line.
 

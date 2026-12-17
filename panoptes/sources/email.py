@@ -13,7 +13,7 @@ import httpx
 from panoptes.config import CACHE_DIR
 from panoptes.http import ssl_context
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import USER_AGENT, Context, Source
+from panoptes.sources.base import USER_AGENT, Context, Source, installed
 
 FREE_PROVIDERS = {
     "gmail.com", "googlemail.com", "yahoo.com", "yahoo.co.uk", "ymail.com", "outlook.com", "hotmail.com",
@@ -253,11 +253,7 @@ class RegistrationSource(Source):
     description = "Checks 120+ sites for accounts registered to the email (holehe module set)"
 
     def available(self, config):
-        try:
-            import holehe.core  # noqa: F401
-        except ImportError:
-            return False, "pip install holehe"
-        return True, ""
+        return (True, "") if installed("holehe") else (False, "pip install holehe")
 
     async def search(self, entity: Entity, ctx: Context):
         import logging

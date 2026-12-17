@@ -337,6 +337,15 @@ class Source:
         yield  # pragma: no cover
 
 
+def installed(package: str) -> bool:
+    """Is an optional package there? Looks for it without loading it: the OCR engine alone takes seconds to load."""
+    from importlib.util import find_spec
+    try:
+        return find_spec(package) is not None
+    except (ImportError, ValueError):
+        return False
+
+
 EMAIL_IN_TEXT = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,24}")
 IGNORED_EMAIL_PARTS = ("example.", "@sentry", "noreply", "no-reply", "@email.com", "wixpress",
                        ".png", ".jpg", ".gif", ".svg", ".webp", "@2x", "u003e", "users.noreply.github.com")

@@ -21,7 +21,7 @@ import httpx
 
 from panoptes.config import CACHE_DIR
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import Context, Source, extract_emails
+from panoptes.sources.base import Context, Source, extract_emails, installed
 
 IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".tif", ".tiff", ".heic")
 TOOLS = CACHE_DIR / "tools"
@@ -143,11 +143,7 @@ class ImageTextSource(Source):
     description = "OCR: reads text in images - coordinates (e.g. Google Earth), addresses, signs, usernames, emails, phones"
 
     def available(self, config):
-        try:
-            import rapidocr_onnxruntime  # noqa: F401
-        except ImportError:
-            return False, "pip install rapidocr-onnxruntime"
-        return True, ""
+        return (True, "") if installed("rapidocr_onnxruntime") else (False, "pip install rapidocr-onnxruntime")
 
     async def search(self, entity: Entity, ctx: Context):
         data, loc = await load_target(entity, ctx)

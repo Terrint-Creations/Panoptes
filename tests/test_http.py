@@ -1,7 +1,10 @@
 """The connection layer: the same requests and cookies as one plain httpx client, spread over many pools."""
 import asyncio
+import subprocess
+import sys
 
 import httpx
+import pytest
 
 from panoptes.http import POOLS, SpreadTransport, client
 
@@ -59,3 +62,32 @@ def test_hosts_are_spread_and_a_host_stays_in_its_pool():
             return before, len(made)
     before, after = asyncio.run(go())
     assert POOLS * 0.8 < before <= POOLS and after == before
+
+
+def _context(handler):
+    from panoptes.config import Config
+    from panoptes.engine import Events
+    from panoptes.sources.base import Context, SearchOptions
+    return Context(httpx.AsyncClient(transport=httpx.MockTransport(handler)), Config({}), SearchOptions(), Events())
+
+
+def test_a_dropped_connection_is_asked_once_more_but_nothing_is_posted_twice():
+    asked = []
+
+    def drops_first(request):
+        asked.append(request.method)
+        if len(asked) == 1:
+            raise httpx.RemoteProtocolError("Server disconnected without sending a response.")
+        return httpx.Response(200, text="here")
+    assert asyncio.run(_context(drops_first).get("https://a.one.example/")).text == "here" and asked == ["GET", "GET"]
+    asked.clear()
+    with pytest.raises(httpx.RemoteProtocolError):
+        asyncio.run(_context(drops_first).post("https://a.one.example/"))
+    assert asked == ["POST"]
+
+
+def test_listing_the_sources_loads_no_heavy_package():
+    code = ("import sys; from panoptes.config import Config; from panoptes.sources import SOURCES; "
+            "[s.available(Config({})) for s in SOURCES]; "
+            "print([m for m in ('rapidocr_onnxruntime', 'onnxruntime', 'cv2', 'holehe', 'phonenumbers.geodata') if m in sys.modules])")
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True).stdout.strip() == "[]"
