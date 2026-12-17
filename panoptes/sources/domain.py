@@ -147,6 +147,19 @@ def _rdap_entities(entities: list, target: Entity, source: str, url: str | None,
         yield from _rdap_entities(ent.get("entities", []), target, source, url, infra)
 
 
+def _why(exc: Exception) -> str:
+    """A failed lookup in words: 'busy (502)' says more than 'HTTPStatusError'."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        what = {429: "rate-limited", 403: "refused", 404: "not found"}.get(code, "busy or down" if code >= 500 else "error")
+        return f"{what} ({code})"
+    if isinstance(exc, httpx.TimeoutException):
+        return "no answer in time"
+    if isinstance(exc, httpx.HTTPError):
+        return "couldn't connect"
+    return "unexpected answer"
+
+
 class SubdomainSource(Source):
     """Passive subdomain enumeration from several datasets, merged and cross-confirmed."""
 
@@ -171,7 +184,7 @@ class SubdomainSource(Source):
             try:
                 return pname, await fn(domain, ctx)
             except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-                ctx.log(f"subdomains/{pname}: {exc.__class__.__name__}", "warning")
+                ctx.log(f"subdomains/{pname}: {_why(exc)} - the other datasets are used", "warning")
                 return pname, set()
 
         for fut in asyncio.as_completed([run(n, f) for n, f in providers.items()]):

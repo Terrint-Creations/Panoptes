@@ -63,7 +63,9 @@ def build_brief(profile) -> Brief:
         from panoptes.identity import IDENTIFYING
         # a rival is somebody: a group of pages that only shows a place or a picture isn't
         others = [p for p in who.people[1:] if p.probability >= 0.1 and p.answered != "wrong"
-                  and any(p.facts.get(k) for k in IDENTIFYING)]
+                  and any(p.facts.get(k) for k in IDENTIFYING) and p.facts.get("name")]
+        # (pages with an address or handle but no name stay on the People board; here they'd read as
+        # "could also be: someone@example.com", which says nothing about who that is)
         for p in others[:4]:
             apart = [w for w in p.why if w.startswith("different")][:1]
             b.rivals.append((p.label, p.probability, apart[0] if apart else "nothing separates them yet"))
