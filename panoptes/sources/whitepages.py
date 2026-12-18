@@ -55,9 +55,13 @@ def country_for(ctx: Context, entity: Entity) -> str | None:
     return origin[0] if origin else None
 
 
-def parse_entry(text: str, name: str) -> dict:
-    """Numbers, emails, address and title from a listing's visible text."""
-    lines = [x.strip() for x in text.splitlines() if x.strip()]
+def parse_entry(text: str, name: str, chrome: set[str] = frozenset(), shown: str = "") -> dict:
+    """Numbers, emails, address and title from a listing's visible text. `chrome`: lines the directory prints on every
+    page (its own address, its phone, its menus), never the person's. `shown`: the result's own text in the list of
+    results, which carries the address next to the name."""
+    lines = [x.strip() for x in text.splitlines() if x.strip() and x.strip() not in chrome]
+    near = [x.strip() for x in shown.splitlines()[1:] if x.strip() and x.strip() not in chrome]
+    lines = [x for x in near if POSTCODE_LINE.search(x)][:1] + lines
     out: dict = {"phones": [], "emails": [], "address": None, "title": None}
     first = name.split()[0].lower()
     for i, line in enumerate(lines):
@@ -147,6 +151,7 @@ class WhitePagesSource(Source):
         from panoptes.sources.social_login import LINKS_JS
         q = entity.value if entity.kind == "name" else local_number(entity.value, cc)
         for site, template, *reverse in dirs:
+            chrome = await self._chrome(ctx, b, template)
             if entity.kind == "phone" and reverse:
                 template = reverse[0]
             got = await b.run(template.format(q=quote(q)), LINKS_JS, settle=2.5, timeout=30)
@@ -158,6 +163,7 @@ class WhitePagesSource(Source):
                 links = []
             host = urlparse(got[0]).hostname or site
             entries: dict[str, str] = {}
+            texts: dict[str, str] = {}
             for link in links:
                 shown = link["text"].split("\n")[0].strip()
                 href = link["href"].split("#")[0].rstrip("/")
@@ -171,12 +177,13 @@ class WhitePagesSource(Source):
                 if entity.kind == "phone" and not (len(shown.split()) >= 2 and shown[:1].isupper()):
                     continue
                 entries.setdefault(link["href"].split("#")[0], shown)
+                texts.setdefault(link["href"].split("#")[0], link["text"])
             crowd = len(entries)
             for url, shown in list(entries.items())[:3]:
                 page = await b.run(url, TEXT_JS, settle=2.0, timeout=25)
                 if not page or not isinstance(page[1], str):
                     continue
-                for f in self._findings(entity, site, url, shown, page[1], crowd, cc):
+                for f in self._findings(entity, site, url, shown, page[1], crowd, cc, chrome, texts.get(url, "")):
                     yield f
 
     @staticmethod
@@ -193,9 +200,19 @@ class WhitePagesSource(Source):
                 return True
         return False
 
+    @staticmethod
+    async def _chrome(ctx: Context, b, template: str) -> set[str]:
+        """The lines a directory shows on its front page - its own address, phone and menus - learned once a run."""
+        home = "https://" + urlparse(template).hostname + "/"
+        cache = ctx.shared.setdefault("directory-chrome", {})
+        if home not in cache:
+            got = await b.run(home, TEXT_JS, settle=2.0, timeout=25)
+            cache[home] = {x.strip() for x in (got[1] if got and isinstance(got[1], str) else "").splitlines() if x.strip()}
+        return cache[home]
+
     def _findings(self, entity: Entity, site: str, url: str, shown: str, text: str, crowd: int,
-                  cc: str | None = None) -> list[Finding]:
-        info = parse_entry(text, shown)
+                  cc: str | None = None, chrome: set[str] = frozenset(), listed_text: str = "") -> list[Finding]:
+        info = parse_entry(text, shown, chrome, listed_text)
         info["phones"] = [international(p, cc) for p in info["phones"]]
         if entity.kind == "phone" and not any(re.sub(r"\D", "", p)[-7:] in re.sub(r"\D", "", entity.value)
                                               for p in info["phones"]):

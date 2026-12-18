@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.7.0
+
+Searches can be given a set time and make the most of it, addresses from phone directories are right, and pictures
+open large.
+
+- **Time presets.** Quick (2 minutes), Short (5), Standard (10), Long (20), Thorough (35) or Unlimited. With a limit, the
+  sources that find the most per second run first, and slow sources that seldom find anything are left out of the
+  short presets; the summary lists what was left, and the case can be continued. Panoptes learns how long each source
+  takes, and how often it finds something, from every search on your computer. A 2-minute search of a well-known
+  person ends in under two minutes with several hundred results.
+- **Addresses from phone directories.** The directory's own office address, printed at the foot of every page, was
+  sometimes taken for the person's. The lines a directory shows on every page are now learned and ignored, and the
+  address shown beside the name in the results is used first.
+- **Pictures open large.** Click any picture in the Overview or the details to see it over the window; click beside it
+  or press Esc to close it, double-click it to open the original.
+- **The browser closes.** When a search ends, the Browser tab's Chrome window (used for captchas) closes too, unless you
+  are reading a page in it yourself.
+- **More of Iceland.** Nútíminn and Fréttin are searched by name in every declined form.
+- **Steam fixed.** When Steam answered a busy "null", its search stopped with an error and found nothing; it now
+  waits and asks once more.
+
 ## 1.6.0
 
 Usernames the subject really uses are searched as thoroughly as the name, Iceland is covered much more closely,

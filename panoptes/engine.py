@@ -145,6 +145,9 @@ class Engine:
         self._blobs: dict[str, bytes] = {}                 # page captures not written yet
         self._ctx: Context | None = None
         self._clock: Clock | None = None
+        from panoptes.planner import Costs
+        self._costs = Costs()
+        self._timings: list[tuple[str, str, float, int]] = []
         self._began = time.time()
         self._early: set[tuple[str, str]] = set()          # started before everything they build on had finished
         self._read: dict[tuple[str, str], dict[str, frozenset]] = {}    # the facts each run asked for, as they were
@@ -207,6 +210,10 @@ class Engine:
                 run.append(s)
             else:
                 skipped.append((s, why))
+        if self._clock and run:
+            run, dropped = self._costs.choose(run, entity.kind, self._clock)
+            skipped += [(s, f"time limit: {why}") for s, why in dropped]
+            self._missed.extend(f"{s.name} on {entity}" for s, _ in dropped)
         return run, skipped
 
     async def run(self, targets: list[Entity], report: Report | None = None, via: str | None = None,
@@ -276,6 +283,7 @@ class Engine:
                     live.cancel()
                 from panoptes import browser
                 await browser.release(ctx)
+                self._costs.learn(self._timings)
                 report.finished = time.time()
                 self.events.on_log("info", f"Search finished: {len(report.findings)} findings, "
                                            f"{len(report.entities)} entities, {report.finished - self._began:.0f}s")
@@ -908,6 +916,8 @@ class Engine:
         finally:
             ctx.activity.pop(key, None)
             self._ran[source.name] = self._ran.get(source.name, 0) + 1
+            if not error:
+                self._timings.append((source.name, entity.kind, time.monotonic() - start, count))
             if error and error != "cancelled":
                 self._failed[source.name] = error
             elif not error:

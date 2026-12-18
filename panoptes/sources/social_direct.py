@@ -423,12 +423,19 @@ class SteamSource(Source):
         sid = "a1b2c3d4e5f6a7b8c9d0e1f2"
         rows = []
         for page in (1, 2):
-            try:
-                r = await ctx.get("https://steamcommunity.com/search/SearchCommunityAjax",
-                                  params={"text": text, "filter": "users", "sessionid": sid, "steamid_user": "false",
-                                          "page": page}, headers={"Cookie": f"sessionid={sid}", **API_HEADERS}, timeout=20)
-                d = r.json()
-            except (httpx.HTTPError, ValueError):
+            d = None
+            for attempt in range(2):
+                try:
+                    r = await ctx.get("https://steamcommunity.com/search/SearchCommunityAjax",
+                                      params={"text": text, "filter": "users", "sessionid": sid, "steamid_user": "false",
+                                              "page": page}, headers={"Cookie": f"sessionid={sid}", **API_HEADERS}, timeout=20)
+                    d = r.json()
+                except (httpx.HTTPError, ValueError):
+                    d = None
+                if isinstance(d, dict):
+                    break
+                await asyncio.sleep(4)          # Steam answers "null" when asked too often: once more, a little later
+            if not isinstance(d, dict):
                 break
             h = d.get("html") or ""
             for row in re.findall(r'<div class="search_row".*?(?=<div class="search_row"|\Z)', h, re.S):

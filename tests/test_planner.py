@@ -43,7 +43,7 @@ def run(sources, limit=0.0, report=None, resume=False, **kw):
 
 def test_what_the_slider_means():
     assert limit_seconds(5) == 300 and limit_seconds(35) == 2100
-    assert limit_seconds(36) == limit_seconds(0) == limit_seconds(None) == 0 and limit_seconds(1) == 300
+    assert limit_seconds(36) == limit_seconds(0) == limit_seconds(None) == 0 and limit_seconds(1) == 120
     c = Clock(300)
     assert 270 < c.left < 290 and c.wait(120) < 45 and c.admit(False) and c.admit(True)
     c.start -= 230

@@ -21,7 +21,8 @@ from panoptes.sources.works import same_person
 WORDPRESS = {"fri.is": "Icelandic athletics association", "www.golf.is": "Icelandic golf association",
              "www.karfan.is": "Karfan (basketball)", "www.sunnlenska.is": "Sunnlenska", "www.trolli.is": "Trölli",
              "www.fjardarfrettir.is": "Fjarðarfréttir", "www.lifdununa.is": "Lifðu núna",
-             "www.utvarpsaga.is": "Útvarp Saga", "kopavogsbladid.is": "Kópavogsblaðið", "legstadaleit.is": "Legstaðaleit"}
+             "www.utvarpsaga.is": "Útvarp Saga", "kopavogsbladid.is": "Kópavogsblaðið", "legstadaleit.is": "Legstaðaleit",
+             "nutiminn.is": "Nútíminn", "frettin.is": "Fréttin"}
 FEEDS = {"skak.is": "Skák.is (chess)", "glatkistan.com": "Glatkistan (music history)"}
 MOYA = {"www.akureyri.net": "Akureyri.net", "www.feykir.is": "Feykir"}
 REGISTERS = (("getLawyers", "name licenceType", "Lawyer's licence (Iceland)", "https://island.is/logmannaskra"),
@@ -34,7 +35,7 @@ class IcelandLocalSource(_People):
     name = "iceland-local"
     country = "IS"
     countries = {"IS"}
-    description = ("Iceland close up, by name in every declined form: local papers and Heimildin, the athletics, golf, "
+    description = ("Iceland close up, by name in every declined form: local papers and Heimildin, Nútíminn and Fréttin, the athletics, golf, "
                    "basketball and chess sites, music history, graves, and the registers of lawyers, estate agents, "
                    "brokers and driving instructors")
 

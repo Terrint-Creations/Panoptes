@@ -1044,23 +1044,23 @@ class MainWindow(QMainWindow):
             ding()
 
     def _add_time_slider(self, row):
-        from panoptes.planner import MAX_MINUTES, MIN_MINUTES
-        row.addWidget(QLabel("Max time"))
-        self.max_time = QSlider(Qt.Horizontal)
-        self.max_time.setRange(MIN_MINUTES, MAX_MINUTES + 1)        # the last step is no limit
-        self.max_time.setPageStep(5)
-        self.max_time.setFixedWidth(110)
-        self.max_time.setToolTip("The search plans itself to fit this time and always ends with a finished summary: the most "
-                                 "valuable checks first, long tails last.\n5 to 35 minutes, or Unlimited (all the way "
-                                 "right) to run everything for as long as it needs.\nDepth and site scope stay the most it "
-                                 "will do. A search that ran out of time can be continued.")
-        self.max_time_label = QLabel()
-        self.max_time_label.setMinimumWidth(self.max_time_label.fontMetrics().horizontalAdvance("Unlimited") + 6)
-        self.max_time.valueChanged.connect(self._time_changed)
-        self.max_time.setValue(MAX_MINUTES + 1)
-        self._time_changed(self.max_time.value())
+        """How long a search may take. Shorter presets run the sources that find the most per second first and leave
+        out the slow ones that seldom find anything; what was left out can be run later by continuing the case."""
+        from panoptes.planner import PRESETS
+        row.addWidget(QLabel("Time"))
+        self.max_time = QComboBox()
+        for label, minutes in PRESETS:
+            self.max_time.addItem(label, minutes)
+        self.max_time.setToolTip("The search plans itself to fit this time and always ends with a finished summary.\n"
+                                 "Quick and Short run the sources that find the most per second first and leave out slow ones "
+                                 "that seldom find anything.\nPanoptes learns how long each source takes from your searches. "
+                                 "A search that ran out of time can be continued.")
+        saved = Config.load().get("time_preset")
+        i = self.max_time.findData(int(saved)) if str(saved or "").isdigit() else -1
+        self.max_time.setCurrentIndex(i if i >= 0 else self.max_time.count() - 1)
+        self.max_time.currentIndexChanged.connect(self._time_changed)
+        self.max_time_label = QLabel()          # kept for older callers; the preset names say it all
         row.addWidget(self.max_time)
-        row.addWidget(self.max_time_label)
 
     def _build_options_bar(self):
         row = QHBoxLayout()
@@ -1154,13 +1154,14 @@ class MainWindow(QMainWindow):
         row.addWidget(self.min_conf_label)
         return WrappingBar(left, right)
 
-    def _time_changed(self, minutes: int):
-        from panoptes.planner import limit_seconds
-        self.max_time_label.setText(f"{minutes} min" if limit_seconds(minutes) else "Unlimited")
+    def _time_changed(self, _index: int):
+        cfg = Config.load()
+        cfg.set("time_preset", str(self.max_time.currentData()))
+        cfg.save()
 
     def _time_limit(self) -> float:
         from panoptes.planner import limit_seconds
-        return limit_seconds(self.max_time.value())
+        return limit_seconds(self.max_time.currentData())
 
     def _build_results(self):
         self.tree = QTreeWidget()
@@ -1378,8 +1379,11 @@ class MainWindow(QMainWindow):
         self.search_btn.setEnabled(True)
         self.stop_btn.setVisible(False)
         self.stop_btn.setEnabled(True)
-        if self.right_tabs.currentWidget() is not self.browser_tab:
-            self.browser_tab.shutdown()                  # nothing needs the browser once the search is over
+        # the search is over: its browser goes, and so does the Browser tab's unless you are reading a page in it
+        if not self.browser_tab.browsing or self.right_tabs.currentWidget() is not self.browser_tab:
+            if self.right_tabs.currentWidget() is self.browser_tab:
+                self.right_tabs.setCurrentWidget(self.overview)
+            self.browser_tab.shutdown()
         if report:
             report.meta.update(self.meta)
             elapsed = time.time() - self.started_at
@@ -1437,6 +1441,16 @@ class MainWindow(QMainWindow):
         more = f"<p style='color:#8b949e'>…and {len(a.items) - 25} more</p>" if len(a.items) > 25 else ""
         head = html.escape(a.text().splitlines()[0])
         self.ask_answer.setHtml(f"<p>{head}</p><ul>{''.join(rows)}</ul>{more}")
+
+    def show_picture(self, u: str, caption: str = ""):
+        """A clicked picture, large, over the window."""
+        if not hasattr(self, "lightbox"):
+            from panoptes.gui.lightbox import Lightbox
+            self.lightbox = Lightbox(self)
+            self.lightbox.open_page.connect(self.open_url)
+        img = self._fetch_image(u)
+        from PySide6.QtGui import QImage
+        self.lightbox.show_image(img if img else QImage() if img is False else None, caption, u)
 
     def _fetch_image(self, u: str):
         """The picture if it is here, None while it is being fetched, False if there is none."""
@@ -2052,7 +2066,7 @@ class MainWindow(QMainWindow):
             if img:
                 self.details.document().addResource(3, QUrl(u), img)  # 3 = QTextDocument.ImageResource
                 w = min(360, img.width())
-                out.append(f'<img src="{html.escape(u)}" width="{w}" style="margin:4px">')
+                out.append(f'<a href="panoptes://image?u={quote(u, safe="")}"><img src="{html.escape(u)}" width="{w}" style="margin:4px"></a>')
             elif img is None:
                 out.append('<span style="color:#8b949e">loading image…</span>')
         return " ".join(out)
@@ -2064,6 +2078,8 @@ class MainWindow(QMainWindow):
         ok = reply.error() == reply.NetworkError.NoError and img.loadFromData(reply.readAll())
         self.images[u] = img if ok else False
         reply.deleteLater()
+        if ok and getattr(self, "lightbox", None) is not None and self.lightbox.isVisible() and self.lightbox.url == u:
+            self.lightbox.set_image(img)
         if ok and not self._redraw.isActive():
             self._redraw.start(400)
         if isinstance(self._detail_obj, Finding) and u in self._images_for(self._detail_obj):
@@ -2261,6 +2277,9 @@ class MainWindow(QMainWindow):
     def _on_link(self, url: QUrl):
         if url.scheme() == "panoptes":
             q = parse_qs(urlparse(url.toString(QUrl.FullyEncoded)).query)
+            if url.host() == "image":
+                self.show_picture(q["u"][0], (q.get("c") or [""])[0])
+                return
             if url.host() in ("unfold", "fold"):
                 (self._opened_sections.add if url.host() == "unfold" else self._opened_sections.discard)(q["section"][0])
                 self._render_dossier(self.last_profile)
@@ -2316,6 +2335,11 @@ class MainWindow(QMainWindow):
                                 f"<b>Raw databases</b><table>{rows}</table><br><b>Merged catalog</b>"
                                 f"<table><tr><th>Scope</th><th>Sites</th><th>In 2+ DBs</th></tr>{merged}</table>")
         self.status_label.setText("Site databases updated")
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if getattr(self, "lightbox", None) is not None and self.lightbox.isVisible():
+            self.lightbox.setGeometry(self.rect())
 
     def closeEvent(self, event):
         if self.worker and self.worker.isRunning():

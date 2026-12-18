@@ -1,0 +1,812 @@
+{
+"abuse-reports|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 6,
+"seconds": 0.8
+},
+"accounts|username": {
+"findings": 3.89,
+"hit": 0.52,
+"runs": 75,
+"seconds": 54.7
+},
+"aliases|username": {
+"findings": 0.56,
+"hit": 0.42,
+"runs": 80,
+"seconds": 54.4
+},
+"alt-accounts|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 80,
+"seconds": 54.4
+},
+"britain|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 56.4
+},
+"clue-search|clues": {
+"findings": 13,
+"hit": 1.0,
+"runs": 3,
+"seconds": 0.4
+},
+"code-search|email": {
+"findings": 0.33,
+"hit": 0.17,
+"runs": 6,
+"seconds": 0.9
+},
+"code-search|username": {
+"findings": 0.05,
+"hit": 0.05,
+"runs": 73,
+"seconds": 4.1
+},
+"comb-username|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 73,
+"seconds": 8.3
+},
+"comb|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 2.0
+},
+"community-profiles|username": {
+"findings": 0.4,
+"hit": 0.1,
+"runs": 73,
+"seconds": 9.4
+},
+"cz-registry|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 7.2
+},
+"darkweb-index|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 2.9
+},
+"darkweb-index|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 1.1
+},
+"darkweb-index|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 22,
+"seconds": 1.5
+},
+"darkweb-index|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 75,
+"seconds": 6.4
+},
+"darkweb-search|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 4,
+"seconds": 47.8
+},
+"darkweb-search|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 20,
+"seconds": 0.7
+},
+"darkweb-search|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 63,
+"seconds": 0.8
+},
+"dev-registries|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 73,
+"seconds": 5.3
+},
+"dk-registry|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 7.2
+},
+"ee-registry|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 7.2
+},
+"email-discovery|username": {
+"findings": 0.9,
+"hit": 0.51,
+"runs": 80,
+"seconds": 57.7
+},
+"email-footprint|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 1.3
+},
+"email-identity|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 6,
+"seconds": 0.7
+},
+"email-infra|email": {
+"findings": 3.8,
+"hit": 1.0,
+"runs": 5,
+"seconds": 0.4
+},
+"email-sites|email": {
+"findings": 2.2,
+"hit": 0.6,
+"runs": 5,
+"seconds": 1.6
+},
+"email-traces|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 3.0
+},
+"europe-people|name": {
+"findings": 3,
+"hit": 0.43,
+"runs": 28,
+"seconds": 61.5
+},
+"exposure-inference|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 17.2
+},
+"exposure-inference|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 78,
+"seconds": 53.0
+},
+"facebook|name": {
+"findings": 1.71,
+"hit": 0.43,
+"runs": 21,
+"seconds": 4.1
+},
+"facebook|username": {
+"findings": 1.26,
+"hit": 0.3,
+"runs": 69,
+"seconds": 4.2
+},
+"fediverse|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 67,
+"seconds": 5.3
+},
+"fi-registry|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 7.2
+},
+"forum-profiles|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 73,
+"seconds": 8.0
+},
+"fr-registry|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 7.2
+},
+"fr-registry|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 28,
+"seconds": 61.0
+},
+"gaming|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 73,
+"seconds": 5.3
+},
+"germany|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 56.4
+},
+"github-email|email": {
+"findings": 0.5,
+"hit": 0.5,
+"runs": 6,
+"seconds": 1.2
+},
+"github|username": {
+"findings": 0.33,
+"hit": 0.11,
+"runs": 73,
+"seconds": 6.7
+},
+"gleif|company": {
+"findings": 0.53,
+"hit": 0.27,
+"runs": 15,
+"seconds": 2.3
+},
+"google|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 1.2
+},
+"gravatar|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 6,
+"seconds": 1.4
+},
+"hudsonrock|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 6,
+"seconds": 0.9
+},
+"hudsonrock|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 73,
+"seconds": 4.0
+},
+"iceland-local|name": {
+"findings": 35.7,
+"hit": 0.3,
+"runs": 10,
+"seconds": 103.3
+},
+"iceland|name": {
+"findings": 16.61,
+"hit": 0.61,
+"runs": 28,
+"seconds": 63.6
+},
+"image-intel|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 9.2
+},
+"image-intel|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 17.2
+},
+"image-intel|name": {
+"findings": 5.06,
+"hit": 0.39,
+"runs": 18,
+"seconds": 69.2
+},
+"image-intel|username": {
+"findings": 5.49,
+"hit": 0.47,
+"runs": 78,
+"seconds": 54.4
+},
+"instagram|username": {
+"findings": 0.7,
+"hit": 0.25,
+"runs": 71,
+"seconds": 7.7
+},
+"interest-profiles|username": {
+"findings": 0.18,
+"hit": 0.11,
+"runs": 73,
+"seconds": 7.7
+},
+"is-registry|company": {
+"findings": 0.53,
+"hit": 0.27,
+"runs": 15,
+"seconds": 9.2
+},
+"leakcheck|email": {
+"findings": 0.5,
+"hit": 0.17,
+"runs": 6,
+"seconds": 0.9
+},
+"leakcheck|username": {
+"findings": 0.03,
+"hit": 0.01,
+"runs": 73,
+"seconds": 3.9
+},
+"link-pages|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 80,
+"seconds": 54.4
+},
+"linkedin|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 22,
+"seconds": 0.7
+},
+"linkedin|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 67,
+"seconds": 2.7
+},
+"littlesis|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 2.4
+},
+"littlesis|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 22,
+"seconds": 1.6
+},
+"location-synthesis|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 17.2
+},
+"location-synthesis|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 18,
+"seconds": 67.0
+},
+"location-synthesis|phone": {
+"findings": 0,
+"hit": 0.0,
+"runs": 9,
+"seconds": 23.5
+},
+"location-synthesis|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 78,
+"seconds": 53.0
+},
+"lv-registry|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 7.2
+},
+"lv-registry|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 28,
+"seconds": 61.0
+},
+"name-directory|name": {
+"findings": 0.36,
+"hit": 0.36,
+"runs": 25,
+"seconds": 2.2
+},
+"name-leads|name": {
+"findings": 5,
+"hit": 1.0,
+"runs": 21,
+"seconds": 0.5
+},
+"name-usernames|name": {
+"findings": 8.86,
+"hit": 1.0,
+"runs": 21,
+"seconds": 0.5
+},
+"news|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 13,
+"seconds": 0.5
+},
+"news|name": {
+"findings": 2.63,
+"hit": 0.19,
+"runs": 27,
+"seconds": 15.0
+},
+"no-registry|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 7.2
+},
+"nordic-people|name": {
+"findings": 3,
+"hit": 0.43,
+"runs": 28,
+"seconds": 62.3
+},
+"offshore-leaks|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 2.2
+},
+"offshore-leaks|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 22,
+"seconds": 1.6
+},
+"organisation-records|company": {
+"findings": 0.53,
+"hit": 0.53,
+"runs": 15,
+"seconds": 1.8
+},
+"package-authors|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 73,
+"seconds": 5.3
+},
+"pgp-keys|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 1.3
+},
+"phone-info|phone": {
+"findings": 8.69,
+"hit": 1.0,
+"runs": 13,
+"seconds": 0.7
+},
+"phone-leads|phone": {
+"findings": 8,
+"hit": 1.0,
+"runs": 13,
+"seconds": 0.7
+},
+"phone-registrations|phone": {
+"findings": 1,
+"hit": 1.0,
+"runs": 13,
+"seconds": 2.7
+},
+"platform-intel|username": {
+"findings": 1.41,
+"hit": 0.23,
+"runs": 73,
+"seconds": 9.7
+},
+"platform-profiles|username": {
+"findings": 0.21,
+"hit": 0.07,
+"runs": 73,
+"seconds": 6.9
+},
+"profile-history|username": {
+"findings": 0.14,
+"hit": 0.06,
+"runs": 80,
+"seconds": 56.6
+},
+"profile-metadata|username": {
+"findings": 1.23,
+"hit": 0.18,
+"runs": 83,
+"seconds": 56.5
+},
+"proton|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 6,
+"seconds": 1.1
+},
+"public-records|name": {
+"findings": 4,
+"hit": 0.76,
+"runs": 21,
+"seconds": 2.1
+},
+"published-works|name": {
+"findings": 6.29,
+"hit": 0.57,
+"runs": 21,
+"seconds": 4.4
+},
+"pursuits|name": {
+"findings": 0.57,
+"hit": 0.19,
+"runs": 21,
+"seconds": 4.8
+},
+"ransomware|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 2.4
+},
+"registrations|email": {
+"findings": 0.8,
+"hit": 0.6,
+"runs": 5,
+"seconds": 17.2
+},
+"sec-edgar|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 2.0
+},
+"sec-edgar|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 21,
+"seconds": 2.0
+},
+"sex-offender-registries|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 26,
+"seconds": 0.7
+},
+"site-breaches|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 13,
+"seconds": 0.5
+},
+"site-discovery|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 80,
+"seconds": 54.4
+},
+"sk-registry|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 15,
+"seconds": 7.2
+},
+"social-discovery|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 4,
+"seconds": 38.2
+},
+"social-discovery|name": {
+"findings": 0.32,
+"hit": 0.23,
+"runs": 22,
+"seconds": 0.7
+},
+"social-discovery|username": {
+"findings": 0.25,
+"hit": 0.11,
+"runs": 63,
+"seconds": 0.8
+},
+"social-pages|company": {
+"findings": 2.31,
+"hit": 0.46,
+"runs": 13,
+"seconds": 13.9
+},
+"social-pages|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 17.2
+},
+"social-pages|name": {
+"findings": 0.44,
+"hit": 0.22,
+"runs": 18,
+"seconds": 72.5
+},
+"social-pages|phone": {
+"findings": 0,
+"hit": 0.0,
+"runs": 9,
+"seconds": 23.5
+},
+"social-pages|username": {
+"findings": 0.07,
+"hit": 0.04,
+"runs": 80,
+"seconds": 56.7
+},
+"steam|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 22,
+"seconds": 1.5
+},
+"steam|username": {
+"findings": 0.05,
+"hit": 0.03,
+"runs": 73,
+"seconds": 6.5
+},
+"telegram|username": {
+"findings": 0.3,
+"hit": 0.12,
+"runs": 67,
+"seconds": 3.4
+},
+"tiktok|username": {
+"findings": 0.62,
+"hit": 0.13,
+"runs": 71,
+"seconds": 4.5
+},
+"us-open-records|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 26,
+"seconds": 0.7
+},
+"us-people|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 50.0
+},
+"us-people|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 28,
+"seconds": 61.0
+},
+"us-people|phone": {
+"findings": 0,
+"hit": 0.0,
+"runs": 9,
+"seconds": 23.4
+},
+"us-records|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 26,
+"seconds": 0.7
+},
+"usaspending|company": {
+"findings": 0.27,
+"hit": 0.27,
+"runs": 15,
+"seconds": 2.1
+},
+"username-domains|username": {
+"findings": 0.05,
+"hit": 0.05,
+"runs": 73,
+"seconds": 6.0
+},
+"walled-accounts|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 84,
+"seconds": 55.3
+},
+"web-correlate|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 5,
+"seconds": 50.1
+},
+"web-correlate|name": {
+"findings": 0,
+"hit": 0.0,
+"runs": 18,
+"seconds": 75.9
+},
+"web-correlate|username": {
+"findings": 0.06,
+"hit": 0.05,
+"runs": 80,
+"seconds": 55.7
+},
+"web-search|company": {
+"findings": 0,
+"hit": 0.0,
+"runs": 13,
+"seconds": 0.5
+},
+"web-search|email": {
+"findings": 0,
+"hit": 0.0,
+"runs": 4,
+"seconds": 38.2
+},
+"web-search|name": {
+"findings": 3.11,
+"hit": 0.19,
+"runs": 27,
+"seconds": 18.6
+},
+"web-search|phone": {
+"findings": 0,
+"hit": 0.0,
+"runs": 13,
+"seconds": 0.7
+},
+"web-search|username": {
+"findings": 0.78,
+"hit": 0.12,
+"runs": 69,
+"seconds": 2.0
+},
+"web3-identity|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 67,
+"seconds": 2.9
+},
+"white-pages|name": {
+"findings": 1.22,
+"hit": 0.19,
+"runs": 27,
+"seconds": 4.7
+},
+"white-pages|phone": {
+"findings": 4.33,
+"hit": 1.0,
+"runs": 9,
+"seconds": 23.4
+},
+"wikidata|company": {
+"findings": 7.47,
+"hit": 0.8,
+"runs": 15,
+"seconds": 7.1
+},
+"wikidata|name": {
+"findings": 10.18,
+"hit": 0.73,
+"runs": 22,
+"seconds": 5.9
+},
+"x-twitter|username": {
+"findings": 0,
+"hit": 0.0,
+"runs": 61,
+"seconds": 1.5
+},
+"xposedornot|email": {
+"findings": 0.67,
+"hit": 0.17,
+"runs": 6,
+"seconds": 1.0
+}
+}

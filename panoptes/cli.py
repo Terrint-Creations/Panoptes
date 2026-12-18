@@ -32,8 +32,9 @@ app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="
 config_app = typer.Typer(help="View or change API keys and settings.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
 console = Console(highlight=False)
-TIME_HELP = (f"Minutes the search may take ({MIN_MINUTES}-{MAX_MINUTES}); it plans itself to fit and ends with a finished "
-             "summary. 0 or more than 35: as long as it needs")
+TIME_HELP = (f"Minutes the search may take ({MIN_MINUTES}-{MAX_MINUTES}; the app's presets are 2, 5, 10, 20 and 35). The "
+             "sources that find the most per second run first and short searches leave out slow ones that seldom find "
+             "anything; it ends with a finished summary. 0 or more than 35: as long as it needs")
 
 BANNER = r"""[bold yellow]
    ___  ___   _  ______  ____  ______________

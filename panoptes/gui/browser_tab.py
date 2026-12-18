@@ -334,6 +334,7 @@ class BrowserTab(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.backend: Backend | None = None
+        self.browsing = False            # you opened a page yourself (not only a search's captcha)
         self._pending: list[tuple] = []
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
@@ -422,6 +423,7 @@ class BrowserTab(QWidget):
             self._pending.append((fn, *args))
 
     def shutdown(self):
+        self.browsing = False
         if self.backend is not None:
             self.backend.stop()
             self.backend = None
@@ -447,6 +449,7 @@ class BrowserTab(QWidget):
             looks_like_host = " " not in url and "." in url.split("/")[0]
             url = ("https://" + url) if looks_like_host else SEARCH_URL.format(q=quote_plus(url))
         self.address.setText(url)
+        self.browsing = True
         self.send("navigate", url)
 
     def show_target(self, target: str):

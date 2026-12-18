@@ -19,6 +19,12 @@ PICTURES = 12
 PLAIN = re.compile(r"avatar|photo|picture|user ?id|^id$|profile image", re.I)
 
 
+def zoom(url: str, tag: str, caption: str = "") -> str:
+    """A picture that opens large when clicked."""
+    from urllib.parse import quote
+    return f"<a href='panoptes://image?u={quote(url, safe='')}&c={quote(caption, safe='')}'>{tag}</a>" if tag else ""
+
+
 def legend() -> str:
     return " &nbsp; ".join(f"<span style='color:{c}'>●</span> {s + (' by you' if s in ('given', 'rejected') else '')}"
                            for s, c in STATUS_COLORS.items())
@@ -116,7 +122,7 @@ class Overview:
                    (h.get("confirmed", 0), "confirmed"), (profile.findings, "findings")]
         boxes = "".join(f"<td style='padding-right:22px'><span style='font-size:17px;font-weight:600'>{e(str(n))}</span><br>"
                         f"<span style='color:#8b949e;font-size:11px'>{what}</span></td>" for n, what in numbers)
-        face = next((tag for url, _, _ in pictures(profile)[:6] if (tag := self.image(url, 96))), "")
+        face = next((zoom(url, tag, where) for url, where, _ in pictures(profile)[:6] if (tag := self.image(url, 96))), "")
         text = (f"<div style='color:#8b949e;font-size:11px'>Profile · {state}</div>"
                 f"<div style='font-size:24px;font-weight:700;color:{ACCENT}'>{e(h.get('name') or case or 'Unknown subject')}</div>"
                 + (f"<div style='font-size:14px;color:#c9d1d9'>{' · '.join(facts)}</div>" if facts else "")
@@ -129,7 +135,7 @@ class Overview:
     def _gallery(self, profile) -> str:
         found = pictures(profile)
         shown = found if "pictures" in self.opened else found[:PICTURES]
-        cells = [(f"<td align='center' valign='top' width='84' style='padding:4px'><a href='{html.escape(u, quote=True)}'>{tag}</a>"
+        cells = [(f"<td align='center' valign='top' width='84' style='padding:4px'>{zoom(u, tag, where)}"
                   f"<br><span style='font-size:10px;color:#8b949e'>{html.escape(where[:16])}<br>{sure:.0%}</span></td>")
                  for u, where, sure in shown if (tag := self.image(u, 72))]
         if not cells:
@@ -162,7 +168,7 @@ class Overview:
         facts = facts[:6]
         lines = "".join(f"<br><span style='color:#8b949e'>{e(k)}:</span> {e(v[:140])}{'…' if len(v) > 140 else ''}" for k, v in facts)
         url = picture_of(it)
-        face = self.image(url, 44) if url else ""
+        face = zoom(url, self.image(url, 44), re.sub(r" *[(].*?[)]", "", it.label)) if url else ""
         left = f"<td width='52' valign='top'>{face}</td>" if face else ""
         return (f"<td width='{share}%' valign='top' bgcolor='#161b22' style='border:1px solid #30363d'>"
                 f"<table width='100%' cellpadding='0' cellspacing='0'><tr>{left}<td valign='top'>"

@@ -180,3 +180,27 @@ def qt():
     pytest.importorskip("PySide6.QtWidgets")
     from PySide6.QtWidgets import QApplication
     yield QApplication.instance() or QApplication([])
+
+
+def test_directory_own_address_is_not_the_persons():
+    from panoptes.sources.whitepages import parse_entry
+    page = "Anna Prufudóttir\nkennari\n555 1234\nKort\nAðalgata 8, 108 Reykjavík\nSækja appið"
+    chrome = {"Aðalgata 8, 108 Reykjavík", "Sækja appið", "Kort"}
+    assert parse_entry(page, "Anna Prufudóttir")["address"] == "Aðalgata 8, 108 Reykjavík"   # what went wrong before
+    assert parse_entry(page, "Anna Prufudóttir", chrome)["address"] is None
+    got = parse_entry(page, "Anna Prufudóttir", chrome, "Anna Prufudóttir\n\nTestgata 3, 220 Hafnarfirði")
+    assert got["address"] == "Testgata 3, 220 Hafnarfirði" and got["phones"] == ["555 1234"]
+
+
+def test_time_presets_choose_by_value():
+    from types import SimpleNamespace as N
+    from panoptes.planner import Clock, Costs
+    c = Costs()
+    c.table = {"fast|name": {"seconds": 3, "findings": 4, "hit": 0.8, "runs": 10},
+               "slow|name": {"seconds": 200, "findings": 1, "hit": 0.5, "runs": 10},
+               "rare|name": {"seconds": 40, "findings": 0.1, "hit": 0.02, "runs": 10}}
+    srcs = [N(name=n) for n in ("slow", "rare", "new", "fast")]
+    keep, drop = c.choose(srcs, "name", Clock(120))
+    assert [s.name for s in keep] == ["fast", "new"] and {s.name for s, _ in drop} == {"slow", "rare"}
+    keep, drop = c.choose(srcs, "name", Clock(35 * 60))
+    assert {s.name for s in keep} == {"fast", "slow", "rare", "new"} and not drop
