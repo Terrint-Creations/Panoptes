@@ -97,3 +97,44 @@ def named_in(text: str, name: str, country: str | None = None) -> bool:
     """Is the person named in the text, in any of those forms?"""
     flat = " ".join(re.sub(r"[^\w.' -]+", " ", text.lower()).split())
     return any(re.search(rf"(?<!\w){re.escape(f.lower())}(?!\w)", flat) for _, f in written_forms(name, country))
+
+
+def _genitives(first: str) -> set[str]:
+    """How a first name is written inside a patronymic: 'Jakob' -> {'Jakobs'}, 'Sigurður' -> {'Sigurðar', 'Sigurðs'}."""
+    out = set()
+    for man in (True, False):
+        forms = _first(first, man)
+        if forms:
+            out.add(forms[2].lower())
+            if forms[2].lower().endswith("ar"):
+                out.add(forms[2].lower()[:-2] + "s")
+    return out
+
+
+def patronym(surname: str) -> str | None:
+    """'Haraldsson' -> 'haralds', 'Jakobsdóttir' -> 'jakobs': the parent's name as the patronymic carries it."""
+    low = surname.lower()
+    for end in ("dóttir", "son", "bur"):
+        if low.endswith(end) and len(low) > len(end) + 2:
+            return low[:-len(end)]
+    return None
+
+
+def kinship(subject: str, other: str) -> str | None:
+    """What two names alone say about two people at one address. Icelandic patronymics carry the parent's first name:
+    'Jakob Guðmundsson' may be the father of 'Katrín Jakobsdóttir', 'Anna Katrínardóttir' her daughter, and two people
+    with the same patronymic are possibly siblings. Elsewhere a shared surname is a possible relative. Names alone
+    prove nothing: every answer is a 'possibly'."""
+    s, o = subject.split(), other.split()
+    if len(s) < 2 or len(o) < 2 or [w.lower() for w in s] == [w.lower() for w in o]:
+        return None
+    sp, op = patronym(s[-1]), patronym(o[-1])
+    if sp and sp in _genitives(o[0]):
+        return "possibly a parent (the patronymic names them)"
+    if op and op in _genitives(s[0]):
+        return "possibly a child (their patronymic names the subject)"
+    if sp and op and sp == op:
+        return "possibly a sibling (same parent's name)"
+    if not sp and s[-1].lower() == o[-1].lower():
+        return "possibly a relative (same surname)"
+    return None

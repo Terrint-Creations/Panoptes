@@ -343,6 +343,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
 
     # ------------------------------------------------------------------ fusions across sources
     out += _timezone_fusion(primary, findings, excluded)
+    out += _birth_year(primary, findings, excluded)
     out += _associates(primary, findings, excluded)
 
     # ------------------------------------------------------------------ overall score
@@ -526,6 +527,67 @@ def _timezone_fusion(primary: Entity, findings: list[Finding], doubtful: set[str
                             f"Most signals put the subject at {_fmt_offset(best)}, but "
                             f"{', '.join(sorted({l for l, _ in votes[other]}))} point to {_fmt_offset(other)} - "
                             "travel, relocation, a VPN, or a different person", "info", 0.6))
+    return out
+
+
+# ----------------------------------------------------------------------------- birth year
+
+BORN_TITLE = re.compile(r"\b(born|birth|b-year|year of birth|date of birth|dob|age)\b", re.I)
+
+
+def _year_of(f: Finding) -> int | None:
+    """The birth year a finding states: 'born 1990', '1990-04', '14 Apr 1990', or an age with the date it was read."""
+    import datetime as dt
+    text = str(f.value)
+    if re.search(r"\bage\b", f.title, re.I) and not re.search(r"account age", f.title, re.I):
+        m = re.fullmatch(r"\s*(\d{1,3})\s*(?:years?)?\s*", text)
+        if m and 10 <= int(m.group(1)) <= 110:
+            return dt.date.today().year - int(m.group(1))
+        return None
+    years = [int(y) for y in re.findall(r"\b(19\d\d|20[0-2]\d)\b", text)]
+    return years[0] if len(years) == 1 or len(set(years)) == 1 else None
+
+
+def _birth_year(primary: Entity, findings: list[Finding], doubtful: set[str]) -> list[Finding]:
+    """Every source that states a birth year - theses, sport federations, company registers, parliaments, people
+    directories, leaked records - voted into one. Years one apart agree (a birth year read from an age is off by one
+    half the time); sources that point far elsewhere are named, because they may be about someone else."""
+    import datetime as dt
+    votes: dict[int, dict[str, float]] = defaultdict(dict)
+    for f in findings:
+        if f.category in ("summary", "insight") or str(f.target) in doubtful or f.confidence < 0.4:
+            continue
+        if not BORN_TITLE.search(f.title) or re.search(r"account|created|joined|registered", f.title, re.I):
+            continue
+        y = _year_of(f)
+        if not y or not 1900 <= y <= dt.date.today().year - 5:
+            continue
+        label = re.sub(r"\s*\b(born|birth year|birth date|date of birth|b-year|year of birth|age)\b.*$", "", f.title,
+                       flags=re.I).strip(" ,:-") or f.source
+        votes[y][label] = max(votes[y].get(label, 0.0), f.confidence)
+    if not votes:
+        return []
+
+    def support(year):
+        near = {**votes.get(year - 1, {}), **votes.get(year + 1, {})}
+        return sum(votes[year].values()) + 0.5 * sum(near.values())
+    best = max(votes, key=lambda y: (support(y), len(votes[y])))
+    agree = {**votes[best], **votes.get(best - 1, {}), **votes.get(best + 1, {})}
+    p = 1.0
+    for w in agree.values():
+        p *= 1 - min(0.9, w)
+    conf = round(min(0.95, 1 - p), 3)
+    age = dt.date.today().year - best
+    value = f"{best} (about {age - 1}-{age} years old) - from {', '.join(sorted(agree))}"
+    out = [Finding(category="summary", title="Born", value=value, source="correlation", target=primary,
+                   confidence=conf, sources=set(agree) or {"correlation"},
+                   data={"year": best, "evidence": {str(y): sorted(v) for y, v in sorted(votes.items())}})]
+    other = {y: v for y, v in votes.items() if abs(y - best) > 1}
+    if other:
+        out.append(_insight(primary, "Birth years disagree",
+                            f"Most sources give {best}; " + "; ".join(f"{', '.join(sorted(v))} give{'' if len(v) > 1 else 's'} {y}"
+                                                                     for y, v in sorted(other.items()))
+                            + " - possibly about someone else of the same name", "info", 0.6))
     return out
 
 

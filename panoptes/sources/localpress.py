@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import html as htmlmod
 import re
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
@@ -35,7 +36,7 @@ class IcelandLocalSource(_People):
     name = "iceland-local"
     country = "IS"
     countries = {"IS"}
-    description = ("Iceland close up, by name in every declined form: local papers and Heimildin, Nútíminn and Fréttin, the athletics, golf, "
+    description = ("Iceland close up, by name in every declined form: local papers and Heimildin, Nútíminn and Fréttin, university theses with the author's birth year (Skemman), research (Opin vísindi), the athletics, golf, "
                    "basketball and chess sites, music history, graves, and the registers of lawyers, estate agents, "
                    "brokers and driving instructors")
 
@@ -102,6 +103,48 @@ class IcelandLocalSource(_People):
             out.append(self._hit(e, "Heimildin", _first(r"<h2[^>]*>(.*?)</h2>", item), link and "https://heimildin.is" + link,
                                  _first(r"</time>(.*?)</div>", item).replace("\xad", ""), _first(r'datetime="([^"]+)"', item)))
         return [f for f in out if f]
+
+    async def _on_theses(self, e: Entity, ctx) -> list[Finding]:
+        """Skemman: every Icelandic university's theses, each author listed with their birth year ('Anna Jónsdóttir
+        1991-'), the school and the date. Kept only when the person is an author."""
+        r = await ctx.get("https://skemman.is/simple-search", headers=PAGE_HEADERS, timeout=30,
+                          params={"query": f'"{e.value}"', "rpp": "50"})
+        out = []
+        for date, link, title, who in re.findall(
+                r'<td headers="t1" >([^<]*)</td><td headers="t2" ><a href="(/handle/[^"]+)">(.*?)</a></td>'
+                r'<td headers="t3" >(.*?)</td>', _utf8(r) if r.status_code == 200 else "", re.S):
+            for author in htmlmod.unescape(who).split(";"):
+                m = re.match(r"\s*(.+?)[,\s]+(\d{4})-", author)
+                name = (m.group(1) if m else author).strip().strip(",")
+                if "," in name:                                    # 'Garofalo, Mirko'
+                    last, first = [x.strip() for x in name.split(",", 1)]
+                    name = f"{first} {last}"
+                if not same_person(name, e.value):
+                    continue
+                born = m.group(2) if m else ""
+                out += self._page(e, "Skemman (thesis)", "https://skemman.is" + link, name, conf=0.55 if born else 0.5,
+                                  place="Iceland", born=born, thesis=_text(htmlmod.unescape(title)),
+                                  accepted=date.strip())
+        return out
+
+    async def _on_research(self, e: Entity, ctx) -> list[Finding]:
+        """Opin vísindi: research by the University of Iceland and its partners, with each work's authors."""
+        d = await self._json(ctx, "https://opinvisindi.is/server/api/discover/search/objects",
+                             params={"query": f'"{e.value}"', "size": "40"})
+        out = []
+        for x in ((d.get("_embedded") or {}).get("searchResult") or {}).get("_embedded", {}).get("objects", []):
+            o = x["_embedded"]["indexableObject"]
+            meta = o.get("metadata") or {}
+            authors = [a["value"] for k in ("dc.contributor.author", "dc.creator") for a in meta.get(k, [])]
+            names = [" ".join(reversed([y.strip() for y in a.split(",", 1)])) if "," in a else a for a in authors]
+            if not any(same_person(n, e.value) for n in names):
+                continue
+            when = (meta.get("dc.date.issued") or [{}])[0].get("value", "")
+            out.append(self._f(e, "record", f"Opin vísindi: {o.get('name', '')}"[:160], "; ".join(names)[:300],
+                               f"https://opinvisindi.is/handle/{o.get('handle')}", 0.5, date=when[:10],
+                               affiliation=", ".join(a["value"] for a in meta.get("dc.contributor.department", []))[:200]
+                               or None))
+        return out
 
     async def _on_licences(self, e: Entity, ctx) -> list[Finding]:
         """Registers everybody may look up: each is one list, fetched once however many people are searched."""

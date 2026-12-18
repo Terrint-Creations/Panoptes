@@ -602,7 +602,7 @@ class Engine:
                 for ent, why in self._next_level(report, depth, only=keys, limit=room):
                     follow(ent, depth + 1, why)
 
-        ticks = 0
+        ticks, asked_early = 0, -1
         try:
             while running:
                 if clock and clock.up():
@@ -625,6 +625,15 @@ class Engine:
                 confirm()
                 levels()
                 early()
+                slow = {x.name for x in self.sources if x.slow}
+                if running and self._unfinished and all(n in slow for n, _ in self._unfinished) \
+                        and not (clock and clock.up()) and asked_early != len(report.findings):
+                    # only slow sources (search engines, the dark web, login-walled sites) are still at work: what was
+                    # learned meanwhile is asked about now rather than after them. They still finish, and anything
+                    # they turn up is asked about again at the end.
+                    asked_early = len(report.findings)
+                    for ent, depth, again in self._outdated(ctx, report, rounds < ROUNDS):
+                        running[asyncio.ensure_future(self._again(ent, again, ctx, report))] = (ent, depth)
                 if not running and not (clock and clock.up()):
                     # Everything asked has answered. What was learned on the way may change what to ask - as long as
                     # that keeps finding something. Checks that were cut short are always completed.

@@ -2,8 +2,9 @@
 
 ## 1.7.0
 
-Searches can be given a set time and make the most of it, addresses from phone directories are right, and pictures
-open large.
+Searches can be given a set time and make the most of it, the people living at the person's address are found, birth
+years from every source become one answer, Icelandic theses and research are searched, directory addresses are right,
+pictures open large, and searches are faster.
 
 - **Time presets.** Quick (2 minutes), Short (5), Standard (10), Long (20), Thorough (35) or Unlimited. With a limit, the
   sources that find the most per second run first, and slow sources that seldom find anything are left out of the
@@ -17,9 +18,22 @@ open large.
   or press Esc to close it, double-click it to open the original.
 - **The browser closes.** When a search ends, the Browser tab's Chrome window (used for captchas) closes too, unless you
   are reading a page in it yourself.
+- **Who lives with them.** When a phone directory gives the person's address, everyone else it lists at that address
+  is shown under People & associates. Names alone are read for what they suggest, always as a "possibly": an Icelandic
+  patronymic names a parent (Jakob ... at the address of Anna Jakobsdóttir), a child, or a sibling (the same parent's
+  name); elsewhere a shared surname. A house with a few people listed counts for more than a block of flats.
+- **One birth year.** Every source that states a birth year or an age (theses, sport federations, company registers,
+  parliaments, directories, leaked records) is voted into one "Born" line with the sources that agree, and any source
+  that points far elsewhere is named, since it may be about someone else of the same name.
+- **University theses and research in Iceland.** Skemman lists every Icelandic university thesis with its author's
+  birth year, school and date; Opin vísindi lists research with its authors. Both are searched by name.
 - **More of Iceland.** Nútíminn and Fréttin are searched by name in every declined form.
-- **Steam fixed.** When Steam answered a busy "null", its search stopped with an error and found nothing; it now
-  waits and asks once more.
+- **Sooner second looks.** When only slow sources are still running (search engines, the dark web, sites behind a
+  bot wall), what was learned meanwhile is asked about straight away instead of after them. They still finish.
+- **Steam fixed.** Every copy of Panoptes searched Steam under one shared session, so Steam counted all of them as
+  one visitor and often refused; each search now has its own. A busy "null" answer stopped the search with an error;
+  it now waits and asks once more.
+- **Faster.** The test search that took 431 seconds in 1.6.0 now takes 319.
 
 ## 1.6.0
 

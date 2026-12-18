@@ -124,8 +124,8 @@ class WhitePagesSource(Source):
     name = "white-pages"
     kinds = ("name", "phone")
     description = ("National phone directories (Iceland ja.is, Norway 1881, Sweden hitta.se/Eniro, Denmark Krak, "
-                   "Finland Fonecta, Germany Das Örtliche, Canada 411): a person's listed numbers, address, title "
-                   "and email - or who a number belongs to")
+                   "Finland Fonecta, Germany Das Örtliche, Canada 411): a person's listed numbers, address, title and email, "
+                   "and the others listed at the same address - or who a number belongs to")
 
     async def search(self, entity: Entity, ctx: Context):
         import asyncio
@@ -183,8 +183,13 @@ class WhitePagesSource(Source):
                 page = await b.run(url, TEXT_JS, settle=2.0, timeout=25)
                 if not page or not isinstance(page[1], str):
                     continue
-                for f in self._findings(entity, site, url, shown, page[1], crowd, cc, chrome, texts.get(url, "")):
+                found = self._findings(entity, site, url, shown, page[1], crowd, cc, chrome, texts.get(url, ""))
+                for f in found:
                     yield f
+                address = next((f.value for f in found if f.category == "location"), None)
+                if entity.kind == "name" and address and crowd <= 2:
+                    for f in await self._household(ctx, b, entity, site, template, address, shown, url, chrome):
+                        yield f
 
     @staticmethod
     def _other_fuller_name(ctx: Context, shown: str, searched: str) -> bool:
@@ -199,6 +204,44 @@ class WhitePagesSource(Source):
             if _extends(k, n) and set(k) != set(s) and not _extends(s, k):
                 return True
         return False
+
+    async def _household(self, ctx: Context, b, entity: Entity, site: str, template: str, address: str, shown: str,
+                         own: str, chrome: set[str]) -> list[Finding]:
+        """Everyone the directory lists at the person's address: family and housemates. What the names alone suggest
+        (a parent, child or sibling by the patronymic, a shared surname) is said, never more."""
+        from panoptes.names import kinship
+        from panoptes.sources.social_login import LINKS_JS
+        done = ctx.shared.setdefault("household-asked", set())
+        if (site, address.lower()) in done:
+            return []
+        done.add((site, address.lower()))
+        street = address.split(",")[0].strip()
+        got = await b.run(template.format(q=quote(street)), LINKS_JS, settle=2.5, timeout=30)
+        try:
+            links = json.loads(got[1]) if got and isinstance(got[1], str) else []
+        except ValueError:
+            links = []
+        people: dict[str, str] = {}
+        for link in links:
+            lines = [x.strip() for x in link["text"].split("\n") if x.strip()]
+            href = link["href"].split("#")[0]
+            if not lines or href == own.split("#")[0] or not any(street.lower() == x.split(",")[0].strip().lower()
+                                                                  for x in lines[1:]):
+                continue
+            name = lines[0]
+            if len(name.split()) >= 2 and name.lower() != shown.lower() and not business_listing(name, name):
+                people.setdefault(name, href)
+        crowd = len(people)
+        out = []
+        for name, href in list(people.items())[:30]:
+            kin = kinship(shown, name)
+            # a house with two or three listed is a household; a block of flats is mostly neighbours
+            conf = (0.55 if kin else 0.45) if crowd <= 4 else (0.45 if kin else 0.25)
+            out.append(Finding(category="relationship", title=f"Listed at the same address ({site})" + (f", {kin}" if kin else ""), value=name,
+                               url=href, source=self.name, target=entity, confidence=conf,
+                               data={"address": address, "people_at_this_address": crowd,
+                                     **({"kinship": kin} if kin else {})}))
+        return out
 
     @staticmethod
     async def _chrome(ctx: Context, b, template: str) -> set[str]:

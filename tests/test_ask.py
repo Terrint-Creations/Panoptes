@@ -22,6 +22,6 @@ def test_questions():
     assert [it.value for it in ask(p, "where does she live?").items][:1] == ["Bergen, Norway"]
     assert "Acme Widgets" in [it.value for it in ask(p, "where does she work?").items]
     born = [it.value for it in ask(p, "when was she born?").items]
-    assert born == ["1990"]                                   # 'languages' contains 'age' but isn't an answer
+    assert born[0].startswith("1990 (about") and born[1:] == ["1990"]   # the verdict, then the source; not 'languages'
     assert ask(p, "what is her favourite colour?").items == []
     assert "Nothing in this case answers" in ask(p, "pets?").text()

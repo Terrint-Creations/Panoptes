@@ -420,7 +420,9 @@ class SteamSource(Source):
                     yield x
 
     async def _search(self, text: str, ctx: Context) -> list[dict]:
-        sid = "a1b2c3d4e5f6a7b8c9d0e1f2"
+        import secrets
+        # a session id of this search's own: one fixed id shared by every copy of Panoptes was counted as one visitor
+        sid = ctx.shared.setdefault("steam-sid", secrets.token_hex(12))
         rows = []
         for page in (1, 2):
             d = None

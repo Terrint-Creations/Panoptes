@@ -204,3 +204,47 @@ def test_time_presets_choose_by_value():
     assert [s.name for s in keep] == ["fast", "new"] and {s.name for s, _ in drop} == {"slow", "rare"}
     keep, drop = c.choose(srcs, "name", Clock(35 * 60))
     assert {s.name for s in keep} == {"fast", "slow", "rare", "new"} and not drop
+
+
+def test_kinship_from_names():
+    from panoptes.names import kinship, patronym
+    assert patronym("Haraldsson") == "haralds" and patronym("Jakobsdóttir") == "jakobs" and patronym("Smith") is None
+    assert kinship("Anna Jakobsdóttir", "Jakob Þór Guðmundsson").startswith("possibly a parent")
+    assert kinship("Anna Jakobsdóttir", "Birna Jakobsdóttir").startswith("possibly a sibling")
+    assert kinship("Jón Sigurðsson", "Sigurður Pálsson").startswith("possibly a parent")
+    assert kinship("Anna Jakobsdóttir", "Sól Gísladóttir") is None
+    assert kinship("John Smith", "Mary Smith").startswith("possibly a relative")
+    assert kinship("John Smith", "John Smith") is None
+
+
+def test_skemman_authors_with_birth_year():
+    import asyncio
+    from panoptes.models import Entity
+    from panoptes.sources.localpress import IcelandLocalSource
+    page = ('<tr class="tc0"><td headers="t1" >5.5.2015</td><td headers="t2" ><a href="/handle/1946/1">Ritgerð&#x20;um'
+            '&#x20;fugla</a></td><td headers="t3" >Anna&#x20;Prufudóttir&#x20;1991-; Jón&#x20;Annar&#x20;1980-</td></tr>'
+            '<tr class="tc1"><td headers="t1" >1.1.2010</td><td headers="t2" ><a href="/handle/1946/2">Önnur</a></td>'
+            '<td headers="t3" >Prufudóttir,&#x20;Anna,&#x20;1975-</td></tr>')
+
+    class R:
+        status_code, content, text = 200, page.encode(), page
+
+    class Ctx:
+        async def get(self, *a, **k):
+            return R()
+    got = asyncio.run(IcelandLocalSource()._on_theses(Entity("name", "Anna Prufudóttir"), Ctx()))
+    born = sorted(f.value for f in got if f.title.endswith("born"))
+    assert born == ["1975", "1991"]
+    assert any(f.value == "Ritgerð um fugla" for f in got)
+
+
+def test_birth_year_verdict():
+    from panoptes.correlate import _birth_year
+    from panoptes.models import Entity, Finding
+    e = Entity("name", "Anna Prufudóttir")
+    f = lambda t, v, c=0.5: Finding(category="profile", title=t, value=v, source="x", target=e, confidence=c)
+    got = _birth_year(e, [f("Skemman (thesis) born", "1990", 0.55), f("Companies House born", "1990-04"),
+                          f("FIDE born", "1991"), f("GitHub created", "2015", 0.9), f("Olympedia born", "1952")], set())
+    assert got[0].title == "Born" and got[0].value.startswith("1990") and got[0].data["year"] == 1990
+    assert "Olympedia gives 1952" in got[1].value
+    assert _birth_year(e, [f("GitHub created", "2015", 0.9)], set()) == []
