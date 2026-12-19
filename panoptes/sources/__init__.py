@@ -62,6 +62,7 @@ from panoptes.sources.registries import (CodeSearchSource, CzechRegistrySource, 
                                          SlovakiaRegistrySource)
 from panoptes.sources.whitepages import WhitePagesSource
 from panoptes.sources.peoplesearch import USPeopleSource
+from panoptes.sources.olympiads import OlympiadSource
 from panoptes.sources.leakdb import (CombUsernameSource, DeHashedSource, IntelXSource, LeakCheckProSource,
                                      SnusbaseSource)
 from panoptes.sources.social_login import FacebookSearchSource, InstagramSearchSource, LinkedInSearchSource
@@ -70,7 +71,7 @@ from panoptes.sources.websearch import CorrelatedSearchSource, NewsSource, Publi
 SOURCES: list[Source] = [
     # username
     AccountsSource(), WalledAccountsSource(), FediverseSource(), GitHubProfileSource(), PlatformProfilesSource(), XSource(), InstagramSource(), TikTokSource(),
-    TelegramSource(), RedditSource(), RedditHistorySource(), ArchivedAccountsSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(), LeakLookupSource(), BreachDirectorySource(), CombNameSource(),
+    TelegramSource(), RedditSource(), RedditHistorySource(), ArchivedAccountsSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(), OlympiadSource(), LeakLookupSource(), BreachDirectorySource(), CombNameSource(),
     InfostealerSource(), ProfileMetadataSource(), LinkPagesSource(), SiteDiscoverySource(), AltAccountSource(),
     EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
     LinkedInSource(), SteamSource(), GamingSource(), SocialDiscoverySource(), FacebookSearchSource(),

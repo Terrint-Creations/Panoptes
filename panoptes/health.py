@@ -33,7 +33,7 @@ OWN_PROBES = {
     "europe-people": ("name", "Angela Merkel"), "forum-profiles": ("username", "codinghorror"),
     "reddit-history": ("username", "spez"), "archived-accounts": ("username", "amandapalmer"),
     "owned-vehicles": ("company", "Icelandair"), "owned-boats": ("company", "Brim hf."), "homes-and-licences": ("name", "John Smith"),
-    "comb-names": ("name", "John Smith"), "email-traces": ("email", "lamby@debian.org"),
+    "science-olympiads": ("name", "Sigurður Örn Stefánsson"), "comb-names": ("name", "John Smith"), "email-traces": ("email", "lamby@debian.org"),
 }
 # sources that check thousands of sites: too heavy for a quick health check, run with --all
 HEAVY = {"accounts", "walled-accounts", "registrations", "site-discovery", "alt-accounts", "darkweb-search",

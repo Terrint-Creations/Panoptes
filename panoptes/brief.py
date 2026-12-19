@@ -6,6 +6,7 @@ behind it stays in the profile, the list of people and the findings."""
 from __future__ import annotations
 
 import html
+import re
 from dataclasses import dataclass, field
 
 # what a well-understood subject has, and how the brief asks for it when it's missing
@@ -27,6 +28,11 @@ KEY_FACTS = (("identity", lambda x: x in ("Name", "Alias / display name") or x.l
              ("social", _accountish), ("dev", _accountish), ("gaming", _accountish))
 
 
+# unconfirmed, but what an investigator would look at next; how many of each the brief names
+LEADS = (("places", lambda x: x == "Address" or x.startswith("Likely family home"), 3), ("contact", lambda x: x in ("Phone", "Email"), 3),
+         ("work", lambda x: True, 3), ("associates", lambda x: True, 3), ("vehicles", lambda x: True, 2))
+
+
 @dataclass
 class Brief:
     who: str = ""
@@ -34,6 +40,7 @@ class Brief:
     sure: float = 0.0
     words: str = ""                                     # 'very likely', 'unclear' ...
     facts: list[tuple[str, str, str]] = field(default_factory=list)   # label, value, confidence label
+    leads: list[tuple[str, str, str]] = field(default_factory=list)   # the best of what isn't certain: label, value, confidence
     because: list[str] = field(default_factory=list)
     rivals: list[tuple[str, float, str]] = field(default_factory=list)  # label, probability, what sets them apart
     missing: list[str] = field(default_factory=list)
@@ -83,6 +90,17 @@ def build_brief(profile) -> Brief:
             continue
         for it in [i for i in sec.items if pick(i.label) and i.status in ("confirmed", "likely", "given")][:2]:
             b.facts.append((it.label, it.value[:120], "given" if it.status == "given" else it.confidence_label))
+    shown, leads = {v for _, v, _ in b.facts}, []
+    for key, pick, most in LEADS:
+        sec = profile.section(key)
+        items = [i for i in sec.items if pick(i.label) and i.status in ("possible", "likely", "confirmed") and i.confidence >= 0.3
+                 and i.value[:120] not in shown] if sec else []
+        for it in sorted(items, key=lambda i: -i.confidence)[:most]:
+            # a listing that leaves out part of the name may be a namesake's: say so where it is read
+            part = next((m[1] for f in it.findings if (m := re.search(r"(without the (?:family name|patronymic) [^\s,]+)", str(f.data.get("note"))))), "")
+            said = "" if not part or part in it.label else f", {part}"
+            leads.append((it.confidence, (it.label, it.value[:120], f"{it.confidence:.0%}{said}")))
+    b.leads = [x for _, x in sorted(leads, key=lambda x: -x[0])[:12]]
     have = {(s.key, i.label) for s in profile.sections for i in s.items if i.status != "rejected"}
     keys = {s.key for s in profile.sections if s.items}
     b.missing = [say for key, label, say in GAPS if (key, label) not in have and (label is not None or key not in keys)
@@ -125,6 +143,12 @@ def brief_html(b: Brief, accent: str = "#d4a017") -> str:
             f"<tr><td style='color:#8b949e;padding-right:14px'>{e(label)}</td><td>{e(value)}</td>"
             f"<td style='padding-left:10px'><small style='color:#8b949e'>{e(conf)}</small></td></tr>"
             for label, value, conf in b.facts) + "</table>")
+    if b.leads:
+        out.append("<div style='margin-top:6px;color:#8b949e'>Leads to check (found by name, not confirmed)</div>"
+                   "<table cellspacing='0' cellpadding='2'>" + "".join(
+                       f"<tr><td style='color:#8b949e;padding-right:14px'>{e(label)}</td><td>{e(value)}</td>"
+                       f"<td style='padding-left:10px'><small style='color:#8b949e'>{e(conf)}</small></td></tr>"
+                       for label, value, conf in b.leads) + "</table>")
     if b.rivals:
         out.append("<div style='margin-top:4px'><span style='color:#8b949e'>Could also be:</span> " + "; ".join(
             f"{e(name)} <small style='color:#6e7681'>{p:.0%} · {e(apart)}</small>" for name, p, apart in b.rivals)
@@ -145,6 +169,10 @@ def brief_text(b: Brief) -> str:
     if b.because:
         lines.append("How we know: " + "; ".join(b.because))
     for label, value, conf in b.facts:
+        lines.append(f"  {label}: {value} [{conf}]")
+    if b.leads:
+        lines.append("Leads to check (found by name, not confirmed):")
+    for label, value, conf in b.leads:
         lines.append(f"  {label}: {value} [{conf}]")
     for name, p, apart in b.rivals:
         lines.append(f"Could also be: {name} ({p:.0%}) - {apart}")

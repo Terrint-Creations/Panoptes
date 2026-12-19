@@ -170,3 +170,40 @@ def test_a_second_watcher_of_ransom_sites():
     posts = {"posts": [{"post_title": "Prufa", "discovered": "2025-06-02 14:32:08", "description": "x", "group_name": "testgroup"}]}
     got = run("ransomware", Entity("company", "Prufa"), Ctx({"ransomlook": posts}))
     assert [f.value for f in got] == ["Prufa - testgroup"]
+
+
+# ------------------------------------------------------------------------------------------------ olympiads
+def test_an_olympiad_gives_the_earliest_birth_year_and_rules_out_older_namesakes():
+    from types import SimpleNamespace
+    from panoptes.models import Finding, Report
+    from panoptes.sources.olympiads import mark_too_early
+    who = Entity("name", "Jakob Bragason Nowak")
+    people = [{"year": "2025", "name": "Jakob", "surname": "Bragason Nowak", "award": "hm", "rank": 7},
+              {"year": "2025", "name": "Jakob", "surname": "Helgason Nowak", "award": None, "rank": 8}]
+    ctx = Once({"imo-official.org/results": Resp(text=f"<script data-results-individual-country-"
+                f"contestants>{json.dumps(people)}</script>")})
+    ctx.knowledge = SimpleNamespace(country_code=lambda: "IS")
+
+    async def once(key, factory):
+        return {"iceland": "ISL"}
+    ctx.once = once
+    got = run("science-olympiads", who, ctx)
+    assert [f.value for f in got if f.title.startswith("Contestant")] == ["Jakob Bragason Nowak · 2025 · honourable mention, rank 7"]
+    r = Report(targets=[who])
+    for f in got:
+        r.add(f)
+    old = Finding("record", "Certificate", "Jakob Bragason - 1969-06-14", "x", who, 0.39)
+    new = Finding("record", "Licence", "Jakob Bragason - 2024-06-14", "x", who, 0.39)
+    r.add(old), r.add(new)
+    assert mark_too_early(r) == 1 and old.confidence == 0.1 and "namesake" in old.data["note"] and new.confidence == 0.39
+
+
+def test_the_brief_names_unconfirmed_leads():
+    from panoptes.brief import brief_text, build_brief
+    from panoptes.models import Finding, Report
+    from panoptes.profile import build_profile
+    who = Entity("name", "Jane Testman")
+    r = Report(targets=[who])
+    r.entities[who.key()] = (who, 0, None)
+    r.add(Finding("address", "Address", "5 Test Street, Testville", "x", who, 0.4))
+    assert "5 Test Street, Testville [40%]" in brief_text(build_brief(build_profile(r, final=True)))

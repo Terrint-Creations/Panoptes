@@ -24,9 +24,14 @@ History menu.
 - **Relatives and the family home.** Where a family name is rare, the directory's other people with that name are listed with
   their addresses. If somebody at one of those addresses has the first name the patronymic points to, they are reported as a
   likely parent and the address as a likely family home.
+- **Science olympiads.** Contestants of the international olympiads in mathematics, informatics and physics are found by name.
+  As contestants must be under 20, this also gives the earliest year someone can have been born, and older records under the
+  same name are marked as a namesake's.
+- **Leads in the overview.** When little is certain, the overview lists the best unconfirmed addresses, phones, relatives and
+  records, strongest first.
 - **More breach checks.** Phone numbers and IP addresses are checked, a second watcher of ransomware sites is read, and a name
   alone finds leaked email addresses made of it. Leak-Lookup and BreachDirectory work with a free key. Passwords are never shown.
-- **Less noise.** A shortened name in an email address is no longer taken for another person, guessed addresses that merely
+- **Less noise.** An address found in one listing is no longer rated higher than the listing itself. A shortened name in an email address is no longer taken for another person, guessed addresses that merely
   exist are marked as weak, and one forum is no longer enough to name a country.
 - **Number plates and VINs.** Type a plate (`AB12345`, or `DK:AB12345` with the country) and Panoptes asks every open
   register whose plates have that shape. Iceland, Denmark, the Netherlands and Israel give the make, model, colour and

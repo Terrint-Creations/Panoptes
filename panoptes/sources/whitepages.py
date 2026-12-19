@@ -208,7 +208,8 @@ class WhitePagesSource(Source):
                 for f in found:
                     if missing:
                         f.confidence = round(f.confidence * 0.6, 3)
-                        f.title += f", {missing}"
+                        if f.category == "record":        # the facts of the listing keep their titles: other steps read them
+                            f.title += f", {missing}"
                         f.data["note"] = f"listed as {shown}, {missing} - may be a namesake"
                     yield f
                 address = next((f.value for f in found if f.category == "location"), None)

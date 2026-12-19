@@ -109,11 +109,20 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
             if key and f" {key} " in f" {page} ":
                 srcs.add(f.title)                # the same page that shows the name field: one vote
 
+    surest: dict[str, float] = {}
+    for f in findings:
+        if f.category in ("location", "profile"):
+            k = _fold(_norm(f.value))
+            surest[k] = max(surest.get(k, 0), f.confidence)
+
     def emit(bucket, title, limit=5):
         ranked = sorted(bucket.values(), key=lambda v: (-len(v[1]), v[0]))[:limit]
         for display, srcs in ranked:
             n = len(srcs - {"user"})
             conf = 0.99 if "user" in srcs else min(0.98, 1 - 0.45 * 0.55 ** max(0, n - 1))
+            if title == "Location" and n <= 1:
+                # one source says it: repeating that can't make it surer than the source was (a namesake's address, say)
+                conf = min(conf, surest.get(_fold(_norm(display)), conf))
             out.append(Finding(category="summary", title=title, value=display, source="correlation", target=primary,
                                sources=set(srcs), confidence=conf, data={"independent_sources": len(srcs)},
                                pivots=[Entity("name", display)] if title == "Name" else []))
