@@ -123,9 +123,12 @@ class _People(_Named):
         if "IS" not in self.countries:
             return
         # 'Jakob Bragason Nowak' is also written 'Jakob Bragason' and 'Jakob Nowak', and papers pick either
-        from panoptes.names import listed_forms
+        from panoptes.names import listed_forms, other_middle
         for form, missing in listed_forms(entity.value)[1:]:
             async for f in super().search(Entity("name", form), ctx):
+                shown = next((f.data[k] for k in ("listed_name", "person", "name") if isinstance(f.data.get(k), str)), "")
+                if shown and other_middle(entity.value, shown):
+                    continue
                 f.target = entity
                 if missing:
                     f.confidence = round(f.confidence * 0.65, 3)

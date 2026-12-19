@@ -730,6 +730,22 @@ class InvestigationDialog(QDialog):
         return targets, options, meta
 
 
+def show_comparison(parent, old_id: int, new_id: int):
+    """What is new, changed or gone between two saved searches."""
+    from panoptes.compare import compare, to_markdown
+    old, new = storage.load_case(old_id), storage.load_case(new_id)
+    if not old or not new:
+        return
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(f"Case #{old_id} compared with #{new_id}")
+    dlg.resize(860, 620)
+    lay = QVBoxLayout(dlg)
+    view = QTextBrowser()
+    view.setMarkdown(to_markdown(compare(old, new)))
+    lay.addWidget(view)
+    dlg.exec()
+
+
 class CasesDialog(QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -783,18 +799,7 @@ class CasesDialog(QDialog):
         if len(ids) != 2:
             QMessageBox.information(self, "Panoptes", "Select exactly two cases (Ctrl+click) to compare.")
             return
-        from panoptes.compare import compare, to_markdown
-        old, new = (storage.load_case(i) for i in ids)
-        if not old or not new:
-            return
-        dlg = QDialog(self)
-        dlg.setWindowTitle(f"Case #{ids[0]} compared with #{ids[1]}")
-        dlg.resize(860, 620)
-        lay = QVBoxLayout(dlg)
-        view = QTextBrowser()
-        view.setMarkdown(to_markdown(compare(old, new)))
-        lay.addWidget(view)
-        dlg.exec()
+        show_comparison(self, *ids)
 
     def _delete(self):
         cid = self._current()
@@ -968,6 +973,13 @@ class MainWindow(QMainWindow):
         t.addAction("Components - Panoptes browser, GeoCLIP…", lambda: self.open_settings("Components"))
         t.addSeparator()
         t.addAction("Open log folder", lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(LOG_FILE.parent))))
+        self._help_menu(mb)
+        self.history_menu = mb.addMenu("H&istory")
+        self.history_menu.setToolTipsVisible(True)
+        self.history_menu.aboutToShow.connect(self._fill_history_menu)
+        self._fill_history_menu()
+
+    def _help_menu(self, mb):
         h = mb.addMenu("&Help")
         h.addAction("About Panoptes", lambda: QMessageBox.about(
             self, "About Panoptes",
@@ -1513,7 +1525,13 @@ class MainWindow(QMainWindow):
         person = next((p for p in resolve(self.report).people if key in p.keys), None)
         if person is None:
             return
-        answer(self.report, person, {"yes": "right", "no": "wrong"}.get(said))
+        verdict = {"yes": "right", "no": "wrong"}.get(said)
+        answer(self.report, person, verdict)
+        for cid in self.report.meta.get("united", []):        # a history view: the answer is kept in its searches
+            case = storage.load_case(cid)
+            if case is not None:
+                answer(case, person, verdict)
+                storage.update_case(cid, case)
         self._case_changed()
 
     def _case_changed(self):
@@ -1767,30 +1785,107 @@ class MainWindow(QMainWindow):
             return
         dlg = CasesDialog(self)
         if dlg.exec() and dlg.selected is not None:
-            report = storage.load_case(dlg.selected)
-            if report is None:
-                return
-            self._reset()
-            for ent, depth, via in report.entities.values():
-                self._on_entity(ent, depth, via)
-            for f in report.findings.values():
-                self._on_finding(f, True)
-            self.report = report
-            self.meta = report.meta
-            self.case_id, self.case_report = dlg.selected, report
-            from panoptes.profile import build_profile
-            profile = build_profile(report, final=True)
-            self._render_profile(profile)
-            self._render_dossier(profile)
-            self._show_graph(report, final=True)
-            self._show_breaches(report)
-            self.target.setText(" ; ".join(t.value for t in report.targets))
-            self.last_profile = profile
-            self.status_label.setText(f"Opened case #{dlg.selected} · {len(report.findings)} findings")
-            if "journal" in report.meta and QMessageBox.question(
-                    self, "Unfinished search", "This search was stopped before it finished. Continue it now?\n\n"
-                    "Only what hadn't finished is asked.") == QMessageBox.Yes:
-                self.resume_case()
+            self._open_case_id(dlg.selected)
+
+    def _open_case_id(self, case_id: int):
+        report = storage.load_case(case_id)
+        if report is None:
+            return
+        self._show_report(report, case_id, f"Opened case #{case_id} · {len(report.findings)} findings")
+        if "journal" in report.meta and QMessageBox.question(
+                self, "Unfinished search", "This search was stopped before it finished. Continue it now?\n\n"
+                "Only what hadn't finished is asked.") == QMessageBox.Yes:
+            self.resume_case()
+
+    def _show_report(self, report: Report, case_id: int | None, status: str):
+        """Everything in the window is about this report now. `case_id` None: a view of several cases, saved nowhere."""
+        self._reset()
+        for ent, depth, via in report.entities.values():
+            self._on_entity(ent, depth, via)
+        for f in report.findings.values():
+            self._on_finding(f, True)
+        self.report = report
+        self.meta = report.meta
+        self.case_id, self.case_report = case_id, report if case_id is not None else None
+        from panoptes.profile import build_profile
+        profile = build_profile(report, final=True)
+        self._render_profile(profile)
+        self._render_dossier(profile)
+        self._show_graph(report, final=True)
+        self._show_breaches(report)
+        self.target.setText(" ; ".join(t.value for t in report.targets))
+        self.last_profile = profile
+        self.status_label.setText(status)
+
+    # ---- history
+    def _fill_history_menu(self):
+        """The latest entries, one click away. Built when the menu opens, so it is never out of date."""
+        from panoptes import history
+        m = self.history_menu
+        m.clear()
+        m.addAction("All history…", self.open_history)
+        try:
+            single, groups = history.entries(300)
+        except Exception as exc:
+            self._on_log("warning", f"history: {exc}")
+            return
+        for title, entries, n in (("Individual", single, 12), ("Combined", groups, 8)):
+            if not entries:
+                continue
+            m.addSeparator()
+            m.addAction(title).setEnabled(False)
+            for e in entries[:n]:
+                label = e.label if len(e.label) <= 60 else e.label[:57] + "…"
+                times = len(e.cases)
+                act = m.addAction(label.replace("&", "&&") + (f"  ({times} searches)" if times > 1 else ""))
+                act.setToolTip(f"{e.kinds} · last searched {history.when(e.last)}")
+                act.triggered.connect(lambda _=False, e=e: self._open_entry(e))
+
+    def open_history(self):
+        from panoptes.gui.history import HistoryDialog
+        dlg = HistoryDialog(self)
+        if not dlg.exec() or dlg.chosen is None:
+            return
+        if dlg.again:
+            self._search_entry(dlg.chosen)
+        elif isinstance(dlg.chosen, int):
+            if not self._busy():
+                self._open_case_id(dlg.chosen)
+        else:
+            self._open_entry(dlg.chosen)
+
+    def _busy(self) -> bool:
+        if self.worker and self.worker.isRunning():
+            QMessageBox.information(self, "Panoptes", "A search is running.")
+            return True
+        return False
+
+    def _open_entry(self, entry):
+        """An entry of the history: its one search as it was saved, or all of them as one report."""
+        from panoptes import history
+        from panoptes.gui.history import HistoryDialog
+        if self._busy():
+            return
+        if len(entry.cases) == 1 and HistoryDialog._whole(entry):
+            self._open_case_id(entry.cases[0]["id"])
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            report = history.united(entry)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if report is None:
+            return
+        n = len(report.meta["united"])
+        self._show_report(report, None, f"{entry.label}: {n} search{'es' * (n > 1)} united · {len(report.findings)} findings")
+
+    def _search_entry(self, entry):
+        if self._busy():
+            return
+        self.target.setText(" ; ".join(t.value for t in entry.targets))
+        kind = entry.targets[0].kind
+        self.kind.setCurrentText(kind if not entry.group and kind in KINDS else "auto")
+        self.start_search()
 
     def resume_case(self):
         """Continue the opened case where its search stopped."""

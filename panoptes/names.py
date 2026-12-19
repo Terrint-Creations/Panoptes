@@ -198,7 +198,10 @@ def other_middle(name: str, shown: str) -> bool:
     """Do both give a middle name, and not the same one? Then 'Jane Ann Testman' isn't 'Jane Ruth Testman'. One that is
     missing, extra or an initial says nothing against it."""
     from panoptes.identity import middle_swapped
-    a, b = (plain(respelled(x)).replace(".", "").split()[1:-1] for x in (name, shown))
+    def words(x):                # plain() writes 'Þ.' as 'th' and 'Æ.' as 'ae': still initials, of 'Þór' and 'Ægir'
+        mid = plain(respelled(x)).replace(".", "").split()[1:-1]
+        return [{"th": "t", "ae": "a"}.get(w, w.replace("th", "t", 1) if w.startswith("th") else w) for w in mid]
+    a, b = words(name), words(shown)
     return bool(a and b) and middle_swapped(a, b)
 
 

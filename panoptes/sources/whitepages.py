@@ -170,6 +170,7 @@ class WhitePagesSource(Source):
     async def _look(self, ctx: Context, b, entity: Entity, site: str, template: str, q: str, missing: str, cc: str | None,
                     chrome: set[str]):
         """What the directory lists under one way of writing the name (or under a number)."""
+        from panoptes.names import other_middle
         from panoptes.sources.social_direct import same_person_name
         from panoptes.sources.social_login import LINKS_JS
         for _ in (1,):
@@ -191,7 +192,8 @@ class WhitePagesSource(Source):
                 if entity.kind == "name" and business_listing(shown, q):
                     continue                # a business listing that mentions the name, not a person's entry
                 if entity.kind == "name" and (not same_person_name(shown, q)
-                                              or self._other_fuller_name(ctx, shown, q)):
+                                              or self._other_fuller_name(ctx, shown, q)
+                                              or other_middle(entity.value, shown)):
                     continue
                 if entity.kind == "phone" and not (len(shown.split()) >= 2 and shown[:1].isupper()):
                     continue

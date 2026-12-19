@@ -408,6 +408,37 @@ def investigate(
                meta={"case": case or "Investigation", "notes": notes, "form": {k: v for k, v in fields.items() if v}})
 
 
+@app.command("history")
+def history_cmd(query: Optional[str] = typer.Argument(None, help="Open this entry: 'Jane Testman', or 'Jane Testman + +354...'"),
+                limit: int = typer.Option(30, "--limit", "-n"),
+                linked_to: Optional[str] = typer.Option(None, "--linked-to", help="What ties the query to this other entry"),
+                show_all: bool = typer.Option(False, "--all", "-a", help="Every item in every section")):
+    """Earlier searches, united by what was searched for."""
+    from panoptes import history
+    if not query:
+        for title, entries in zip(("Individual", "Combined"), history.entries()):
+            if not entries:
+                continue
+            t = Table(title=title, border_style="grey37", header_style="bold yellow")
+            for col in ("Searched for", "Kind", "Searches", "Last"):
+                t.add_column(col, overflow="fold")
+            for e in entries[:limit]:
+                t.add_row(e.label, e.kinds, ", ".join(f"#{c['id']}" for c in e.cases[:12]), history.when(e.last))
+            console.print(t)
+        return
+    found = [history.find(q) for q in ([query, linked_to] if linked_to else [query])]
+    for q, e in zip((query, linked_to), found):
+        if e is None:
+            console.print(f"[red]Nothing searched as {q}[/]")
+            raise typer.Exit(1)
+    reports = [history.united(e) for e in found]
+    if linked_to:
+        from rich.markdown import Markdown
+        console.print(Markdown(history.links_text(found[0], found[1], history.links(*reports))))
+        return
+    print_profile(reports[0], limit=100000 if show_all else 15)
+
+
 cases_app = typer.Typer(help="Saved investigations (every search is saved automatically).", no_args_is_help=True)
 app.add_typer(cases_app, name="cases")
 

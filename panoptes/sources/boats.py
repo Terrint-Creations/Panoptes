@@ -148,7 +148,7 @@ class OwnedBoatsSource(_Boats):
 
     async def _iceland(self, e, ctx):
         from panoptes.bulk import ShipIndex, fill_ships
-        from panoptes.names import icelandic, listed_forms
+        from panoptes.names import icelandic, listed_forms, other_middle
         from panoptes.sources.works import same_one
         cc = ctx.knowledge.country_code() if ctx.knowledge else None
         index = ShipIndex()
@@ -169,7 +169,8 @@ class OwnedBoatsSource(_Boats):
             for form, missing in forms:
                 words = form.split()
                 for s, owner in index.owned_by(f"{words[0]} {words[-1]}" if e.kind == "name" else form):
-                    if s["regno"] in seen or (e.kind == "name" and not same_one(owner, form)):
+                    if s["regno"] in seen or (
+                            e.kind == "name" and (not same_one(owner, form) or other_middle(e.value, owner))):
                         continue
                     seen.add(s["regno"])
                     whole = not missing and (e.kind != "name" or len(owner.split()) == len(e.value.split()) > 2)
