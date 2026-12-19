@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlparse
 
 from panoptes.models import KINDS, Entity
+from panoptes.plates import FLIGHT, clean_plate, plate_countries, squeeze, vehicle_kind
 
 EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}$")
 DOMAIN_RE = re.compile(r"^(?=.{4,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9\-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$")
@@ -132,6 +133,8 @@ def detect_kind(value: str) -> str:
         return "crypto"
     if valid_vin(v):
         return "vin"
+    if vehicle_kind(v):
+        return vehicle_kind(v)
     try:
         ipaddress.ip_address(v)
         return "ip"
@@ -193,7 +196,15 @@ def _broken_email(v: str) -> InputError | None:
     return None
 
 
-CLEAN = {"cve": str.upper, "vin": str.upper, "hash": str.lower,
+def clean_flight(v: str) -> str:
+    return " ".join(v.split()) if re.search(r"\bflight\b", v, re.I) else re.sub(r"[\s\-]", "", v.upper())
+
+
+# 'plate: AB 12 345' says outright what it is
+SAID = re.compile(r"^\s*(plate|car|licen[cs]e plate|number plate|vin|aircraft|plane|tail|flight)\s*:\s*(\S.*)$", re.I)
+SAID_KIND = {"vin": "vin", "aircraft": "aircraft", "plane": "aircraft", "tail": "aircraft", "flight": "flight"}
+
+CLEAN = {"plate": clean_plate, "aircraft": lambda v: v.upper().replace(" ", ""), "flight": clean_flight, "cve": str.upper, "vin": str.upper, "hash": str.lower,
          "asn": lambda v: "AS" + re.sub(r"\D", "", v)}
 
 
@@ -202,6 +213,9 @@ def parse_target(value: str, kind: str | None = None) -> Entity:
     from panoptes.morsel import is_morsel
     if kind == "clues" or (kind in (None, "auto") and is_morsel(value)):
         return Entity("clues", " ".join(value.split()))       # a description: read as clues, not cleaned as an ID
+    said = SAID.match(value) if kind in (None, "auto") else None
+    if said:
+        return parse_target(said.group(2), SAID_KIND.get(said.group(1).lower(), "plate"))
     v = clean_input(value)
     if not kind or kind == "auto" or kind == "email":
         broken = _broken_email(v)
@@ -273,6 +287,13 @@ def parse_all(value: str) -> list[Entity]:
             out.append(Entity("username", local))
         if domain not in FREE_PROVIDERS:
             out.append(Entity("domain", domain))
+    elif kind in ("plate", "flight", "aircraft") and " flight " not in v.lower():
+        if FLIGHT.match(v.upper()):
+            out.append(Entity("flight", clean_flight(v)))
+        if plate_countries(squeeze(v)):
+            out.append(Entity("plate", clean_plate(v)))
+        if re.fullmatch(r"[A-Za-z0-9_.\-]{2,40}", v):
+            out.append(Entity("username", v))
     elif kind == "username" and re.fullmatch(r"[A-Za-z0-9_.\-]{2,40}", v):
         out.append(Entity("username", v.lstrip("@")))
     seen, res = set(), []

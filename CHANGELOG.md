@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.8.0 (in development)
+
+Number plates, aircraft and flights are new kinds of target, Reddit is found every time and says far more, and Fiverr
+sellers are found.
+
+- **Number plates and VINs.** Type a plate (`AB12345`, or `DK:AB12345` with the country) and Panoptes asks every open
+  register whose plates have that shape. Iceland, Denmark, the Netherlands and Israel give the make, model, colour and
+  dates, and all but the Netherlands the VIN. Norway and Britain work with a free key (Settings). The registers don't
+  publish who owns a private car.
+- **Where a car has been.** Denmark lists every inspection with the date, the address and the mileage. New York City lists
+  parking and camera tickets with the hour and often the street. The US lists roadside inspections of lorries with the
+  place and the haulage company. These go on the timeline, newest first in the list of vehicles.
+- **Aircraft.** A registration (`TF-FIR`, `N628TS`) gives the type, the registered owner and operator, a picture, where
+  the aircraft is now and its latest flight from airport to airport. Iceland's register adds the owners' addresses. With a
+  free OpenSky login, the flights of the last month are listed.
+- **Flights.** A flight number (`FI615`) gives the airline, the route, the aircraft flying it and its position. A flight
+  that has been written about (`US Airways Flight 1549`) gives what happened and the people named as aboard, kept
+  apart from people who are only mentioned. Airlines' passenger lists are not public, so they can't be searched.
+- **What someone owns.** Names and companies are looked up in Iceland's aircraft register (co-owners too) and in New
+  York's taxi and for-hire licences.
+- **Plates in pictures.** A number plate or aircraft registration read in a picture is offered as a lead.
+- **Reddit every time.** The public archive Panoptes reads sometimes answers "slow down" or not at all, and that was
+  taken for "no account". It is now asked again, a second archive stands in for it, and anything still unanswered is
+  asked once more at the end of the search.
+- **More from Reddit.** First and last activity, karma, communities, posting hours and time zone, and what the person
+  wrote about themselves: where they live or come from, age (as a birth year), work, employer, school, car, email. Each
+  comes with the quote and a link to the comment.
+- **First archived dates every time.** The same was true of the Wayback Machine: when its index is down its second
+  service is asked, and a search no longer skips it for hours after one refusal.
+- **Fiverr and other walled sites.** Fiverr, Etsy, Patreon, Behance, Dribbble, Kickstarter and others turn automated
+  visitors away. Their accounts are now found through the Wayback Machine's stored copies. For Fiverr, the services
+  someone sells are listed as well.
+- **An overview that fits.** A search for a car, an aircraft or a flight opens on what it is and where it was, instead of
+  on an unknown person.
+- **Model years.** The year read from a VIN is marked as doubtful for cars not sold in America, whose makers often don't
+  write it there.
+
 ## 1.7.0
 
 Searches can be given a set time and make the most of it, the people living at the person's address are found, birth

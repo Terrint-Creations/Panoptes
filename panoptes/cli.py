@@ -45,7 +45,7 @@ BANNER = r"""[bold yellow]
 CATEGORY_STYLE = {"account": "green", "profile": "cyan", "email": "magenta", "breach": "red", "exposure": "red",
                   "registration": "blue", "dns": "blue", "geolocation": "yellow", "network": "yellow",
                   "subdomain": "dim", "lead": "dim", "web": "cyan", "phone": "cyan", "key": "magenta",
-                  "threat": "red", "lookalike": "yellow", "person": "cyan", "location": "yellow", "wallet": "magenta",
+                  "threat": "red", "lookalike": "yellow", "person": "cyan", "location": "yellow", "wallet": "magenta", "vehicle": "green",
                   "url": "dim", "metadata": "dim", "tls": "blue", "summary": "bold yellow", "insight": "bold red"}
 QUIET_STREAM = {"subdomain", "lead", "url", "metadata", "summary", "insight", "lookalike"}
 SEV_STYLE = {"high": "bold red", "medium": "yellow", "low": "cyan", "info": "dim"}  # too many to stream; summarised at the end
@@ -349,6 +349,9 @@ def investigate(
     location: List[str] = typer.Option([], "--location", help="Place name or 'lat, lon' (repeatable)"),
     onion: List[str] = typer.Option([], "--onion", help=".onion address (needs tor_proxy)"),
     vin: List[str] = typer.Option([], "--vin", help="Vehicle identification number (repeatable)"),
+    plate: List[str] = typer.Option([], "--plate", help="Number plate, with the country if you know it: DK:AB12345 (repeatable)"),
+    aircraft: List[str] = typer.Option([], "--aircraft", help="Aircraft registration or Mode S code (repeatable)"),
+    flight: List[str] = typer.Option([], "--flight", help="Flight number (repeatable)"),
     case: Optional[str] = typer.Option(None, "--case", help="Case name"),
     notes: str = typer.Option("", "--notes", help="Case notes / context"),
     depth: int = typer.Option(2, "--depth", "-d", min=0, max=4, help="Pivot hops (default 2 for investigations)"),
@@ -369,7 +372,7 @@ def investigate(
 
     fields = {"name": [name] if name else [], "username": username, "email": email, "phone": phone,
               "domain": domain, "ip": ip, "crypto": wallet, "file": file, "company": company, "location": location,
-              "onion": onion, "vin": vin}
+              "onion": onion, "vin": vin, "plate": plate, "aircraft": aircraft, "flight": flight}
     if not any(fields.values()):
         console.print(Panel("[bold yellow]◉ Full investigation[/]\nFill in whatever you know - leave blank to skip. "
                             "Separate multiple values with commas.", border_style="yellow"))
@@ -378,6 +381,7 @@ def investigate(
                            ("domain", "Websites / domains"), ("ip", "IP addresses"), ("crypto", "Crypto wallets"),
                            ("file", "Images / documents (path or URL)"), ("company", "Companies / organisations"),
                            ("location", "Places or coordinates"), ("onion", ".onion addresses"),
+                           ("plate", "Number plates"), ("aircraft", "Aircraft registrations"), ("flight", "Flight numbers"),
                            ("clues", "Anything else you know, in your own words (town, school, hobbies, age...)")):
             raw = Prompt.ask(label, default="")
             if key in ("name", "clues"):

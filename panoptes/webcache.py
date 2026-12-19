@@ -20,8 +20,9 @@ DEAD_TTL = 6 * 3600        # a host that refused every connection isn't tried ag
 MAX_BODY = 512 * 1024
 MAX_TOTAL = 400 * 1024 * 1024
 STATUSES = {200, 204, 301, 302, 303, 307, 308, 404, 410}
-# Modules of sources whose requests depend on what they asked before (sessions, tokens) or shouldn't leave traces.
-UNCACHED = {"social", "social_login", "leakdb", "darkweb"}
+# Modules of sources whose requests depend on what they asked before (sessions, tokens) or shouldn't leave traces,
+# and those asking for what is only true right now (where an aircraft is).
+UNCACHED = {"flights", "social", "social_login", "leakdb", "darkweb"}
 PRIVATE_HEADERS = {"authorization", "cookie", "x-api-key", "apikey", "api-key", "x-csrftoken", "hibp-api-key", "token",
                    "x-key", "auth", "x-auth-token"}
 DROP = {"content-encoding", "transfer-encoding", "content-length", "set-cookie", "connection"}

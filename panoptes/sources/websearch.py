@@ -159,7 +159,7 @@ LEGAL_WORDS = {"ehf", "hf", "slf", "sf", "ltd", "limited", "inc", "llc", "gmbh",
 class WebSearchSource(Source):
     name = "web-search"
     slow = True
-    kinds = ("username", "email", "name", "phone", "company")
+    kinds = ("username", "email", "name", "phone", "company", "vin", "plate", "aircraft", "flight")
     option = "websearch"
     description = "Search-engine queries & dorks: exact mentions, social profiles, documents, news and government sites"
 
@@ -173,8 +173,17 @@ class WebSearchSource(Source):
                     ("Code / paste mention", f'{q} (site:github.com OR site:gitlab.com OR site:pastebin.com OR site:gist.github.com)')]
         if entity.kind == "email":
             return [("Web mention", q), ("Document mention", f"{q} (filetype:pdf OR filetype:doc OR filetype:xls OR filetype:txt)")]
-        if entity.kind == "phone":
+        if entity.kind in ("phone", "vin"):
             return [("Web mention", q)]
+        if entity.kind == "plate":
+            from panoptes.plates import spellings
+            forms = " OR ".join(f'"{w}"' for w in spellings(v))
+            return [("Web mention", f"({forms}) (car OR vehicle OR plate OR registration OR sale OR stolen)")]
+        if entity.kind == "aircraft":
+            return [("Web mention", f"{q} (aircraft OR plane OR owner OR flight)")]
+        if entity.kind == "flight":
+            return [("Web mention", q if " " in v else f"{q} flight"),
+                    ("Someone aboard", f'{q} (passenger OR passengers OR "on board" OR aboard OR "my flight" OR "flew on")')]
         gov = GOV_SITES.get(country or "", GOV_SITES[""])
         out = [("Web mention", q), ("Social profile", f"{q} (site:linkedin.com OR site:facebook.com OR site:instagram.com "
                                                       f"OR site:x.com OR site:tiktok.com)"),
@@ -276,6 +285,9 @@ class WebSearchSource(Source):
                     # the number on its own, in any writing of it: not inside a product code, an order number or a link ID
                     from panoptes.phones import mentions as _number_in
                     exact = _number_in(text, entity.value, country)
+                elif entity.kind == "plate":
+                    from panoptes.plates import spellings
+                    exact = any(re.search(rf"(?<![\w-]){re.escape(w)}(?![\w-])", text, re.I) for w in spellings(entity.value))
                 else:
                     exact = _mentions(text, entity.value) or _mentions(url, entity.value.replace(" ", ""))
                     if not exact and entity.kind == "name":

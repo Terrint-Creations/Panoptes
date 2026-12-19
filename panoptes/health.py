@@ -18,6 +18,7 @@ PROBES = {
     "domain": "example.com", "ip": "1.1.1.1", "company": "Mozilla Corporation", "location": "Reykjavik, Iceland",
     "crypto": "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "cve": "CVE-2021-44228", "asn": "AS13335",
     "vin": "1HGCM82633A004352", "hash": "44d88612fea8a8f36de82e1278abb02f",
+    "plate": "DK:AB12345", "aircraft": "TF-FIR", "flight": "US Airways Flight 1549",
     "clues": "Linus, Linux kernel developer, from Helsinki, Finland, born 1969",
 }
 # Sources that only cover one country or one kind of member need a target they know.
@@ -30,7 +31,8 @@ OWN_PROBES = {
     "iceland": ("name", "Katrín Jakobsdóttir"), "iceland-local": ("name", "Guðni Jóhannesson"),
     "britain": ("name", "Richard Branson"), "germany": ("name", "Olaf Scholz"), "nordic-people": ("name", "Erna Solberg"),
     "europe-people": ("name", "Angela Merkel"), "forum-profiles": ("username", "codinghorror"),
-    "email-traces": ("email", "lamby@debian.org"),
+    "reddit-history": ("username", "spez"), "archived-accounts": ("username", "spez"),
+    "owned-vehicles": ("company", "Icelandair"), "email-traces": ("email", "lamby@debian.org"),
 }
 # sources that check thousands of sites: too heavy for a quick health check, run with --all
 HEAVY = {"accounts", "walled-accounts", "registrations", "site-discovery", "alt-accounts", "darkweb-search",

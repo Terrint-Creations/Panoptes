@@ -36,6 +36,7 @@ SECTIONS: list[tuple[str, str]] = [
     ("timeline", "Timeline"),
     ("web", "Web mentions & news"),
     ("finance", "Crypto & finance"),
+    ("vehicles", "Vehicles & flights"),
     ("infra", "Domains & infrastructure"),
     ("files", "Files & metadata"),
     ("leads", "Search leads"),
@@ -54,7 +55,7 @@ CATEGORY_SECTION = {
     "breach": "exposure", "exposure": "exposure", "threat": "exposure", "darkweb": "exposure", "onion": "exposure",
     "activity": "activity", "code": "web",
     "web": "web", "news": "web", "history": "details",
-    "wallet": "finance",
+    "wallet": "finance", "vehicle": "vehicles",
     "dns": "infra", "subdomain": "infra", "related-domain": "infra", "tls": "infra", "network": "infra",
     "registration": "infra", "lookalike": "infra", "url": "infra", "archive": "infra", "software": "infra",
     "geolocation": "infra",
@@ -451,6 +452,8 @@ def _timeline(findings: list[Finding], doubtful: set[str]) -> list[ProfileItem]:
         if not date or not ("1900" <= date[:4] <= time.strftime("%Y")):
             continue
         what = f.title if DATE_TITLE.search(f.title) else f"{f.title}: {f.value[:80]}"
+        if f.category == "vehicle":
+            what = f"{f.title}: {f.value.removeprefix(date).strip(' ·')[:110]}"
         if f.category == "breach" and f.title == "Data breach":
             what = f"Data breach: {f.value[:80]}"
             lost = (f.data.get("leaked") or []) + (f.data.get("likely_leaked") or [])
@@ -510,9 +513,10 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
             continue
         sec = {"email": "contact", "phone": "contact", "location": "places", "company": "work", "crypto": "finance",
                "domain": "contact", "ip": "infra", "onion": "exposure", "cve": "exposure", "hash": "files", "asn": "infra",
-               "vin": "files", "bssid": "infra"}.get(ent.kind, "identity")
+               "vin": "vehicles", "plate": "vehicles", "aircraft": "vehicles", "flight": "vehicles", "bssid": "infra"}.get(ent.kind, "identity")
         label = {"name": "Name", "username": "Username", "email": "Email", "phone": "Phone", "domain": "Website / domain",
                  "location": "Place", "company": "Company", "cve": "Vulnerability", "asn": "Network (AS)", "vin": "Vehicle (VIN)",
+                 "plate": "Number plate", "aircraft": "Aircraft", "flight": "Flight",
                  "hash": "File hash"}.get(ent.kind, ent.kind.capitalize())
         key = {"email": f"email:{ent.value.lower()}", "phone": f"phone:{_phone_key(ent.value)}",
                "name": f"name:{_fold(ent.value)}", "location": f"place:Place:{_fold(ent.value)}"}.get(
@@ -603,6 +607,11 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         elif key == "insights":
             sev = {"high": 0, "medium": 1, "low": 2, "info": 3}
             items.sort(key=lambda i: (sev.get(i.severity or "info", 9), -i.confidence, i.label))
+        elif key == "vehicles":                                   # what it is, then where it was, newest first
+            when = lambda i: max((str(f.data.get("date") or "") for f in i.findings), default="")
+            items.sort(key=lambda i: (-i.score, i.label.lower(), i.value.lower()))
+            items.sort(key=when, reverse=True)
+            items.sort(key=lambda i: (i.status != "given", bool(when(i))))
         elif key != "timeline":
             items.sort(key=lambda i: (i.status != "given", -i.score, i.label.lower(), i.value.lower()))
         if items:
@@ -616,8 +625,12 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         it = next((i for i in s.items if label is None or i.label == label), None)
         return it.value if it else None
     accounts = sum(s.total for s in sections if s.key in ("social", "gaming", "dev", "accounts"))
+    thing = _thing(report)
+    if thing:
+        sections.sort(key=lambda s: s.key != "vehicles")          # what was asked about comes first
     headline = {
-        "name": top("identity", "Name"),
+        "name": thing or top("identity", "Name"),
+        "thing": thing,
         "place": top("places", "Place") or top("places", "Address"),
         "time_zone": (top("places", "Time zone") or "").split(" - ")[0] or None,
         "accounts": accounts,
@@ -629,6 +642,22 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
     }
     return Profile(sections=sections, headline=headline, findings=len(report.findings), entities=len(report.entities),
                    final=bool(report.finished) if final is None else final, people=who)
+
+
+VEHICLE_KINDS = ("plate", "vin", "aircraft", "flight")
+
+
+def _thing(report: Report) -> str | None:
+    """A search for a car, an aircraft or a flight is about that, not about a person: 'TF-TST - Test Cub'."""
+    asked = [e for e, d, _ in list(report.entities.values()) if d == 0]
+    if not asked or any(e.kind not in VEHICLE_KINDS for e in asked):
+        return None
+    mine = {e.key() for e in asked}
+    best = next((f for title in ("Vehicle (", "Aircraft", "Route", "Written about", "Vehicle make")
+                 for f in list(report.findings.values()) if f.title.startswith(title) and f.target.key() in mine), None)
+    names = ", ".join(e.value for e in asked[:3])
+    what = best.value.removeprefix(names).strip(" ·:") if best else ""
+    return f"{names} - {what[:90].rsplit(' · ', 1)[0] if len(what) > 90 else what}" if what else names
 
 
 def _apply_ownership(buckets: dict[str, dict[str, ProfileItem]], who) -> None:

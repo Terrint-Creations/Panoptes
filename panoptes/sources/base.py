@@ -23,6 +23,10 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 # For JSON APIs: some (rdap.org behind Cloudflare) reject a browser UA without a browser TLS fingerprint.
 API_HEADERS = {"User-Agent": "panoptes-osint/0.3 (+https://github.com/)", "Accept": "application/json, application/rdap+json"}
 
+# Archives run by volunteers: they refuse a connection now and then and are back a minute later, so one refusal must not
+# make the rest of the search, or the next searches, skip them.
+COMES_BACK = {"web.archive.org", "archive.org", "arctic-shift.photon-reddit.com", "api.pullpush.io"}
+
 # Which source run the current coroutine belongs to - lets the watchdog see per-source network activity.
 current_run: contextvars.ContextVar[tuple | None] = contextvars.ContextVar("panoptes_run", default=None)
 
@@ -46,7 +50,7 @@ class SearchOptions:
     include: set[str] | None = None     # only run these sources
     exclude: set[str] = field(default_factory=set)
     pivot_kinds: set[str] = field(default_factory=lambda: {"username", "email", "domain", "ip", "phone", "name",
-                                                           "company"})
+                                                           "company", "vin", "plate", "aircraft", "flight"})
     pivot_min_confidence: float = 0.6
     max_entities_per_level: int = 25
     max_subdomains: int = 2000
@@ -237,11 +241,11 @@ class Context:
         bulk = self._bulk if run and run[0] in self.heavy else _NULL
         host = (urlparse(url).hostname or "").lower()
         down = self._down.get(host)
-        if down and down[1] > time.monotonic():
+        if down and down[1] > time.monotonic() and host not in COMES_BACK:
             # A host that refused or never answered the connection several times in a row is skipped for a few
             # minutes instead of costing a full connect timeout on every request (thousands, for bulk checks).
             raise httpx.ConnectError(f"{host} is unreachable (skipped for now)")
-        if self.cache is not None and host in self.cache.dead:
+        if self.cache is not None and host in self.cache.dead and host not in COMES_BACK:
             raise httpx.ConnectError(f"{host} was unreachable in the last hours (skipped)")
         async with self._pool(), bulk, self._host_sem(url):
             try:

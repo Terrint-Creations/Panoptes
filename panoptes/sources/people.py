@@ -331,12 +331,17 @@ class ProfileHistorySource(Source):
                           key=lambda f: -f.confidence)[:14]
         if not accounts:
             return
+        from panoptes.sources.archives import Unanswered, unfinished
         sem = asyncio.Semaphore(4)
+        missed = []
 
         async def one(f: Finding):
             async with sem:
                 try:
                     return f, await self._history(f.url, ctx)
+                except Unanswered:
+                    missed.append(f)
+                    return f, None
                 except (httpx.HTTPError, ValueError, IndexError, KeyError):
                     return f, None
         done = 0
@@ -372,21 +377,20 @@ class ProfileHistorySource(Source):
                 yield Finding(category="email", title=f"Email in archived {site} profile", value=em, url=snap,
                               source=self.name, target=entity, confidence=0.6, pivots=[Entity("email", em)],
                               data={"date": date, "note": "seen on an old snapshot of the profile page"})
+        if missed:
+            unfinished(ctx, self.name, entity)              # the archive is down: asked again at the end
 
     async def _history(self, url: str, ctx: Context):
-        bare = re.sub(r"^https?://", "", url).rstrip("/")
-        r = await ctx.get("https://web.archive.org/cdx/search/cdx", timeout=25,
-                          params={"url": bare, "output": "json", "limit": 1, "fl": "timestamp,original",
-                                  "filter": "statuscode:200"}, headers=API_HEADERS)
-        rows = r.json() if r.status_code == 200 and r.text.strip() else []
-        if len(rows) < 2:
+        from panoptes.sources.archives import Unanswered, ask, first_snapshot
+        got = await first_snapshot(ctx, url)
+        if not got:
             return None
-        ts, original = rows[1][0], rows[1][1]
+        ts, original = got
         snap = f"https://web.archive.org/web/{ts}/{original}"
         try:
-            page = await ctx.get(f"https://web.archive.org/web/{ts}id_/{original}", timeout=25)
+            page = await ask(ctx, f"https://web.archive.org/web/{ts}id_/{original}", waits=(4,))
             text = page.text[:400_000] if page.status_code == 200 else ""
-        except httpx.HTTPError:
+        except Unanswered:
             text = ""
         return ts, snap, text
 

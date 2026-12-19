@@ -17,7 +17,7 @@ from panoptes.models import Entity, Report
 
 CATEGORY_ORDER = ["summary", "insight", "account", "alt-account", "profile", "person", "face-match", "image-link",
                   "address", "location", "geo", "sun", "weather", "email", "breach", "threat", "darkweb", "onion", "associate",
-                  "activity", "relationship", "company", "key", "phone", "wallet", "file", "face", "metadata",
+                  "activity", "relationship", "company", "key", "phone", "wallet", "vehicle", "file", "face", "metadata",
                   "software", "image", "image-match", "registration", "dns", "tls", "subdomain", "related-domain",
                   "lookalike", "web", "url", "network", "geolocation", "exposure", "archive", "lead"]
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}

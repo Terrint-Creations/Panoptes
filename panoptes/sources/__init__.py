@@ -1,6 +1,9 @@
 """Source registry. Add a new source by appending an instance to SOURCES."""
 from __future__ import annotations
 
+from panoptes.sources.archives import ArchivedAccountsSource, RedditHistorySource
+from panoptes.sources.flights import AircraftSource, FlightSource
+from panoptes.sources.vehicles import OwnedVehiclesSource, VehicleRegisterSource
 from panoptes.sources.accounts import AccountsSource, WalledAccountsSource
 from panoptes.sources.base import Context, SearchOptions, Source
 from panoptes.sources.breaches import (CombSource, HIBPSource, InfostealerSource, LeakCheckSource, XposedOrNotSource)
@@ -65,7 +68,7 @@ from panoptes.sources.websearch import CorrelatedSearchSource, NewsSource, Publi
 SOURCES: list[Source] = [
     # username
     AccountsSource(), WalledAccountsSource(), FediverseSource(), GitHubProfileSource(), PlatformProfilesSource(), XSource(), InstagramSource(), TikTokSource(),
-    TelegramSource(), RedditSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(),
+    TelegramSource(), RedditSource(), RedditHistorySource(), ArchivedAccountsSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(),
     InfostealerSource(), ProfileMetadataSource(), LinkPagesSource(), SiteDiscoverySource(), AltAccountSource(),
     EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
     LinkedInSource(), SteamSource(), GamingSource(), SocialDiscoverySource(), FacebookSearchSource(),
@@ -93,6 +96,8 @@ SOURCES: list[Source] = [
     ThreatFeedsSource(), MailSecuritySource(), WebSecuritySource(),
     # ip
     GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), AbuseReportsSource(), ReverseDNSSource(), ReverseIPSource(), VulnIntelSource(), ASNSource(),
+    # cars, aircraft, flights
+    VehicleRegisterSource(), AircraftSource(), FlightSource(), OwnedVehiclesSource(),
     # geo / wifi
     LocationSource(), WigleSource(), MacVendorSource(),
     # dark web

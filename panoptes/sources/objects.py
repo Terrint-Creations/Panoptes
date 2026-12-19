@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import httpx
 
+from panoptes.detect import valid_vin
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import API_HEADERS, Context, Source
 
@@ -70,13 +71,17 @@ class VINSource(Source):
         except (httpx.HTTPError, ValueError):
             return
         url = f"https://vpic.nhtsa.dot.gov/decoder/Decoder?VIN={entity.value}"
+        # the check digit and the model year are written the American way only for cars sold there
+        american = valid_vin(entity.value)
         for key, label in VIN_FIELDS:
             if d.get(key):
-                yield Finding(category="metadata", title=f"Vehicle {label.lower()}", value=str(d[key]), confidence=0.95,
-                              url=url, **base)
+                doubt = key == "ModelYear" and not american
+                yield Finding(category="vehicle", title=f"Vehicle {label.lower()}", value=str(d[key]), confidence=0.3 if doubt else 0.95,
+                              url=url, data={"note": "this VIN isn't an American one, and other makers often don't write the "
+                                                     "year into it"} if doubt else {}, **base)
         plant = ", ".join(x for x in (d.get("PlantCity"), d.get("PlantState"), d.get("PlantCountry")) if x)
         if plant:
-            yield Finding(category="metadata", title="Built in", value=plant.title(), confidence=0.95, url=url, **base)
+            yield Finding(category="vehicle", title="Built in", value=plant.title(), confidence=0.95, url=url, **base)
         if not (d.get("Make") and d.get("Model") and d.get("ModelYear")):
             return
         try:

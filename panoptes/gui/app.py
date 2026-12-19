@@ -44,14 +44,15 @@ CATEGORY_COLORS = {"account": "#3fb950", "profile": "#58a6ff", "email": "#d2a8ff
                    "image-match": "#a5d6ff", "darkweb": "#bc8cff", "onion": "#bc8cff", "associate": "#79c0ff",
                    "activity": "#8b949e", "relationship": "#d2a8ff", "company": "#79c0ff", "geo": "#e3b341",
                    "sun": "#e3b341", "weather": "#e3b341", "history": "#d2a8ff", "alias": "#ffa657",
-                   "record": "#d2a8ff", "news": "#8b949e", "code": "#79c0ff"}
+                   "record": "#d2a8ff", "news": "#8b949e", "code": "#79c0ff", "vehicle": "#7ee787"}
 EXPANDED_SECTIONS = {"identity", "insights", "contact", "places", "social", "gaming", "dev", "accounts", "associates", "work",
-                     "exposure", "finance", "activity"}
+                     "exposure", "finance", "vehicles", "activity"}
 SEV_COLORS = {"high": "#f85149", "medium": "#d29922", "low": "#58a6ff", "info": "#8b949e"}
 NODE_COLORS = {"username": "#3fb950", "email": "#d2a8ff", "domain": "#79c0ff", "ip": "#e3b341", "phone": "#58a6ff",
                "name": "#ffa657", "crypto": "#f778ba", "file": "#a5d6ff", "account": "#2ea043", "breach": "#f85149",
                "location": "#e3b341", "related-domain": "#79c0ff", "lookalike": "#f0883e", "person": "#ffa657",
-               "wallet": "#f778ba", "hash": "#a5d6ff", "cve": "#f85149", "asn": "#e3b341", "vin": "#a5d6ff"}
+               "wallet": "#f778ba", "hash": "#a5d6ff", "cve": "#f85149", "asn": "#e3b341", "vin": "#7ee787", "plate": "#7ee787",
+               "aircraft": "#7ee787", "flight": "#7ee787"}
 
 STYLE = f"""
 QWidget {{ background: #0d1117; color: #e6edf3; font-size: 13px; }}
@@ -607,7 +608,9 @@ class InvestigationDialog(QDialog):
               ("company", "Companies / organisations", "Acme Ltd; Example Inc  (separate with ;)"),
               ("location", "Places / coordinates", "Portland, OR; 40.6892, -74.0445  (separate with ;)"),
               ("crypto", "Crypto wallets", "bc1… / 0x…"), ("onion", ".onion sites", "needs Tor proxy in Settings"),
-              ("file", "Images / documents", "paths or URLs"), ("vin", "Vehicles (VIN)", "17-character VIN"),
+              ("file", "Images / documents", "paths or URLs"), ("plate", "Number plates", "AB12345, DK:AB12345, US-NY:ABC1234"),
+              ("vin", "Vehicles (VIN)", "17-character VIN"), ("aircraft", "Aircraft", "TF-FIR, N628TS"),
+              ("flight", "Flights", "FI615, US Airways Flight 1549"),
               ("hash", "File hashes", "MD5 / SHA-1 / SHA-256"), ("asn", "Networks (AS numbers)", "AS13335"),
               ("cve", "Vulnerabilities", "CVE-2021-44228")]
     SEMICOLON = {"company", "location"}
@@ -981,7 +984,7 @@ class MainWindow(QMainWindow):
         row.addSpacing(12)
         self.target = TargetField()
         self.target.setObjectName("target")
-        self.target.setPlaceholderText("username, email, phone, domain, IP, URL, wallet, company, \"Full Name\" - or "
+        self.target.setPlaceholderText("username, email, phone, number plate, flight, domain, IP, company, \"Full Name\" - or "
                                        "what you know: \"Anna, climbs, around Bergen, born about 1992\"")
         self.target.setToolTip("Enter adds the target and lets you type the next one (the same as typing ;)\n"
                                "Ctrl+Enter or the Search button starts the search\n\nA description is read into clues: exact identifiers "

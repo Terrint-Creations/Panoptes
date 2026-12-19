@@ -135,6 +135,9 @@ class Clues:
 def is_morsel(text: str) -> bool:
     """A description rather than one identifier: several clauses, or words like 'maybe', 'lives', 'went to'.
     'Jane Mary Doe' and 'Bank of America' are not; 'Anna, climbs, around Bergen' is."""
+    from panoptes.plates import NAMED_FLIGHT
+    if NAMED_FLIGHT.match(text.strip()):
+        return False                             # 'US Airways Flight 1549'
     t = text.strip()
     words = t.split()
     if len(words) < 3 or t.lower().startswith(("http://", "https://")):

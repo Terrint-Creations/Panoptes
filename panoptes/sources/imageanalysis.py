@@ -217,6 +217,14 @@ class ImageTextSource(Source):
         for p in sorted(p for p in set(PHONE.findall(full)) if _phone_valid(p.strip())):
             yield Finding(category="phone", title="Phone number in image", value=p.strip(), source=self.name,
                           target=entity, confidence=0.75, pivots=[Entity("phone", p.strip())])
+        from panoptes.detect import CLEAN
+        from panoptes.plates import vehicle_kind
+        for line in dict.fromkeys(" ".join(re.sub(r"[·•.]", " ", t).split()) for t, _ in lines):
+            kind = vehicle_kind(line)              # a line of its own with the shape of a plate, as on a car
+            if kind in ("plate", "aircraft"):
+                yield Finding(category="vehicle", title="Number plate in image" if kind == "plate" else "Aircraft registration in image",
+                              value=CLEAN[kind](line), source=self.name, target=entity, confidence=0.65,
+                              pivots=[Entity(kind, CLEAN[kind](line))])
         for url in sorted(set(re.findall(r"(?:https?://|www\.)[^\s]+", full)))[:10]:
             yield Finding(category="web", title="URL in image", value=url, url=url if url.startswith("http") else f"https://{url}",
                           source=self.name, target=entity, confidence=0.75)

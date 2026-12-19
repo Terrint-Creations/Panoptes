@@ -67,31 +67,9 @@ class ProfileReaders(Source):
 class CommunityProfilesSource(ProfileReaders):
     name = "community-profiles"
     kinds = ("username",)
-    description = ("Profiles and activity on Reddit (public archive), Wikipedia, OpenStreetMap, Stack Overflow, Hugging "
+    description = ("Profiles and activity on Wikipedia, OpenStreetMap, Stack Overflow, Hugging "
                    "Face, Kick, Freelancer, iNaturalist, Launchpad, Lemmy, Liberapay, SourceForge, Lobsters, Kitsu, "
                    "Modrinth, Open Library, Scratch, Imgur, PyPI and Hypothesis")
-
-    async def _on_reddit(self, u, e, ctx):
-        base = "https://arctic-shift.photon-reddit.com/api/users"
-        d = ((await self._json(ctx, f"{base}/search", params={"author": u}) or {}).get("data") or [])
-        me = next((x for x in d if _same(x.get("author"), u)), None)
-        if not me:
-            return []
-        m = me.get("_meta") or {}
-        o = _Out(self.name, e, "Reddit", f"https://www.reddit.com/user/{me['author']}")
-        first = [x for x in (m.get("earliest_comment_at"), m.get("earliest_post_at")) if x]
-        last = [x for x in (m.get("last_comment_at"), m.get("last_post_at")) if x]
-        o.account(conf=0.95, posts=m.get("num_posts"), comments=m.get("num_comments"), karma=m.get("total_karma"),
-                  first_seen=_ts(min(first)) if first else None, last_seen=_ts(max(last)) if last else None,
-                  note="from a public archive, so it answers even when the profile is hidden or deleted")
-        if first:
-            o.field("first seen", _ts(min(first)), cat="activity")
-        if last:
-            o.field("last seen", _ts(max(last)), cat="activity")
-        subs = (await self._json(ctx, f"{base}/interactions/subreddits", params={"author": u, "limit": 15}) or {}).get("data")
-        if subs:
-            o.field("top communities", ", ".join(f"r/{s['subreddit']} ({s['count']})" for s in subs[:15]), cat="activity")
-        return o.items
 
     async def _on_wikimedia(self, u, e, ctx):
         d = await self._json(ctx, "https://en.wikipedia.org/w/api.php", params={

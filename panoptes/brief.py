@@ -48,6 +48,8 @@ def sure_words(p: float) -> str:
 
 def build_brief(profile) -> Brief:
     b = Brief()
+    if profile.headline.get("thing"):
+        return _about_a_thing(profile, b)
     who = profile.people
     lead = who.people[0] if who and who.people else None
     h = profile.headline
@@ -87,6 +89,22 @@ def build_brief(profile) -> Brief:
                  and not (say == "a full name" and len(b.who.split()) >= 2)]
     b.counts = {"accounts": h.get("accounts", 0), "confirmed": h.get("confirmed", 0), "findings": profile.findings,
                 "people": len(who.people) if who else 0}
+    return b
+
+
+def _about_a_thing(profile, b: Brief) -> Brief:
+    """A car, an aircraft or a flight: what it is and where it was, not which person facts are missing."""
+    b.who, b.sure, b.words = profile.headline["thing"], 1.0, "given"
+    seen = set()
+    for key in ("vehicles", "work", "associates"):
+        sec = profile.section(key)
+        for it in sec.items if sec else []:
+            if it.status == "given" or it.label in seen or len(b.facts) >= 9 or (key != "vehicles" and not any(
+                    f.source in ("aircraft", "flight", "vehicle-registers") for f in it.findings)):
+                continue
+            seen.add(it.label)
+            b.facts.append((it.label, it.value[:160], it.confidence_label))
+    b.counts = {"findings": profile.findings, "people": 0, "accounts": 0, "confirmed": profile.headline.get("confirmed", 0)}
     return b
 
 
