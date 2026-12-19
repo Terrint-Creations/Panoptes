@@ -52,7 +52,7 @@ NODE_COLORS = {"username": "#3fb950", "email": "#d2a8ff", "domain": "#79c0ff", "
                "name": "#ffa657", "crypto": "#f778ba", "file": "#a5d6ff", "account": "#2ea043", "breach": "#f85149",
                "location": "#e3b341", "related-domain": "#79c0ff", "lookalike": "#f0883e", "person": "#ffa657",
                "wallet": "#f778ba", "hash": "#a5d6ff", "cve": "#f85149", "asn": "#e3b341", "vin": "#7ee787", "plate": "#7ee787",
-               "aircraft": "#7ee787", "flight": "#7ee787"}
+               "aircraft": "#7ee787", "flight": "#7ee787", "ship": "#7ee787"}
 
 STYLE = f"""
 QWidget {{ background: #0d1117; color: #e6edf3; font-size: 13px; }}
@@ -609,7 +609,7 @@ class InvestigationDialog(QDialog):
               ("location", "Places / coordinates", "Portland, OR; 40.6892, -74.0445  (separate with ;)"),
               ("crypto", "Crypto wallets", "bc1… / 0x…"), ("onion", ".onion sites", "needs Tor proxy in Settings"),
               ("file", "Images / documents", "paths or URLs"), ("plate", "Number plates", "AB12345, DK:AB12345, US-NY:ABC1234"),
-              ("vin", "Vehicles (VIN)", "17-character VIN"), ("aircraft", "Aircraft", "TF-FIR, N628TS"),
+              ("vin", "Vehicles (VIN)", "17-character VIN"), ("aircraft", "Aircraft", "TF-FIR, N628TS"), ("ship", "Boats & ships", "Venus, 2881"),
               ("flight", "Flights", "FI615, US Airways Flight 1549"),
               ("hash", "File hashes", "MD5 / SHA-1 / SHA-256"), ("asn", "Networks (AS numbers)", "AS13335"),
               ("cve", "Vulnerabilities", "CVE-2021-44228")]

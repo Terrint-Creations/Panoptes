@@ -37,6 +37,9 @@ KEY_GROUPS: dict[str, dict[str, tuple[str, str]]] = {
         "dehashed_api_key": ("DeHashed - leaked records (names, usernames, phones, addresses, IPs) by email, username, "
                              "phone, name, IP or domain", "dehashed.com > API (paid credits)"),
         "snusbase_api_key": ("Snusbase - leaked records by email, username, name, IP or domain", "snusbase.com (paid)"),
+        "leaklookup_api_key": ("Leak-Lookup - which breaches hold an email, username, phone, IP or domain", "leak-lookup.com > Account > API (free)"),
+        "breachdirectory_api_key": ("BreachDirectory - which breaches hold an email, username or phone",
+                                    "rapidapi.com/rohan-patra/api/breachdirectory (free tier)"),
         "leakcheck_api_key": ("LeakCheck Pro - full leaked records per breach (the public check needs no key)",
                               "leakcheck.io > API (paid plans)"),
         "intelx_api_key": ("Intelligence X - leaks, pastes and dark-web documents mentioning a target",

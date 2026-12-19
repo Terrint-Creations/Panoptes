@@ -9,11 +9,12 @@ import asyncio
 import json
 import html as htmlmod
 import re
+import time
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 from panoptes.models import Entity, Finding
-from panoptes.names import declined
+from panoptes.names import declined, other_middle
 from panoptes.sources.base import API_HEADERS
 from panoptes.sources.nordic import _PAGES, PAGE_HEADERS, _first, _People, _text, _utf8, mentions
 from panoptes.sources.works import same_person
@@ -29,7 +30,22 @@ MOYA = {"www.akureyri.net": "Akureyri.net", "www.feykir.is": "Feykir"}
 REGISTERS = (("getLawyers", "name licenceType", "Lawyer's licence (Iceland)", "https://island.is/logmannaskra"),
              ("getRealEstateAgents", "name location", "Estate agent's licence (Iceland)", "https://island.is/listi-yfir-fasteignasala"),
              ("getBrokers", "name", "Securities licence (Iceland)", "https://island.is/verdbrefamidlarar"),
-             ("drivingLicenseTeachersV4", "name", "Driving instructor (Iceland)", "https://island.is/okukennarar"))
+             ("drivingLicenseTeachersV4", "name", "Driving instructor (Iceland)", "https://island.is/okukennarar"),
+             ("getMasterLicences", "licences { name profession dateOfPublication }", "Master craftsman (Iceland)", "https://island.is/meistarabref"),
+             ("getJourneymanLicences", "licences { name profession dateOfPublication }", "Journeyman's certificate (Iceland)", "https://island.is/sveinsbref"),
+             ("getProfessionRights", "list { name profession }", "Right to work in a certified trade (Iceland)", "https://island.is/leyfi-til-starfa"),
+             ("getHomestays", "registrationNumber name address manager city guests rooms", "Lets out a home (Iceland's homestay register)",
+              "https://island.is/skraning-heimagistingar"),
+             ("getTemporaryEventLicences", "licenceSubType year validFrom licenseHolder licenseResponsible location",
+              "Event licence (Iceland)", "https://island.is/leit-i-leyfum"),
+             ("getAlcoholLicences", "licenceType year validFrom licenseHolder licenseResponsible location", "Alcohol licence (Iceland)",
+              "https://island.is/leit-i-leyfum"),
+             ("getBurningPermits", "list { dateFrom licensee responsibleParty place type }", "Bonfire permit (Iceland)", "https://island.is/brennuleyfi"),
+             ("getSyslumennAuctions", "office auctionType lotType lotName auctionDate respondent petitioners",
+              "Forced sale (Iceland's district commissioners)", "https://island.is/uppbod"))
+THIS_YEAR = time.localtime().tm_year
+ARGUMENTS = {"getHomestays": [f"(input: {{year: {THIS_YEAR - i}}})" for i in range(2)]}
+PEOPLE_FIELDS = ("name", "manager", "licenseHolder", "licenseResponsible", "responsibleParty", "licensee", "respondent")
 
 
 class IcelandLocalSource(_People):
@@ -37,8 +53,9 @@ class IcelandLocalSource(_People):
     country = "IS"
     countries = {"IS"}
     description = ("Iceland close up, by name in every declined form: local papers and Heimildin, Nútíminn and Fréttin, university theses with the author's birth year (Skemman), research (Opin vísindi), the athletics, golf, "
-                   "basketball and chess sites, music history, graves, and the registers of lawyers, estate agents, "
-                   "brokers and driving instructors")
+                   "basketball and chess sites, music history, graves, upcoming court hearings, forced sales, homes let to guests "
+                   "with their address, certified tradespeople, and the registers of lawyers, estate agents, brokers and "
+                   "driving instructors")
 
     def _hit(self, e, site, title, url, text, when="") -> Finding | None:
         """Kept only when the page really names the person, in whatever case."""
@@ -151,17 +168,65 @@ class IcelandLocalSource(_People):
         async def ask(field, wanted, label, link):
             key = "island.is " + field
             if key not in _PAGES:
-                r = await ctx.post("https://island.is/api/graphql", headers=API_HEADERS, timeout=40,
-                                   json={"query": f"query Register {{ {field} {{ {wanted} }} }}"})
-                rows = (r.json().get("data") or {}).get(field) if r.status_code == 200 else None
+                rows = []
+                for args in ARGUMENTS.get(field, [""]):
+                    r = await ctx.post("https://island.is/api/graphql", headers=API_HEADERS, timeout=60,
+                                   json={"query": f"query Register {{ {field}{args} {{ {wanted} }} }}"})
+                    got = (r.json().get("data") or {}).get(field) if r.status_code == 200 else None
+                    rows += (next((v for v in got.values() if isinstance(v, list)), []) if isinstance(got, dict) else got) or []
                 if not rows:
                     return []
                 _PAGES[key] = json.dumps(rows)
-            return [self._f(e, "record", label, " - ".join(x for x in (p["name"], p.get("licenceType") or p.get("location")) if x),
-                            link, 0.6, place=p.get("location"), occupation=label.split(" (")[0])
-                    for p in json.loads(_PAGES[key]) if same_person(p.get("name") or "", e.value)]
+            out = []
+            for p in json.loads(_PAGES[key]):
+                # a homestay's own name is the house, not a person
+                who = next((p[k] for k in PEOPLE_FIELDS if p.get(k) and not (k == "name" and "manager" in p)
+                            and any(same_person(x.strip(), e.value) for x in re.split(r",| og |;", p[k]))), None)
+                if who and not other_middle(e.value, who):
+                    out += self._register(e, p, " ".join(who.split()), label, link)
+            return out
         got = await asyncio.gather(*(ask(*x) for x in REGISTERS), return_exceptions=True)
         return [f for part in got if isinstance(part, list) for f in part]
+
+    def _register(self, e: Entity, p: dict, who: str, label: str, link: str) -> list[Finding]:
+        """One row of a public register: what it says about the person, and the address when it is a home."""
+        when = str(p.get("dateOfPublication") or p.get("validFrom") or p.get("dateFrom") or "")[:10]
+        spot = p.get("address") or p.get("lotName") or p.get("place") or p.get("location")
+        town = ", ".join(x.strip() for x in (spot or "", p.get("city") or "") if x and x.strip())
+        what = " - ".join(str(x).strip() for x in (p.get("profession") or p.get("licenceType") or p.get("licenceSubType") or p.get("type")
+                                                  or p.get("lotType"), town, when) if x)
+        conf = 0.65 if len(e.value.split()) > 2 and len(who.split()) > 2 else 0.6
+        out = [self._f(e, "record", label, " - ".join(x for x in (who, what) if x), link, conf, place=town, date=when,
+                       occupation=p.get("profession") or (label.split(" (")[0] if label.startswith(("Lawyer", "Estate", "Sec", "Driving")) else None),
+                       petitioners=p.get("petitioners"), registration=p.get("registrationNumber"))]
+        if p.get("address") and p.get("manager"):
+            out.append(self._f(e, "address", "Address of a home they let out (Iceland's homestay register)", town, link, conf - 0.1, owner=who))
+        return out
+
+    async def _on_hearings(self, e: Entity, ctx) -> list[Finding]:
+        """The courts' diary: cases about to be heard, with the parties and their lawyers."""
+        key = "island.is hearings"
+        if key not in _PAGES:
+            rows, total = [], 1
+            for page in range(1, 40):
+                r = await ctx.post("https://island.is/api/graphql", headers=API_HEADERS, timeout=40, json={
+                    "query": f"{{ webCourtAgendas(input: {{page: {page}}}) {{ total items {{ title caseNumber dateFrom court type }} }} }}"})
+                d = (r.json().get("data") or {}).get("webCourtAgendas") or {} if r.status_code == 200 else {}
+                rows += d.get("items") or []
+                total = d.get("total") or 0
+                if not d.get("items") or len(rows) >= total:
+                    break
+            if not rows:
+                return []
+            _PAGES[key] = json.dumps(rows)
+        out = []
+        for x in json.loads(_PAGES[key]):
+            title = " ".join((x.get("title") or "").split())
+            if mentions(title, e.value):
+                role = court_role(re.sub(r"(Stefnend\w+|Stefnd\w+|Ákærandi|Ákærð\w+)\s*:", ",", title), e.value)
+                out.append(self._f(e, "record", f"Court hearing, {role} (Iceland)", f"{x.get('caseNumber')}: {title}", "https://island.is/domstolar",
+                                   0.5 if role == "party" else 0.45, court=x.get("court"), date=(x.get("dateFrom") or "")[:10], kind_of_hearing=x.get("type")))
+        return out
 
 
 class BritainSource(_People):

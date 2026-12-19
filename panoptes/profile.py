@@ -513,10 +513,10 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
             continue
         sec = {"email": "contact", "phone": "contact", "location": "places", "company": "work", "crypto": "finance",
                "domain": "contact", "ip": "infra", "onion": "exposure", "cve": "exposure", "hash": "files", "asn": "infra",
-               "vin": "vehicles", "plate": "vehicles", "aircraft": "vehicles", "flight": "vehicles", "bssid": "infra"}.get(ent.kind, "identity")
+               "vin": "vehicles", "plate": "vehicles", "aircraft": "vehicles", "flight": "vehicles", "ship": "vehicles", "bssid": "infra"}.get(ent.kind, "identity")
         label = {"name": "Name", "username": "Username", "email": "Email", "phone": "Phone", "domain": "Website / domain",
                  "location": "Place", "company": "Company", "cve": "Vulnerability", "asn": "Network (AS)", "vin": "Vehicle (VIN)",
-                 "plate": "Number plate", "aircraft": "Aircraft", "flight": "Flight",
+                 "plate": "Number plate", "aircraft": "Aircraft", "flight": "Flight", "ship": "Ship",
                  "hash": "File hash"}.get(ent.kind, ent.kind.capitalize())
         key = {"email": f"email:{ent.value.lower()}", "phone": f"phone:{_phone_key(ent.value)}",
                "name": f"name:{_fold(ent.value)}", "location": f"place:Place:{_fold(ent.value)}"}.get(
@@ -644,7 +644,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
                    final=bool(report.finished) if final is None else final, people=who)
 
 
-VEHICLE_KINDS = ("plate", "vin", "aircraft", "flight")
+VEHICLE_KINDS = ("plate", "vin", "aircraft", "flight", "ship")
 
 
 def _thing(report: Report) -> str | None:

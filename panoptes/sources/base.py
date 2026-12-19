@@ -50,7 +50,7 @@ class SearchOptions:
     include: set[str] | None = None     # only run these sources
     exclude: set[str] = field(default_factory=set)
     pivot_kinds: set[str] = field(default_factory=lambda: {"username", "email", "domain", "ip", "phone", "name",
-                                                           "company", "vin", "plate", "aircraft", "flight"})
+                                                           "company", "vin", "plate", "aircraft", "flight", "ship"})
     pivot_min_confidence: float = 0.6
     max_entities_per_level: int = 25
     max_subdomains: int = 2000

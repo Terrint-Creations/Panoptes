@@ -18,7 +18,7 @@ PROBES = {
     "domain": "example.com", "ip": "1.1.1.1", "company": "Mozilla Corporation", "location": "Reykjavik, Iceland",
     "crypto": "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "cve": "CVE-2021-44228", "asn": "AS13335",
     "vin": "1HGCM82633A004352", "hash": "44d88612fea8a8f36de82e1278abb02f",
-    "plate": "DK:AB12345", "aircraft": "TF-FIR", "flight": "US Airways Flight 1549",
+    "plate": "DK:AB12345", "aircraft": "TF-FIR", "flight": "US Airways Flight 1549", "ship": "IS:2881",
     "clues": "Linus, Linux kernel developer, from Helsinki, Finland, born 1969",
 }
 # Sources that only cover one country or one kind of member need a target they know.

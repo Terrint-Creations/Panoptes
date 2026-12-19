@@ -100,7 +100,7 @@ def _about_a_thing(profile, b: Brief) -> Brief:
         sec = profile.section(key)
         for it in sec.items if sec else []:
             if it.status == "given" or it.label in seen or len(b.facts) >= 9 or (key != "vehicles" and not any(
-                    f.source in ("aircraft", "flight", "vehicle-registers") for f in it.findings)):
+                    f.source in ("aircraft", "flight", "vehicle-registers", "ship-registers") for f in it.findings)):
                 continue
             seen.add(it.label)
             b.facts.append((it.label, it.value[:160], it.confidence_label))

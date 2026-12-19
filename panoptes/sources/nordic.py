@@ -120,6 +120,17 @@ class _People(_Named):
             return
         async for f in super().search(entity, ctx):
             yield f
+        if "IS" not in self.countries:
+            return
+        # 'Jakob Bragason Nowak' is also written 'Jakob Bragason' and 'Jakob Nowak', and papers pick either
+        from panoptes.names import listed_forms
+        for form, missing in listed_forms(entity.value)[1:]:
+            async for f in super().search(Entity("name", form), ctx):
+                f.target = entity
+                if missing:
+                    f.confidence = round(f.confidence * 0.65, 3)
+                    f.data["note"] = f"named as {form}, {missing} - may be a namesake"
+                yield f
 
     def _mail(self, e, site, mail, url, name) -> Finding:
         return self._f(e, "email", f"Email ({site})", mail, url, 0.5, [Entity("email", mail)], listed_name=name)

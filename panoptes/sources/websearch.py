@@ -89,6 +89,7 @@ def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
                             f'site:boardgamegeek.com OR site:flickr.com OR site:deviantart.com)'),
                 ("Work", f'{q} (site:linkedin.com/in OR site:xing.com OR site:theorg.com OR site:crunchbase.com OR '
                          f'staff OR employee OR team)'),
+                ("Boats & vehicles", f'{q} (boat OR yacht OR skipper OR "race car" OR rally OR pilot OR aircraft OR truck)'),
                 ("People around them", f'{q} (obituary OR wedding OR "son of" OR "daughter of" OR married OR '
                                        f'members OR committee OR board)')]
     if kind == "username":
@@ -159,7 +160,7 @@ LEGAL_WORDS = {"ehf", "hf", "slf", "sf", "ltd", "limited", "inc", "llc", "gmbh",
 class WebSearchSource(Source):
     name = "web-search"
     slow = True
-    kinds = ("username", "email", "name", "phone", "company", "vin", "plate", "aircraft", "flight")
+    kinds = ("username", "email", "name", "phone", "company", "vin", "plate", "aircraft", "flight", "ship")
     option = "websearch"
     description = "Search-engine queries & dorks: exact mentions, social profiles, documents, news and government sites"
 
@@ -179,6 +180,10 @@ class WebSearchSource(Source):
             from panoptes.plates import spellings
             forms = " OR ".join(f'"{w}"' for w in spellings(v))
             return [("Web mention", f"({forms}) (car OR vehicle OR plate OR registration OR sale OR stolen)")]
+        if entity.kind == "ship":
+            if re.match(r"[A-Z]{2}:", v):
+                return []                      # a register's own number says nothing to a search engine
+            return [("Web mention", f"{q} (ship OR boat OR yacht OR vessel OR skipper)")]
         if entity.kind == "aircraft":
             return [("Web mention", f"{q} (aircraft OR plane OR owner OR flight)")]
         if entity.kind == "flight":
@@ -280,7 +285,7 @@ class WebSearchSource(Source):
                 if not url or url in seen:
                     continue
                 seen.add(url)
-                text = f"{res['title']} {res['snippet']}"
+                text, partial = f"{res['title']} {res['snippet']}", False
                 if entity.kind == "phone":
                     # the number on its own, in any writing of it: not inside a product code, an order number or a link ID
                     from panoptes.phones import mentions as _number_in
@@ -293,6 +298,7 @@ class WebSearchSource(Source):
                     if not exact and entity.kind == "name":
                         from panoptes.names import named_in
                         exact = named_in(text, entity.value, country)
+                        partial = exact == "partial"
                 if not exact:
                     continue  # engines silently drop quotes when throttled - a result without the term is noise
                 handle = social_handle(url)
@@ -326,7 +332,7 @@ class WebSearchSource(Source):
                     found_site = True
                 yield Finding(category="web", title=label, value=url, url=url, source=self.name, target=entity,
                               sources={res.get("engine", "web")},
-                              confidence=conf_here if conf_here is not None else
+                              confidence=conf_here if conf_here is not None else 0.35 if partial else
                               (0.6 if entity.kind in ("username", "email", "phone") else 0.5) if exact else 0.35,
                               data={"page_title": res["title"], "snippet": res["snippet"][:400], "query": query,
                                     "site": urlparse(url).hostname, "date": res.get("date")},

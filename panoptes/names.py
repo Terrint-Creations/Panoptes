@@ -73,6 +73,73 @@ def declined(name: str) -> list[str]:
     return [x for x in dict.fromkeys(out) if x != name]
 
 
+# fathers' and mothers' names as they stand in a patronymic, without accents: enough to know 'Bragason' from 'Thomason'
+PARENTS = set("""adalsteins agusts albert alberts alfreds andres ara arna arnars arnor arnthors asgeirs asgrims asmundar atla axels
+baldurs baldvins benedikts bergs birgis bjarka bjarna bjarnar bjorgvins bjorns braga brynjars brynjolfs dags davids egils einars
+eiriks eliasar emils erlends erlings eyjolfs eythors finnboga finns fridriks gardars geirs gests gisla grims gudbjarts gudjons gudlaugs
+gudmundar gudna gunnars gunnlaugs gylfa hafsteins hafthors hakonar halldors hallgrims haralds hauks hedins helga helgu hermanns
+hilmars hinriks hjalmars hjalta hlyns hoskuldar hrafns hreins hugins ingolfs ingimars ingimundar ingva ingvars isaks isleifs ivars
+jakobs jens johanns johannesar jonas jonasar jons juliusar karls kjartans kolbeins konrads kristins kristjans kristofers lars
+leifs logna ludviks magnusar magnus mars matthiasar odds olafs ola omars orra oskars otta ottars palls pals palma peturs ragnars
+reynis runars samuels sighvats sigfus sigmars sigmundar sigthors sigurbjorns sigurdar sigurgeirs sigurjons sigurthors sigurvins
+skarphedins skula snaebjorns snorra stefans steinars steingrims steins steinthors sturlu svavars sveins sverris theodors
+thorarins thorbergs thorbjorns thordar thorgeirs thorgils thorhalls thoris thorlaks thors thorsteins thorvalds trausta tomasar tryggva
+unnsteins unnars valdimars valgeirs valgards valurs vals vidars vigfusar viglunds vilbergs vilhjalms vikings viktors ogmundar orlygs orvars""".split())
+# first names whose spelling is Icelandic although the letters also occur elsewhere
+GIVEN = set("""matthías jóhann jóhannes jónas jón páll ólafur árni ágúst kári óli rúnar lárus júlíus kristján stefán hákon hálfdán
+sigrún kristín guðrún jóhanna ásta ólöf ósk sólveig bryndís vigdís ásdís þórdís hjördís ásgeir ásmundur áslaug íris ívar ísak
+ísleifur ómar óttar úlfar ýmir ásgrímur pálmi ráðhildur rósa sóley hrönn björk björg björgvin björgólfur höskuldur jökull örn
+örvar ösp snædís sædís ævar ægir dagný guðný signý árný sólrún hólmfríður jónína kolbrún margrét elísabet steinþór"""
+            .split())
+
+
+def plain(text: str) -> str:
+    """Lower case without accents, the way names are typed abroad: 'Þórður Bragason' -> 'thordur bragason'."""
+    import unicodedata
+    low = text.lower().replace("þ", "th").replace("ð", "d").replace("æ", "ae").replace("ø", "o")
+    return "".join(c for c in unicodedata.normalize("NFKD", low) if not unicodedata.combining(c))
+
+
+def icelandic_patronymic(word: str) -> bool:
+    """Is this word, wherever it stands in a name, an Icelandic patronymic? 'Bragason' and 'Bragasson' are,
+    'Jackson' and 'Thomason' aren't."""
+    stem = patronym(word)
+    if not stem:
+        return False
+    if word.lower().endswith("ttir"):
+        return True
+    p = plain(stem)
+    return p in PARENTS or (p.endswith("as") and p[:-1] in PARENTS)
+
+
+def middle_patronymic(name: str) -> str | None:
+    """'Bragason' of 'Jakob Bragason Nowak': an Icelander with a family name carries the patronymic before it."""
+    return next((p for p in name.split()[1:-1] if icelandic_patronymic(p)), None)
+
+
+def respelled(name: str) -> str:
+    """A patronymic with one s too many, put right: 'Bragasson' -> 'Bragason' (Bragi's genitive is Braga)."""
+    def one(w):
+        s = patronym(w)
+        return w[:-4] + w[-3:] if s and w.lower().endswith("asson") and plain(s)[:-1] in PARENTS \
+            and plain(s) not in PARENTS else w
+    return " ".join(one(w) for w in name.split())
+
+
+def listed_forms(name: str) -> list[tuple[str, str]]:
+    """(form, what it leaves out) for each way a register may list somebody, the fullest first. Somebody with a
+    patronymic and a family name is often listed under only one of them."""
+    parts, right = name.split(), respelled(name)
+    out = [(name, "")]
+    if right != name:
+        out.append((right, ""))
+    mid = middle_patronymic(right)
+    if mid:
+        out.append((f"{parts[0]} {mid}", f"without the family name {parts[-1]}"))
+        out.append((f"{parts[0]} {parts[-1]}", f"without the patronymic {mid}"))
+    return list(dict.fromkeys(out))
+
+
 def icelandic(name: str, country: str | None = None) -> bool:
     from panoptes.sources.synthesis import _name_origin
     return country == "IS" or (not country and (_name_origin(name) or ("", 0))[0] == "IS")
@@ -89,14 +156,21 @@ def shortened(name: str) -> list[str]:
 def written_forms(name: str, country: str | None = None) -> list[tuple[str, str]]:
     """(label, form) for each other way the name is written, the most telling first."""
     out = [("Web mention (declined)", x) for x in (declined(name) if icelandic(name, country) else [])]
+    if respelled(name) != name:
+        out.insert(0, ("Web mention (patronymic as usually spelled)", respelled(name)))
+    if mid := middle_patronymic(respelled(name)):
+        out += [("Web mention (without the family name)", f"{name.split()[0]} {mid}"),
+                ("Web mention (without the patronymic)", f"{name.split()[0]} {name.split()[-1]}")]
     out += [("Web mention (middle name as initial)", x) for x in shortened(name)[:1]]
     return out
 
 
-def named_in(text: str, name: str, country: str | None = None) -> bool:
-    """Is the person named in the text, in any of those forms?"""
+def named_in(text: str, name: str, country: str | None = None) -> str | None:
+    """How the person is named in the text: "full", "partial" (with only one of two last names, which a namesake may
+    share) or None."""
     flat = " ".join(re.sub(r"[^\w.' -]+", " ", text.lower()).split())
-    return any(re.search(rf"(?<!\w){re.escape(f.lower())}(?!\w)", flat) for _, f in written_forms(name, country))
+    found = [label for label, f in written_forms(name, country) if re.search(rf"(?<!\w){re.escape(f.lower())}(?!\w)", flat)]
+    return None if not found else "partial" if all("(without" in x for x in found) else "full"
 
 
 def _genitives(first: str) -> set[str]:
@@ -114,10 +188,24 @@ def _genitives(first: str) -> set[str]:
 def patronym(surname: str) -> str | None:
     """'Haraldsson' -> 'haralds', 'Jakobsdóttir' -> 'jakobs': the parent's name as the patronymic carries it."""
     low = surname.lower()
-    for end in ("dóttir", "son", "bur"):
+    for end in ("dóttir", "dottir", "son", "bur"):
         if low.endswith(end) and len(low) > len(end) + 2:
             return low[:-len(end)]
     return None
+
+
+def other_middle(name: str, shown: str) -> bool:
+    """Do both give a middle name, and not the same one? Then 'Jane Ann Testman' isn't 'Jane Ruth Testman'. One that is
+    missing, extra or an initial says nothing against it."""
+    from panoptes.identity import middle_swapped
+    a, b = (plain(respelled(x)).replace(".", "").split()[1:-1] for x in (name, shown))
+    return bool(a and b) and middle_swapped(a, b)
+
+
+def names_parent(patronymic: str, other: str) -> bool:
+    """Does 'Bragason' name somebody called 'Bragi ...'?"""
+    stem = patronym(patronymic)
+    return bool(stem) and plain(stem) in {plain(x) for x in _genitives(other.split()[0])}
 
 
 def kinship(subject: str, other: str) -> str | None:
@@ -128,13 +216,23 @@ def kinship(subject: str, other: str) -> str | None:
     s, o = subject.split(), other.split()
     if len(s) < 2 or len(o) < 2 or [w.lower() for w in s] == [w.lower() for w in o]:
         return None
-    sp, op = patronym(s[-1]), patronym(o[-1])
+    def parent(parts):
+        mid = middle_patronymic(" ".join(parts))
+        return patronym(respelled(mid or parts[-1])), bool(mid)
+    (sp, s_mid), (op, o_mid) = parent(s), parent(o)
+    family = s[-1].lower() == o[-1].lower() and not patronym(s[-1])
+    if family and sp and plain(sp) in {plain(x) for x in _genitives(o[0])}:
+        return "very likely a parent (the patronymic names them and they share the family name)"
+    if family and op and plain(op) in {plain(x) for x in _genitives(s[0])}:
+        return "very likely a child (the patronymic names the subject and they share the family name)"
+    if family and sp and op and plain(sp) == plain(op):
+        return "very likely a sibling (same parent's name and family name)"
     if sp and sp in _genitives(o[0]):
         return "possibly a parent (the patronymic names them)"
     if op and op in _genitives(s[0]):
         return "possibly a child (their patronymic names the subject)"
     if sp and op and sp == op:
         return "possibly a sibling (same parent's name)"
-    if not sp and s[-1].lower() == o[-1].lower():
+    if family:
         return "possibly a relative (same surname)"
     return None

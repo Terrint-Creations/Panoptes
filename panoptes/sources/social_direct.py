@@ -49,7 +49,7 @@ def fold(s: str) -> str:
 def same_person_name(shown: str, name: str) -> bool:
     """'Jane Q. Doe' matches 'Jane Doe'; 'Doe Jane' matches too. Every token of the shorter must be in the longer
     and first + last must both be present."""
-    a, b = fold(shown).split(), fold(name).split()
+    a, b = (re.sub(r"asson\b", "ason", fold(x)).split() for x in (shown, name))
     if len(a) < 2 or len(b) < 2:
         return False
     short, long_ = (a, b) if len(a) <= len(b) else (b, a)

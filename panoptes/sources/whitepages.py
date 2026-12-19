@@ -147,13 +147,32 @@ class WhitePagesSource(Source):
         b = await browser.get(ctx)
         if b is None:
             return
-        from panoptes.sources.social_direct import same_person_name
-        from panoptes.sources.social_login import LINKS_JS
-        q = entity.value if entity.kind == "name" else local_number(entity.value, cc)
+        if entity.kind == "name":
+            from panoptes.names import listed_forms
+            forms = listed_forms(entity.value)
+        else:
+            forms = [(local_number(entity.value, cc), "")]
         for site, template, *reverse in dirs:
             chrome = await self._chrome(ctx, b, template)
             if entity.kind == "phone" and reverse:
                 template = reverse[0]
+            listed = False
+            for form, missing in forms:
+                if missing and listed:
+                    break                   # found under the whole name: a shorter form would only add namesakes
+                async for f in self._look(ctx, b, entity, site, template, form, missing, cc, chrome):
+                    listed = True
+                    yield f
+            if entity.kind == "name":
+                for f in await self._same_family(ctx, b, entity, site, template, chrome, cc):
+                    yield f
+
+    async def _look(self, ctx: Context, b, entity: Entity, site: str, template: str, q: str, missing: str, cc: str | None,
+                    chrome: set[str]):
+        """What the directory lists under one way of writing the name (or under a number)."""
+        from panoptes.sources.social_direct import same_person_name
+        from panoptes.sources.social_login import LINKS_JS
+        for _ in (1,):
             got = await b.run(template.format(q=quote(q)), LINKS_JS, settle=2.5, timeout=30)
             if not got:
                 continue
@@ -169,10 +188,10 @@ class WhitePagesSource(Source):
                 href = link["href"].split("#")[0].rstrip("/")
                 if (urlparse(link["href"]).hostname or "") != host or href == got[0].split("#")[0].rstrip("/"):
                     continue                # another site, or a link back to the results page itself
-                if entity.kind == "name" and business_listing(shown, entity.value):
+                if entity.kind == "name" and business_listing(shown, q):
                     continue                # a business listing that mentions the name, not a person's entry
-                if entity.kind == "name" and (not same_person_name(shown, entity.value)
-                                              or self._other_fuller_name(ctx, shown, entity.value)):
+                if entity.kind == "name" and (not same_person_name(shown, q)
+                                              or self._other_fuller_name(ctx, shown, q)):
                     continue
                 if entity.kind == "phone" and not (len(shown.split()) >= 2 and shown[:1].isupper()):
                     continue
@@ -185,11 +204,107 @@ class WhitePagesSource(Source):
                     continue
                 found = self._findings(entity, site, url, shown, page[1], crowd, cc, chrome, texts.get(url, ""))
                 for f in found:
+                    if missing:
+                        f.confidence = round(f.confidence * 0.6, 3)
+                        f.title += f", {missing}"
+                        f.data["note"] = f"listed as {shown}, {missing} - may be a namesake"
                     yield f
                 address = next((f.value for f in found if f.category == "location"), None)
-                if entity.kind == "name" and address and crowd <= 2:
+                if entity.kind == "name" and address and crowd <= 2 and not missing:
                     for f in await self._household(ctx, b, entity, site, template, address, shown, url, chrome):
                         yield f
+
+    async def _same_family(self, ctx: Context, b, entity: Entity, site: str, template: str, chrome: set[str],
+                           cc: str | None) -> list[Finding]:
+        """Where family names are rare (Iceland), everyone the directory lists under the same one is likely family. A
+        parent the patronymic names is opened too: their address and phone are where the subject may live or be reached."""
+        from panoptes.names import kinship, patronym, plain
+        from panoptes.sources.social_login import LINKS_JS
+        parts = entity.value.split()
+        if cc != "IS" or len(parts) < 2 or patronym(parts[-1]) or len(parts[-1]) < 4:
+            return []
+        done = ctx.shared.setdefault("family-asked", set())
+        if (site, plain(parts[-1])) in done:
+            return []
+        done.add((site, plain(parts[-1])))
+        got = await b.run(template.format(q=quote(parts[-1])), LINKS_JS, settle=2.5, timeout=30)
+        try:
+            links = json.loads(got[1]) if got and isinstance(got[1], str) else []
+        except ValueError:
+            links = []
+        people: dict[str, tuple[str, str]] = {}
+        for link in links:
+            lines = [x.strip() for x in link["text"].split("\n") if x.strip()]
+            if not lines or (urlparse(link["href"]).hostname or "") != (urlparse(got[0]).hostname or ""):
+                continue
+            words = plain(lines[0]).split()
+            if len(words) >= 2 and words[-1] == plain(parts[-1]) and words != plain(entity.value).split() \
+                    and not business_listing(lines[0], lines[0]):
+                where = next((x for x in lines[1:] if POSTCODE_LINE.search(x)), "")
+                people.setdefault(lines[0], (link["href"].split("#")[0], where))
+        out, crowd = [], len(people)
+        for name, (url, where) in list(people.items())[:40]:
+            kin = kinship(entity.value, name)
+            near = bool(kin) and kin.startswith("very likely")
+            extra: dict = {"address": where} if where else {}
+            if near:
+                page = await b.run(url, TEXT_JS, settle=2.0, timeout=25)
+                if page and isinstance(page[1], str):
+                    info = parse_entry(page[1], name, chrome, where)
+                    extra = {"address": info["address"] or where, "phones": [international(p, cc) for p in info["phones"]],
+                             "emails": info["emails"]}
+            conf = 0.7 if near else 0.5 if crowd <= 8 else 0.35
+            told = " · ".join(str(x) for x in (name, extra.get("address"), *(extra.get("phones") or [])) if x)
+            out.append(Finding(category="relationship", title=f"Same family name ({site}), {kin or 'possibly a relative'}",
+                               value=told, url=url, source=self.name, target=entity, confidence=conf,
+                               data={"listed_name": name, "people_with_this_family_name": crowd,
+                                     **{k: v for k, v in extra.items() if v}, **({"kinship": kin} if kin else {})}))
+        out += await self._parents_home(ctx, b, entity, site, template, people, cc)
+        return out
+
+    async def _parents_home(self, ctx: Context, b, entity: Entity, site: str, template: str,
+                            family: dict[str, tuple[str, str]], cc: str | None) -> list[Finding]:
+        """Two separate clues that meet: the patronymic says what a parent is called, the family name says who the other
+        one's relatives are. Somebody with that first name at a relative's address is probably the parent, and the
+        address the home the subject grew up in."""
+        from panoptes.names import middle_patronymic, names_parent, respelled
+        mid = middle_patronymic(respelled(entity.value))
+        if not mid:
+            return []
+        out = []
+        for address in list(dict.fromkeys(a for _, a in family.values() if a))[:8]:
+            for name, href, lines in await self._at_address(ctx, b, template, address):
+                if not names_parent(mid, name):
+                    continue
+                relatives = [n for n, (_, a) in family.items() if a == address]
+                base = dict(url=href, source=self.name, target=entity)
+                why = f"{mid} names the parent; {', '.join(relatives)} is listed at the same address"
+                out += [Finding(category="relationship", title=f"Likely parent ({site}), named by the patronymic and living "
+                                f"with {relatives[0]}", value=f"{name} · {address}", confidence=0.75,
+                                data={"listed_name": name, "address": address, "how": why, "kinship": "likely a parent"}, **base),
+                        Finding(category="location", title=f"Likely family home ({site})", value=address, confidence=0.6,
+                                data={"how": why, "listed_name": name}, **base)]
+        return out
+
+    async def _at_address(self, ctx: Context, b, template: str, address: str) -> list[tuple[str, str, list[str]]]:
+        """(name, link, lines) of everybody a directory lists in one street and number."""
+        from panoptes.sources.social_login import LINKS_JS
+        street = address.split(",")[0].strip()
+        cache = ctx.shared.setdefault("at-address", {})
+        if (template, address) not in cache:
+            got = await b.run(template.format(q=quote(street)), LINKS_JS, settle=2.5, timeout=30)
+            try:
+                links = json.loads(got[1]) if got and isinstance(got[1], str) else []
+            except ValueError:
+                links = []
+            out = []
+            for link in links:
+                lines = [x.strip() for x in link["text"].split("\n") if x.strip()]
+                if lines and len(lines[0].split()) >= 2 and not business_listing(lines[0], lines[0]) and any(
+                        street.lower() == x.split(",")[0].strip().lower() for x in lines[1:]):
+                    out.append((lines[0], link["href"].split("#")[0], lines))
+            cache[(template, address)] = out
+        return cache[(template, address)]
 
     @staticmethod
     def _other_fuller_name(ctx: Context, shown: str, searched: str) -> bool:

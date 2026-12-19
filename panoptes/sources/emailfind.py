@@ -19,6 +19,7 @@ import re
 import httpx
 
 from panoptes.models import Entity, Finding
+from panoptes.names import plain
 from panoptes.sources.base import API_HEADERS, Context, Source, findings_for
 from panoptes.models import translit
 
@@ -71,6 +72,8 @@ class EmailDiscoverySource(Source):
                     continue  # real-name guesses only at the biggest providers and the person's own domains
                 cands.append((f"{loc}@{d}", how, d))
         cands = cands[:40]
+        asked = ctx.shared.setdefault("real-name-addresses", set())      # the same guess for every handle is one guess
+        cands = [c for c in cands if c[1] != "real name" or not (c[0] in asked or asked.add(c[0]))]
         from panoptes.knowledge import ambiguous_handles
         u = entity.value.lower()
         ambiguous = ambiguous_handles(ctx.report) if ctx.report else set()
@@ -107,6 +110,9 @@ class EmailDiscoverySource(Source):
                 conf = 0.95
             else:
                 base = {"username": 0.55, "username without separators": 0.5, "real name": 0.45}.get(how, 0.45)
+                first = plain(name or "").split()[:1]
+                if how == "real name" and first and first[0] not in email:
+                    base -= 0.2    # 'jtestman@gmail.com' exists, and belongs to any of a hundred J. Testmans
                 if how.startswith("username") and distinctive:
                     base += 0.15   # a rare handle at a big provider is very likely the same person
                 if domain not in PROVIDERS:

@@ -13,6 +13,7 @@ import httpx
 from panoptes.config import CACHE_DIR
 from panoptes.http import ssl_context
 from panoptes.models import Entity, Finding
+from panoptes.names import plain
 from panoptes.sources.base import USER_AGENT, Context, Source, installed
 
 FREE_PROVIDERS = {
@@ -80,7 +81,7 @@ class EmailBasicsSource(Source):
                           value="Domain is a known throwaway email service", confidence=0.95, **base)
 
         handle = re.sub(r"\+.*$", "", local)
-        for f in identity_from_address(handle, domain, base):
+        for f in identity_from_address(handle, domain, base, ctx.knowledge.trusted_values("name") if ctx.knowledge else []):
             yield f
         if domain not in FREE_PROVIDERS and _owner_label(handle, domain):
             return          # on a personal domain the mailbox name ("jane") isn't a handle - the domain is
@@ -102,7 +103,7 @@ def _owner_label(local: str, domain: str) -> str | None:
     return None
 
 
-def identity_from_address(local: str, domain: str, base: dict) -> list[Finding]:
+def identity_from_address(local: str, domain: str, base: dict, known: list[str] = ()) -> list[Finding]:
     """What an address says about its owner by its shape, generically:
     jane.doe@... -> name 'Jane Doe'; jane@janedoe.com -> name 'Jane Doe' and handle 'janedoe' (a personal domain:
     the mailbox is the first name, the rest of the domain the surname)."""
@@ -110,8 +111,12 @@ def identity_from_address(local: str, domain: str, base: dict) -> list[Finding]:
     parts = [p for p in re.split(r"[._\-]", local.lower()) if p]
     if len(parts) == 2 and all(p.isalpha() and len(p) >= 2 for p in parts) and local.lower() not in GENERIC_LOCALPARTS:
         name = " ".join(p.capitalize() for p in parts)
-        out.append(Finding(category="lead", title="Name from the address (first.last)", value=name, confidence=0.75,
-                           pivots=[Entity("name", name)], **base))
+        # 'jane.testm@...' of the Jane Testman being searched is her name cut short, not another person's
+        fits = next((k for k in known if (w := plain(k).split()) and w[0] == parts[0]
+                     and any(x.startswith(parts[1]) or parts[1].startswith(x) for x in w[1:] if len(x) > 2)), None)
+        out.append(Finding(category="lead", title="The address is made of the name" if fits else "Name from the address (first.last)",
+                           value=f"{local} ({fits})" if fits else name, confidence=0.75,
+                           pivots=[] if fits else [Entity("name", name)], **base))
     label = _owner_label(local, domain)
     if label:
         first = parts[0] if parts else local.lower()

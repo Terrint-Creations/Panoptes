@@ -20,13 +20,20 @@ from panoptes.sources.exposure import strip_legal
 
 def _fold(s: str) -> str:
     s = unicodedata.normalize("NFKD", translit((s or "").lower()))
-    return " ".join(re.sub(r"[^a-z0-9 ]", " ", "".join(c for c in s if not unicodedata.combining(c))).split())
+    s = " ".join(re.sub(r"[^a-z0-9 ]", " ", "".join(c for c in s if not unicodedata.combining(c))).split())
+    return re.sub(r"asson\b", "ason", s)           # 'Bragasson' and 'Bragason' are one name, differently spelled
 
 
 def same_person(a: str, b: str) -> bool:
     """First and last name agree in full ('Anna B. Smith' is 'Anna Smith'; 'A Smith' isn't)."""
     x, y = _fold(a).split(), _fold(b).split()
     return len(x) >= 2 and len(y) >= 2 and x[0] == y[0] and x[-1] == y[-1] and len(x[0]) > 1
+
+
+def same_one(shown: str, name: str) -> bool:
+    """`same_person`, and no middle name swapped for another."""
+    from panoptes.names import other_middle
+    return same_person(shown, name) and not other_middle(name, shown)
 
 
 class _Named(Source):

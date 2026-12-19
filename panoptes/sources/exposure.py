@@ -127,7 +127,7 @@ def claimed_size(text: str) -> str | None:
 class RansomwareSource(Source):
     name = "ransomware"
     kinds = ("domain", "company")
-    description = ("Ransomware.live: whether a ransomware group claims to have stolen this organisation's data, which "
+    description = ("Ransomware.live and RansomLook: whether a ransomware group claims to have stolen this organisation's data, which "
                    "group, when, and what it says it took")
 
     async def search(self, entity: Entity, ctx: Context):
@@ -140,6 +140,13 @@ class RansomwareSource(Source):
             victims = r.json() if r.status_code == 200 else []
         except (httpx.HTTPError, ValueError):
             return
+        try:                  # a second watcher of the same leak sites: each misses some the other has
+            r = await ctx.get("https://www.ransomlook.io/api/search", params={"q": term}, headers=API_HEADERS, timeout=30)
+            victims = (victims if isinstance(victims, list) else []) + [
+                {"victim": p.get("post_title"), "discovered": p.get("discovered"), "group": p.get("group_name"),
+                 "description": p.get("description")} for p in ((r.json() if r.status_code == 200 else {}).get("posts") or [])]
+        except (httpx.HTTPError, ValueError, AttributeError):
+            pass
         seen = set()
         for v in victims if isinstance(victims, list) else []:
             site, name = base_domain(v.get("domain")), v.get("victim") or ""

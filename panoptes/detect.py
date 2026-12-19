@@ -201,8 +201,9 @@ def clean_flight(v: str) -> str:
 
 
 # 'plate: AB 12 345' says outright what it is
-SAID = re.compile(r"^\s*(plate|car|licen[cs]e plate|number plate|vin|aircraft|plane|tail|flight)\s*:\s*(\S.*)$", re.I)
-SAID_KIND = {"vin": "vin", "aircraft": "aircraft", "plane": "aircraft", "tail": "aircraft", "flight": "flight"}
+SAID = re.compile(r"^\s*(plate|car|licen[cs]e plate|number plate|vin|aircraft|plane|tail|flight|ship|boat|yacht|vessel)\s*:\s*(\S.*)$", re.I)
+SAID_KIND = {"vin": "vin", "aircraft": "aircraft", "plane": "aircraft", "tail": "aircraft", "flight": "flight",
+             **dict.fromkeys(("ship", "boat", "yacht", "vessel"), "ship")}
 
 CLEAN = {"plate": clean_plate, "aircraft": lambda v: v.upper().replace(" ", ""), "flight": clean_flight, "cve": str.upper, "vin": str.upper, "hash": str.lower,
          "asn": lambda v: "AS" + re.sub(r"\D", "", v)}

@@ -371,8 +371,9 @@ def licence(src: _Registers, e: Entity, d: dict, what: str, conf: float = 0.9, n
 class OwnedVehiclesSource(_Registers):
     name = "owned-vehicles"
     kinds = ("name", "company")
-    description = ("Aircraft and vehicles in the name of a person or company: Iceland's aircraft register (owners with address, "
-                   "co-owners) and New York's taxi and for-hire licences")
+    description = ("Aircraft and vehicles in the name of a person or company: the aircraft registers of Iceland, Canada, "
+                   "Australia and Sweden (owners with address), lorries and haulage businesses in the US carrier census "
+                   "(address, phone, email, size of fleet), and taxi and for-hire licences and drivers (New York, Chicago)")
 
     async def search(self, entity: Entity, ctx: Context):
         if len(entity.value) < 4 or (entity.kind == "name" and len(entity.value.split()) < 2):
@@ -382,12 +383,19 @@ class OwnedVehiclesSource(_Registers):
             jobs["Iceland's aircraft register"] = self._aircraft(entity, ctx)
         if not elsewhere(ctx, "US"):
             jobs["New York taxi licences"] = self._taxis(entity, ctx)
+            jobs["US carrier census"] = self._carriers(entity, ctx)
+            if entity.kind == "name":
+                jobs["licensed drivers"] = self._drivers(entity, ctx)
+        from panoptes.bulk import FILES
+        for cc, (label, *_) in FILES.items():
+            if not elsewhere(ctx, cc):
+                jobs[label] = self._register(entity, ctx, cc)
         async for f in self._all(jobs, entity, ctx):
             yield f
 
     async def _aircraft(self, e, ctx):
         from panoptes.sources.flights import icelandic
-        from panoptes.sources.works import same_person
+        from panoptes.sources.works import same_one
         person = e.kind == "name"
         # the register matches the text as it stands, so a left-out middle name is only found through the last name
         asked = [e.value] + ([e.value.split()[-1]] if person else [])
@@ -396,7 +404,7 @@ class OwnedVehiclesSource(_Registers):
             for a in await icelandic(ctx, term):
                 reg = a.get("identifiers")
                 people = [o for o in [*(a.get("owners") or []), a.get("operator") or {}] if o.get("name")]
-                owner = next((o for o in people if (same_person(o["name"], e.value) if person
+                owner = next((o for o in people if (same_one(o["name"], e.value) if person
                                                     else o["name"].lower().startswith(e.value.lower()))), None)
                 if not owner or reg in seen:
                     continue
@@ -413,7 +421,7 @@ class OwnedVehiclesSource(_Registers):
         return out
 
     async def _taxis(self, e, ctx):
-        from panoptes.sources.works import same_person
+        from panoptes.sources.works import same_one
         person = e.kind == "name"
         words = [re.sub(r"[^A-Z\-]", "", w) for w in e.value.upper().split()]
         like = f"{words[-1]},%{words[0]}%" if person else re.sub(r"[^A-Z0-9 .&\-]", "", e.value.upper()) + "%"
@@ -421,6 +429,81 @@ class OwnedVehiclesSource(_Registers):
         for table, what in (("8wbx-tsch", "for-hire vehicle"), ("rhe8-mgbb", "yellow cab")):
             for d in await self._rows(ctx, f"{NYC}/{table}.json", **{"$where": f"upper(name) like '{like}'", "$limit": 100}):
                 kind, who = holder(d.get("name") or "")
-                if not person or (kind == "name" and same_person(who, e.value)):
+                if not person or (kind == "name" and same_one(who, e.value)):
                     out += licence(self, e, d, what, 0.4 if person else 0.7, named=True)
+        return out
+
+    async def _register(self, e, ctx, cc):
+        """A register published whole: every aircraft whose owner has this name."""
+        from panoptes.bulk import register
+        from panoptes.sources.works import _fold, same_one
+        person, out = e.kind == "name", []
+        want = _fold(e.value)
+        for a in await register(ctx, cc):
+            owner = a["owner"]
+            if not (same_one(owner, e.value) and not COMPANY_WORDS.search(owner) if person else _fold(owner).startswith(want)):
+                continue
+            place = {"CA": "Canada", "AU": "Australia", "SE": "Sweden"}[cc]
+            gone = a.get("ended")
+            out.append(self._v(e, f"Aircraft {'formerly ' if gone else ''}owned ({place})", " · ".join(str(x) for x in (
+                a["reg"], a.get("type"), a.get("built")) if x), None, 0.5 if person else 0.75, [Entity("aircraft", a["reg"])],
+                owner=owner, owner_address=a.get("address"), serial=a.get("serial"), role=a.get("role"), since=a.get("since"),
+                deregistered=gone, note="name match" if person else None))
+            if a.get("address") and person and not gone:
+                out.append(self._v(e, f"Address (aircraft register, {place})", a["address"], None, 0.4, cat="address", owner=owner,
+                                   note="name match"))
+        return out[:60]
+
+    async def _carriers(self, e, ctx):
+        """Everybody who runs a commercial vehicle in the US is in the census, the one-lorry owner-driver included."""
+        from panoptes.sources.works import same_one
+        person = e.kind == "name"
+        words = [re.sub(r"[^A-Z0-9&\-]", "", w) for w in e.value.upper().split()]
+        where = (" or ".join(f"{c} like '{words[0]} {m}{words[-1]}'" for c in ("legal_name", "company_officer_1", "company_officer_2")
+                             for m in ("", "% ")) if person else f"legal_name like '{' '.join(words)}%'")
+        out = []
+        for d in await self._rows(ctx, f"{DOT}/az4n-8mr2.json", **{"$where": where, "$limit": 40}):
+            names = [d.get(k) or "" for k in ("legal_name", "company_officer_1", "company_officer_2")]
+            if person and not any(same_one(n, e.value) for n in names):
+                continue
+            def count(k, one, many):
+                n = int(d.get(k) or 0)
+                return f"{n} {one if n == 1 else many}" if n else ""
+            addr = ", ".join(str(d[k]).title() if k != "phy_state" else d[k] for k in ("phy_street", "phy_city", "phy_state", "phy_zip") if d.get(k))
+            url = f"https://safer.fmcsa.dot.gov/query.asp?searchtype=ANY&query_type=queryCarrierSnapshot&query_param=USDOT&query_string={d.get('dot_number')}"
+            note = "name match" if person else None
+            conf = 0.45 if person else 0.7
+            biz = d.get("dba_name") or d.get("legal_name") or ""
+            out.append(self._v(e, "Commercial vehicles (US carrier census)", " · ".join(x for x in (
+                biz.title(), count("truck_units", "truck", "trucks"), count("bus_units", "bus", "buses"),
+                count("total_drivers", "driver", "drivers"), addr, "inactive" if d.get("status_code") == "I" else "") if x), url, conf,
+                [Entity("company", biz.title())] if COMPANY_WORDS.search(biz) else [], usdot_number=d.get("dot_number"), officers=[n.title() for n in names[1:] if n],
+                since=iso(d.get("add_date")), updated=iso(d.get("mcs150_date")), note=note))
+            if addr:
+                out.append(self._v(e, "Address (US carrier census)", addr, url, conf - 0.05, cat="address", note=note, owner=names[0].title()))
+            for k in ("phone", "cell_phone"):
+                n = re.sub(r"\D", "", str(d.get(k) or ""))
+                if len(n) == 10:
+                    ph = f"+1 {n[:3]}-{n[3:6]}-{n[6:]}"
+                    out.append(self._v(e, "Phone (US carrier census)", ph, url, conf - 0.05, [Entity("phone", ph)], cat="phone", note=note, owner=names[0].title()))
+            if "@" in str(d.get("email_address")):
+                mail = d["email_address"].lower()
+                out.append(self._v(e, "Email (US carrier census)", mail, url, conf - 0.05, [Entity("email", mail)], cat="email", note=note, owner=names[0].title()))
+        return out
+
+    async def _drivers(self, e, ctx):
+        from panoptes.sources.works import same_one
+        words = [re.sub(r"[^A-Z\-]", "", w) for w in e.value.upper().split()]
+        out = []
+        for d in await self._rows(ctx, f"{NYC}/xjfq-wh2d.json", **{"$where": f"upper(name) like '{words[-1]},{words[0]}%'", "$limit": 20}):
+            who = holder(d.get("name") or "")[1]
+            if same_one(who, e.value):
+                out.append(self._v(e, "Licensed driver (New York taxis and cars for hire)", f"{who} · licence {d.get('license_number')}",
+                                   "https://data.cityofnewyork.us/d/xjfq-wh2d", 0.4, cat="record", expires=iso(d.get("expiration_date")), note="name match"))
+        for d in await self._rows(ctx, "https://data.cityofchicago.org/resource/97wa-y6ff.json",
+                                  **{"$where": f"upper(name) like '{words[-1]}, {words[0]}%'", "$limit": 20}):
+            who = holder(d.get("name") or "")[1]
+            if same_one(who, e.value):
+                out.append(self._v(e, "Licensed driver (Chicago)", f"{who} · {(d.get('driver_type') or '').lower()} · {(d.get('city') or '').title()}, {d.get('state') or ''}",
+                                   "https://data.cityofchicago.org/d/97wa-y6ff", 0.4, cat="record", status=(d.get("status") or "").lower(), note="name match"))
         return out

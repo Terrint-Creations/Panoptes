@@ -4,9 +4,11 @@ from __future__ import annotations
 from panoptes.sources.archives import ArchivedAccountsSource, RedditHistorySource
 from panoptes.sources.flights import AircraftSource, FlightSource
 from panoptes.sources.vehicles import OwnedVehiclesSource, VehicleRegisterSource
+from panoptes.sources.boats import OwnedBoatsSource, ShipRegisterSource
+from panoptes.sources.homes import HomesSource
 from panoptes.sources.accounts import AccountsSource, WalledAccountsSource
 from panoptes.sources.base import Context, SearchOptions, Source
-from panoptes.sources.breaches import (CombSource, HIBPSource, InfostealerSource, LeakCheckSource, XposedOrNotSource)
+from panoptes.sources.breaches import (BreachDirectorySource, CombNameSource, LeakLookupSource, CombSource, HIBPSource, InfostealerSource, LeakCheckSource, XposedOrNotSource)
 from panoptes.sources.company import (CompaniesHouseSource, EDGARSource, GLEIFSource, LittleSisSource,
                                       OpenCorporatesSource, OpenSanctionsSource)
 from panoptes.sources.community import CommunityProfilesSource
@@ -68,7 +70,7 @@ from panoptes.sources.websearch import CorrelatedSearchSource, NewsSource, Publi
 SOURCES: list[Source] = [
     # username
     AccountsSource(), WalledAccountsSource(), FediverseSource(), GitHubProfileSource(), PlatformProfilesSource(), XSource(), InstagramSource(), TikTokSource(),
-    TelegramSource(), RedditSource(), RedditHistorySource(), ArchivedAccountsSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(),
+    TelegramSource(), RedditSource(), RedditHistorySource(), ArchivedAccountsSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(), LeakLookupSource(), BreachDirectorySource(), CombNameSource(),
     InfostealerSource(), ProfileMetadataSource(), LinkPagesSource(), SiteDiscoverySource(), AltAccountSource(),
     EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
     LinkedInSource(), SteamSource(), GamingSource(), SocialDiscoverySource(), FacebookSearchSource(),
@@ -98,6 +100,7 @@ SOURCES: list[Source] = [
     GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), AbuseReportsSource(), ReverseDNSSource(), ReverseIPSource(), VulnIntelSource(), ASNSource(),
     # cars, aircraft, flights
     VehicleRegisterSource(), AircraftSource(), FlightSource(), OwnedVehiclesSource(),
+    ShipRegisterSource(), OwnedBoatsSource(), HomesSource(),
     # geo / wifi
     LocationSource(), WigleSource(), MacVendorSource(),
     # dark web

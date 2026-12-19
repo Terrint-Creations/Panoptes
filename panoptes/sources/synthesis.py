@@ -40,6 +40,9 @@ def _name_origin(name: str) -> tuple[str, float] | None:
         return "IS", 0.75            # þ/ð and -dóttir patronymics: practically only Icelandic
     if last.endswith("son") and re.search(r"[áéíóúýæö]", full):
         return "IS", 0.75            # "Árnason", "Bjartmár Ásgeirsson": a -son patronymic with Icelandic letters
+    from panoptes.names import GIVEN, middle_patronymic
+    if middle_patronymic(name):
+        return "IS", 0.7             # "Jakob Bragason Nowak": the patronymic stands before a family name
     if last in SWEDISH_SURNAMES:
         return "SE", 0.5             # Andersson, Johansson... -sson is Swedish just as often
     if last.endswith("sson"):
@@ -49,6 +52,8 @@ def _name_origin(name: str) -> tuple[str, float] | None:
                            (r"(yan|ian)$", "AM", 0.3), (r"(ović|ovic|ević|evic)$", "RS", 0.25)):
         if re.search(pattern, last):
             return cc, w
+    if parts[0].lower() in GIVEN:
+        return "IS", 0.4             # "Ásgeir Nowak": the first name is spelled the Icelandic way
     return None
 
 
@@ -212,6 +217,8 @@ class LocationSynthesisSource(Source):
         cc, w = ranked[0]
         kinds = len({e.split(":")[0].split(" (")[0] for e in evidence[cc]})
         conf = min(0.95, 0.35 + 0.12 * len(evidence[cc]) + 0.25 * (w / total))
+        if w < 0.5:                     # one forum in some country says next to nothing, also when nothing contradicts it
+            conf = min(conf, 0.3 + w)
         ctx.shared["likely-country"] = cc
         out = [Finding(category="summary", title="Likely country", value=f"{names.get(cc, cc)} ({cc})",
                        source=self.name, target=primary, confidence=conf,
