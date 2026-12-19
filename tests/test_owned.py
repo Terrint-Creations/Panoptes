@@ -205,5 +205,6 @@ def test_the_brief_names_unconfirmed_leads():
     who = Entity("name", "Jane Testman")
     r = Report(targets=[who])
     r.entities[who.key()] = (who, 0, None)
-    r.add(Finding("address", "Address", "5 Test Street, Testville", "x", who, 0.4))
+    r.add(Finding("location", "Address", "5 Test Street, Testville", "x", who, 0.4))
+    assert build_profile(r, final=True).headline["place"] is None          # a lead, not the answer
     assert "5 Test Street, Testville [40%]" in brief_text(build_brief(build_profile(r, final=True)))

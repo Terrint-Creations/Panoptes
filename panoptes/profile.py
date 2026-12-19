@@ -618,11 +618,11 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
             sections.append(Section(key, title, items, len(items)))
 
     # Headline: the one-glance answer to "who is this?"
-    def top(sec_key: str, label: str | None = None) -> str | None:
+    def top(sec_key: str, label: str | None = None, sure: float = 0.0) -> str | None:
         s = next((s for s in sections if s.key == sec_key), None)
         if not s:
             return None
-        it = next((i for i in s.items if label is None or i.label == label), None)
+        it = next((i for i in s.items if (label is None or i.label == label) and i.confidence >= sure), None)
         return it.value if it else None
     accounts = sum(s.total for s in sections if s.key in ("social", "gaming", "dev", "accounts"))
     thing = _thing(report)
@@ -631,7 +631,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
     headline = {
         "name": thing or top("identity", "Name"),
         "thing": thing,
-        "place": top("places", "Place") or top("places", "Address"),
+        "place": top("places", "Place", 0.45) or top("places", "Address", 0.45),       # under the name: not a namesake's
         "time_zone": (top("places", "Time zone") or "").split(" - ")[0] or None,
         "accounts": accounts,
         "emails": sum(1 for s in sections if s.key == "contact" for i in s.items if i.label == "Email"),
