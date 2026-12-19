@@ -108,6 +108,7 @@
       <tr><td><code>CVE-2021-44228</code>, <code>AS13335</code></td><td>A known vulnerability, or a network</td></tr>
       <tr><td><code>AB12345</code>, <code>DK:AB12345</code></td><td>A number plate: the vehicle, its VIN, and where it was inspected or ticketed, from open registers (Iceland, Denmark, the Netherlands, Israel, New York; Norway and Britain with a free key)</td></tr>
       <tr><td><code>TF-FIR</code>, <code>N628TS</code></td><td>An aircraft: type, registered owner, where it is now and its latest flight</td></tr>
+      <tr><td><code>ship:Name</code>, <code>ship:IS:2881</code></td><td>A boat or ship: type, size, home region and every owner (Iceland and Norway)</td></tr>
       <tr><td><code>FI615</code>, <code>US Airways Flight 1549</code></td><td>A flight: airline, route, aircraft and position, and the people named as aboard when it has been written about</td></tr>
       <tr><td><code>1HGCM82633A004352</code></td><td>A vehicle (VIN): make, model, where it was built and recalls</td></tr>
       <tr><td>An MD5, SHA-1 or SHA-256 hash</td><td>A file hash: which known file it is, with a link to check it on VirusTotal</td></tr>
@@ -168,6 +169,7 @@
       <tr><td><code>spotify_client_id</code>, <code>spotify_client_secret</code></td><td>Spotify profile names and pictures</td></tr>
       <tr><td><code>opencorporates_api_token</code>, <code>companies_house_api_key</code></td><td>Company registries and officers</td></tr>
       <tr><td><code>courtlistener_token</code></td><td>US court records</td></tr>
+      <tr><td><code>leaklookup_api_key</code>, <code>breachdirectory_api_key</code></td><td>More breach lookups, phone numbers included (both free)</td></tr>
       <tr><td><code>dvla_api_key</code>, <code>vegvesen_api_key</code></td><td>British and Norwegian vehicles by number plate (both free)</td></tr>
       <tr><td><code>opensky_client_id</code>, <code>opensky_client_secret</code></td><td>An aircraft's flights over the last month (free)</td></tr>
       <tr><td><code>picarta_api_key</code>, <code>anthropic_api_key</code></td><td>AI estimates of where a photo was taken</td></tr>
@@ -198,6 +200,8 @@
 <span class="p">$ </span>panoptes update                       <span class="c"># refresh the site databases</span>
 <span class="p">$ </span>panoptes gui                          <span class="c"># open the desktop app</span>
 <span class="p">$ </span>panoptes cases list | show N | export N FILE | delete N
+<span class="p">$ </span>panoptes history [QUERY]              <span class="c"># earlier searches, united by what was searched for</span>
+<span class="p">$ </span>panoptes history A --linked-to B      <span class="c"># what ties two subjects together</span>
 <span class="p">$ </span>panoptes cases breaches N             <span class="c"># what leaked, where and when</span>
 <span class="p">$ </span>panoptes cases diff N M               <span class="c"># what changed between two cases</span>
 <span class="p">$ </span>panoptes cases recheck N              <span class="c"># search again, show only changes (exit code 3 if any)</span>
@@ -208,7 +212,7 @@
     <h3>Useful search options</h3>
     <table>
       <tr><th>Option</th><th>Effect</th></tr>
-      <tr><td><code>-t, --type</code></td><td>Force the type: username, email, phone, name, company, domain, ip, location, file, crypto, onion, bssid, hash, cve, asn, vin, plate, aircraft, flight, all</td></tr>
+      <tr><td><code>-t, --type</code></td><td>Force the type: username, email, phone, name, company, domain, ip, location, file, crypto, onion, bssid, hash, cve, asn, vin, plate, aircraft, flight, ship, all</td></tr>
       <tr><td><code>-d, --depth</code></td><td>How many hops of new leads to follow (0 to 4, default 1)</td></tr>
       <tr><td><code>-s, --scope</code></td><td>Username site list: quick, standard or full</td></tr>
       <tr><td><code>-f, --file</code></td><td>Read targets from a text file, one per line</td></tr>

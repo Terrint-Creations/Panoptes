@@ -112,6 +112,8 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **Community profiles** (original) | 20 more platforms and archives through their public APIs: Reddit archive, Wikimedia, OpenStreetMap, Stack Overflow, Hugging Face, Kick, PyPI (with package authors), Scratch, Hypothesis and others |
 | **Interest profiles** (original) | Kaggle, CodeChef, DMOJ, Manifold, Monkeytype, TETR.IO, Online-Go, Bandcamp, Mixcloud, Audius, ListenBrainz, Untappd, PeerTube and Fandom: name, town, employer, bio and linked handles |
 | **Software authors & call signs** (original) | Hex.pm, MetaCPAN, RubyGems, NuGet, AUR, Puppet Forge, Bitbucket, and US amateur radio licences |
+| **Boats, homes, owners** | From a name alone: boats and ships (Iceland's whole ship register by owner, Norwegian fishing vessels), aircraft (Iceland, Canada, Australia, Sweden), US lorry owners, home owners, licences and campaign donors, with addresses where the register gives them |
+| **History** | Every search of the same subject united in one entry, combinations as their own entries, and what links two subjects |
 | **Cars, aircraft, flights** | Number plates and VINs in open registers (Iceland, Denmark, Netherlands, Israel, New York; Norway and Britain with a free key), where a car was inspected or ticketed, aircraft owners, live positions and latest flights, flight routes, people named as aboard well-known flights |
 | **Hashes, CVEs, networks, vehicles** | Which known file a hash is, exploited vulnerabilities (KEV, EPSS), AS numbers, VIN decoding and recalls, MAC vendors |
 | **Facebook, LinkedIn, Instagram without login** (original) | Public profile pages read like a browser would: real name, Facebook user ID, LinkedIn city / job / employer / school / About, Instagram name and counts. Full names are tried as the usual vanity URLs and kept only on an exact name match |
@@ -199,6 +201,8 @@ panoptes search jdoe --profile feather          # barely noticeable (feather | l
 panoptes search jdoe --profile ultra            # as fast as possible
 panoptes cases profile 3                        # the merged profile of a saved case (--all, --json)
 panoptes cases list | show 3 | export 3 case.stix.json
+panoptes history                               # earlier searches, united by what was searched for
+panoptes history "Jane Doe" --linked-to "John Roe"   # what ties two subjects together
 panoptes cases breaches 3                       # what leaked, where and when
 panoptes cases diff 3 7                         # what is new, changed or gone between two cases
 panoptes cases recheck 3                        # search a case again, show only what changed (exit code 3 if anything)

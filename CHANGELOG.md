@@ -2,9 +2,32 @@
 
 ## 1.8.0 (in development)
 
-Number plates, aircraft and flights are new kinds of target, Reddit is found every time and says far more, and Fiverr
-sellers are found.
+Number plates, aircraft, flights, boats and ships are new kinds of target, and a name alone now leads to what someone owns
+and where they live. Reddit is found every time and says far more, Fiverr sellers are found, and earlier searches have a
+History menu.
 
+- **History.** A menu next to Help. Every search of the same person, phone or address is united in one entry, however it was
+  spelled, and opens as one report. A search with several targets is also an entry of its own, and each part of it still
+  counts toward its individual entry. Entries can be filtered, searched again and compared. Also `panoptes history`.
+- **What links them.** Select two entries in the History and Panoptes lists what ties the two together: an address, phone,
+  email, account or company they share, one named in the other's findings, or names that suggest kinship.
+- **Boats and ships.** Iceland's ship register names every owner but can only be asked about a ship. Panoptes reads it onto
+  your computer once (about two minutes) and can then find every boat from its owner's name. Also owners of Norwegian fishing
+  vessels, New York charter captains, and the yachts, aircraft and cars of notable people. `ship:Name` looks up a vessel.
+- **Aircraft and lorries by owner.** The aircraft registers of Canada, Australia and Sweden, with the owner's address, and the
+  US carrier census with address, phone and email for everyone who runs a commercial vehicle.
+- **Homes and licences.** In the US: owners of homes and land, professional licences, campaign donors and Connecticut's
+  marriages, most with an address. In Iceland: craft certificates, professional rights, homestays with their address, event
+  licences, forced sales and the courts' diary.
+- **Icelandic names with a family name.** Someone called `Jakob Bragason Nowak` is recognised as Icelandic, and is also looked
+  for under the two shorter forms such people use. Those hits are labelled, as they may be namesakes.
+- **Relatives and the family home.** Where a family name is rare, the directory's other people with that name are listed with
+  their addresses. If somebody at one of those addresses has the first name the patronymic points to, they are reported as a
+  likely parent and the address as a likely family home.
+- **More breach checks.** Phone numbers and IP addresses are checked, a second watcher of ransomware sites is read, and a name
+  alone finds leaked email addresses made of it. Leak-Lookup and BreachDirectory work with a free key. Passwords are never shown.
+- **Less noise.** A shortened name in an email address is no longer taken for another person, guessed addresses that merely
+  exist are marked as weak, and one forum is no longer enough to name a country.
 - **Number plates and VINs.** Type a plate (`AB12345`, or `DK:AB12345` with the country) and Panoptes asks every open
   register whose plates have that shape. Iceland, Denmark, the Netherlands and Israel give the make, model, colour and
   dates, and all but the Netherlands the VIN. Norway and Britain work with a free key (Settings). The registers don't
