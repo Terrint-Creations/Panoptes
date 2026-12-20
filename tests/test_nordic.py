@@ -24,6 +24,9 @@ class Known:
     def country_code(self):
         return self.cc
 
+    def countries(self, hints=True):
+        return [self.cc] if self.cc else []
+
 
 @pytest.fixture(autouse=True)
 def _fresh():

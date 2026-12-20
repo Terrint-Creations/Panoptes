@@ -107,10 +107,29 @@ def valid_vin(v: str) -> bool:
     return v[8] == ("X" if total == 10 else str(total))
 
 
+def is_street_address(value: str) -> bool:
+    """'Laugavegur 40', 'Bogstadveien 40, 0366 Oslo', '12 Main St, Springfield, IL 62701'. 'Anna 25, Oslo' isn't one: it needs
+    a word that means street, or a postcode with a town."""
+    v = value.strip()
+    if not re.search(r"\d", v) or not 6 <= len(v) <= 120 or v.count(",") > 4:
+        return False
+    from panoptes.identity import fold, split_building
+    from panoptes.knowledge import country_of
+    from panoptes.sources.directories import street_of
+    if not street_of(v):
+        return False
+    first, _, rest = v.partition(",")
+    if split_building(fold(first))[0] and len(first.split()) <= 6:
+        return True
+    return bool(re.match(r"\s*(\d{3} ?\d{2}|\d{3,5}) +[^\W\d_]{2,}|.*\b[A-Z]{2} \d{5}\b", rest)) and country_of(rest) is not None
+
+
 def detect_kind(value: str) -> str:
     v = value.strip().strip('"')
     if said := SAID.match(v):
         return SAID_KIND.get(said[1].lower(), "plate")
+    if is_street_address(v):
+        return "location"
     from panoptes.morsel import is_morsel
     if is_morsel(v) and not os.path.isfile(v):
         return "clues"
@@ -220,6 +239,8 @@ def parse_target(value: str, kind: str | None = None) -> Entity:
     said = SAID.match(value) if kind in (None, "auto") else None
     if said:
         return parse_target(said.group(2), SAID_KIND.get(said.group(1).lower(), "plate"))
+    if kind in (None, "auto") and is_street_address(value):
+        return Entity("location", " ".join(value.split()))
     if kind == "clues" or (kind in (None, "auto") and is_morsel(value)):
         return Entity("clues", " ".join(value.split()))       # a description: read as clues, not cleaned as an ID
     v = clean_input(value)
@@ -265,7 +286,7 @@ def normalize_domain(value: str) -> str:
 def parse_all(value: str) -> list[Entity]:
     """Target type 'all': every plausible reading of the input (a handle, a person's name, the detected type…)."""
     from panoptes.morsel import expand, is_morsel
-    if SAID.match(value):
+    if SAID.match(value) or is_street_address(value):
         return [parse_target(value)]
     if is_morsel(value):
         return expand([Entity("clues", " ".join(value.split()))])

@@ -6,6 +6,28 @@ Number plates, aircraft, flights, boats and ships are new kinds of target, and a
 and where they live. Reddit is found every time and says far more, Fiverr sellers are found, and earlier searches have a
 History menu.
 
+- **Directories that answer again, with far more in them.** The directories of Sweden, Norway, Denmark and Finland had changed
+  their pages and returned nothing. They are read in a new way, and Switzerland is added. A Swedish listing now also gives
+  the birth date, marital status and the people in the household. Namesakes are all listed, one line each, and a birth
+  date, phone or town that is already known picks the right one.
+- **A person's own car, from the name.** Sweden's vehicle register is public: every car, motorcycle and trailer someone owns,
+  with the plate, model, year, colour and when the newest was bought.
+- **Who is at an address.** Type an address to get the people listed there (Iceland, Sweden, Norway, Switzerland), the
+  companies registered there (Iceland, Norway, Britain, France, Czechia), what homes there were sold for (every sale in
+  Iceland since 2006, England and Wales since 1995) and the owner in American open data. In a search for a person, every
+  address found is turned around the same way, which brings up housemates, co-owners and companies run from home.
+- **Towns have countries.** "Based in Stockholm" or "201 Kópavogi" now tells Panoptes which country's registers to ask. A
+  person tied to two countries, such as an Icelander in Copenhagen, is looked up in both.
+- **Addresses without a prefix.** `Laugavegur 40, 101 Reykjavík` typed on its own is searched as an address.
+- **Faster searches.** The person you asked about gets the browser first, then relatives, then organisations, and computers
+  with memory to spare open twice as many pages at once. One long search went from 18 to 11 minutes.
+- **What belongs to whom.** A link to a Twitter or Facebook account no longer makes the whole platform the person's own
+  website. An employer's or school's address, phone and accounts are listed under Work with its name, not as the person's.
+- **Steam.** Profiles are no longer missed when Steam is busy: Panoptes asks again at the end.
+- **Unknown country.** When nothing says where a person lives, the Nordic and Swiss directories are all asked, as weaker leads.
+- **Icelandic street names.** Addresses in the dative, as directories write them (`Laugavegi 40`), are found in the land register.
+- **Directory checks.** `panoptes sources --check` tests each country's directory on its own.
+
 - **Icelandic parcels.** Search by address or land number. HMS supplies address points and registered and measured areas.
 - **Reykjavík buildings.** Join building districts and conservation records to the same land number.
 - **Reykjavík directories.** Find institutions, sports facilities, named buildings, parks, public art and heritage records.

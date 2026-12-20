@@ -55,7 +55,7 @@ def test_fuller_names_are_the_same_person():
     assert kb.name_conflict("Jane Doe S.") is None               # an initial
     assert kb.name_conflict("Jane Doe Photography") is None      # same first two names
     assert kb.name_conflict("John Smith") == "John Smith"        # someone else
-    assert country_of("Reykjavik, Iceland") == "IS" and country_of("Oslo") is None
+    assert country_of("Reykjavik, Iceland") == "IS" and country_of("Oslo") == "NO"
 
 
 def test_a_site_showing_the_subjects_email_is_tied_to_them():

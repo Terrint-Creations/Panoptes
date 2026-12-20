@@ -76,11 +76,11 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     for e, depth, _ in report.entities.values():
         if e.kind == "name" and depth == 0:
             vote(names, e.value, "user", True)
-    from panoptes.knowledge import ambiguous_handles, doubtful_entities, owned
+    from panoptes.knowledge import ambiguous_handles, doubtful_entities, employers, owned
     doubtful = doubtful_entities(report)
     # guessed handles nothing has tied to the subject don't vote on who the subject is
     from panoptes.profile import unconfirmed_guesses
-    excluded = doubtful | unconfirmed_guesses(report)
+    excluded = doubtful | unconfirmed_guesses(report) | employers(report)
     ambiguous = ambiguous_handles(report)
     for f in findings:
         if f.category in ("summary", "insight") or str(f.target) in excluded:
@@ -167,6 +167,8 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     for f in findings:
         if f.source in ("is-land", "address-registers") and f.category == "geo":
             continue  # A registry point verifies a place, not who lives there.
+        if f.category in ("summary", "insight"):
+            continue  # an earlier conclusion is not evidence for itself
         if str(f.target) in excluded or f.confidence < 0.55 or f.target.kind == "ip":
             continue  # an IP's RDAP addresses are the network operator's
         if re.search(r"abuse|noc|routing|dns|technical|billing|registrar|administrative", f.title, re.I):

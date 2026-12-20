@@ -45,8 +45,9 @@ STATE_REGISTRIES = {
 
 def _not_us(ctx: Context) -> bool:
     """US registries only make sense when the subject could be in the US."""
-    cc = (ctx.knowledge.country_code() if ctx.knowledge else None) or ctx.shared.get("likely-country")
-    if cc and cc != "US":
+    known = (ctx.knowledge.countries() if ctx.knowledge else []) or [ctx.shared.get("likely-country")]
+    cc = known[0]
+    if cc and "US" not in known:
         ctx.log(f"us-records: subject appears to be in {cc}, skipping US-only registries", "debug")
         return True
     return False

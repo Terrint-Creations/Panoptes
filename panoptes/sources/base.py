@@ -304,8 +304,8 @@ _NULL = _Null()
 def elsewhere(ctx: "Context", country: str) -> bool:
     """True when the subject is known to be in another country than a country-specific registry covers - a name
     match in the US federal spending records says little about someone in Iceland."""
-    cc = ctx.knowledge.country_code() if ctx.knowledge else None
-    return bool(cc) and cc.upper() != country.upper()
+    known = ctx.knowledge.countries(hints=False) if ctx.knowledge else []
+    return bool(known) and country.upper() not in known
 
 
 def account_number(ctx: "Context", entity: "Entity") -> bool:

@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 from panoptes.evidence import families, family, independent, page
 from panoptes.models import Entity, Finding, Report, combine_confidence
@@ -113,20 +114,20 @@ class Knowledge:
         return names[0] if names else None
 
     def country_code(self) -> str | None:
-        """Best early guess of the subject's country: trusted phone > name origin (e.g. Icelandic patronymic)."""
-        cc = self.phone_country()
-        if cc:
-            return cc
-        for place in self.trusted_values("location"):          # "based in Iceland", "Oslo, Norway"
-            cc = country_of(place)
-            if cc:
-                return cc
+        """Best early guess of the subject's country: a trusted phone, a country named in a place, a name that is clearly from
+        one country (an Icelandic patronymic), a town, and last a name that only hints at one."""
+        return next(iter(self.countries()), None)
+
+    def countries(self, hints: bool = True) -> list[str]:
+        """Every country something trusted ties the subject to, the surest first. Somebody called Jónsdóttir who lives in
+        Copenhagen is in Iceland's registers and in Denmark's. `hints`: also one the name only hints at (a Hansen is as
+        likely Norwegian as Danish, or American)."""
         from panoptes.sources.synthesis import _name_origin
-        for n in self.trusted_values("name"):
-            o = _name_origin(n)
-            if o:
-                return o[0]
-        return None
+        places = self.trusted_values("location")
+        origins = [o for n in self.trusted_values("name") if (o := _name_origin(n))]
+        found = [self.phone_country(), *(_named_country(p) for p in places), *(cc for cc, w in origins if w >= 0.6),
+                 *(country_of(p) for p in places), *(cc for cc, w in origins if w < 0.6 and (hints or w >= 0.4))]
+        return list(dict.fromkeys(cc for cc in found if cc))
 
     def phone_country(self) -> str | None:
         try:
@@ -273,12 +274,47 @@ _COUNTRY_NAMES = sorted(COUNTRIES.items(), key=lambda x: -len(x[0]))
 
 
 def country_of(place: str) -> str | None:
-    """ISO code of the country a place string names ('Reykjavik, Iceland' -> 'IS'), if it names one."""
+    """ISO code of the country a place is in, when the text says so ('Reykjavik, Iceland') or its town leaves no doubt
+    ('Karlavägen 68, 114 59 Stockholm')."""
+    return _named_country(place) or _town_country(place)
+
+
+def _named_country(place: str) -> str | None:
     t = " " + re.sub(r"[^\w.' ]+", " ", place.lower()) + " "
     for name, cc in _COUNTRY_NAMES:
         if f" {name} " in t:
             return cc
     return None
+
+
+_US_STATE = re.compile(r",\s*(?:A[KLRZ]|C[AOT]|D[CE]|FL|GA|HI|I[ADLN]|K[SY]|LA|M[ADEINOST]|N[CDEHJMVY]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[AT]|"
+                       r"W[AIVY])(?:\s+\d{5}(?:-\d{4})?)?\s*$")
+
+
+@lru_cache(maxsize=1)
+def _towns() -> dict[str, str]:
+    """Town -> country, for names that leave no doubt (built from GeoNames by packaging/build_places.py)."""
+    import json
+    from pathlib import Path
+    try:
+        data = json.loads((Path(__file__).parent / "assets" / "places.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {town: cc for cc, towns in data.items() for town in towns.split("|")}
+
+
+@lru_cache(maxsize=4096)
+def _town_country(place: str) -> str | None:
+    """'Karlavägen 68, 114 59 Stockholm' -> SE. Only the whole last part of the place counts, so a street named after a
+    town says nothing."""
+    from panoptes.names import plain
+    if _US_STATE.search(place):
+        return "US"
+    part = place.rsplit(",", 1)[-1]
+    words = re.findall(r"[^\W\d_]+", plain(re.sub(r"\b\w*\d\w*\b", " ", part)))
+    if len(words) > 1 and len(words[-1]) == 1:
+        words.pop()                              # 'København V', 'Nykøbing M': a district letter
+    return _towns().get(" ".join(words)) if words else None
 
 
 def _extends(longer: list[str], known: list[str]) -> bool:
@@ -421,6 +457,18 @@ def relatives(report: Report) -> set[str]:
             if not any(norm_text(e.value) == norm_text(n) for n in own):
                 out.add(str(e))
     return out
+
+
+ORGANISATION = re.compile(r"\b(employer|works? at|educat\w+|school|universit\w+|studie\w+|member\w*|affiliat\w+)\b", re.I)
+
+
+def employers(report: Report) -> set[str]:
+    """Organisations followed because the subject works, studied or is a member there. Their address, phone and accounts
+    are their own. (A company the subject owns or runs is not among these: its address is often theirs.)"""
+    if any(d == 0 and e.kind == "company" for e, d, _ in list(report.entities.values())):
+        return set()
+    return {str(e) for e, d, via in list(report.entities.values())
+            if d and e.kind == "company" and via and ORGANISATION.search(str(via).rsplit("\u2192", 1)[-1])}
 
 
 def doubtful_entities(report: Report) -> set[str]:

@@ -105,7 +105,8 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **UK fishing fleet** | Both monthly vessel lists, searchable by exact vessel name, port number or registry number |
 | **Reykjavík Marathon** | Provisional marathon, half marathon and 10 km result listings. A name match remains a lead |
 | **US open records** (original) | By name: company officers and agents (New York, Colorado, Oregon, Connecticut), health licences with birth year (Washington State), Chicago business owners, Chicago and New York City employees |
-| **Phone directories** (original) | Iceland, Norway, Sweden, Denmark, Finland, Germany and Canada, by name or by number: listed numbers, street address, title, email |
+| **Directories** (original) | Iceland, Sweden, Norway, Denmark, Finland, Switzerland, Germany and Canada, by name or number: listed numbers, street address, title, email. In Sweden also the birth date, household and every vehicle the person owns |
+| **Who is at an address** (original) | Residents (Iceland, Sweden, Norway, Switzerland), companies registered there (Iceland, Norway, Britain, France, Czechia), home sales (Iceland, England and Wales) and owners in US open data. A person's found addresses are checked the same way |
 | **US people search** | Reverse email and phone lookups, and names of US subjects: aliases, birth month, addresses, relatives (ThatsThem, in the local browser) |
 | **Code search** | Where an email or uncommon handle appears in public code (grep.app); `Name <email>` lines become name leads |
 | **Domains** | Amass/Subfinder (9 passive datasets + brute force + AXFR + resolution), theHarvester/Photon/Metagoofil crawling + document metadata, gau historical URLs, dnstwist lookalikes, TLS, tracking IDs, Shodan favicon hash |
@@ -234,6 +235,7 @@ The same prefixes work in the desktop search field. Separate desktop targets wit
 Use the official spelling of an Icelandic street and include a postcode where possible.
 
 ```sh
+panoptes search "Laugavegur 40, 101 Reykjavík"                  # residents, companies, home sales, parcel
 panoptes search "address:Austurstræti 16, 101 Reykjavík" --only is-land,reykjavik-records
 panoptes search "parcel:100861"
 panoptes search "licence:IS-001" "licence:2019-047"
@@ -296,6 +298,8 @@ Panoptes is a [Terrint Creations](https://www.terrint.com) project, maintained i
   you part of Terrint Creations.
 - **Fork:** you never need permission. Fork it and build whatever you like under the GPL.
 - **Security issues:** see [SECURITY.md](SECURITY.md).
+
+Town names come from [GeoNames](https://www.geonames.org) (CC BY 4.0).
 
 ## License
 

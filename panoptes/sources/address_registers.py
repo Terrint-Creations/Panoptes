@@ -22,6 +22,9 @@ def country_query(value):
     text = " ".join(value.strip(", ").split())
     if m := COUNTRY.search(text):
         return CODES[key(m[1])], text[:m.start()]
+    from panoptes.knowledge import country_of
+    if cc := country_of(text):                # the town says which country: 'Galtalind 9, 201 Kópavogi'
+        return cc, text
     if POSTCODE.fullmatch(text):
         return "GB", text
     if m := ROAD.fullmatch(text):
@@ -63,7 +66,8 @@ class IcelandLandSource(Source):
             return
         street, number, suffix, locality = m.groups()
         # ROAD accepts only letters, spaces, dots and hyphens in the street field.
-        condition = f"HEITI_NF ILIKE '{street}' AND HUSNR={int(number)}"
+        # Directories write the street in the dative ('Laugavegi 40'), people often in the nominative ('Laugavegur 40').
+        condition = f"(HEITI_NF ILIKE '{street}' OR HEITI_TGF ILIKE '{street}') AND HUSNR={int(number)}"
         postcode = re.search(r"\b\d{3}\b", locality or "")
         if postcode:
             condition += f" AND POSTNR={int(postcode[0])}"
@@ -71,7 +75,7 @@ class IcelandLandSource(Source):
         matches = []
         for feature in features:
             p = feature["properties"]
-            if key(p.get("HEITI_NF")) != key(street) or str(p.get("HUSNR")) != number:
+            if key(street) not in (key(p.get("HEITI_NF")), key(p.get("HEITI_TGF"))) or str(p.get("HUSNR")) != number:
                 continue
             if key(p.get("BOKST")) != key(suffix) or (postcode and str(p.get("POSTNR")) != postcode[0]):
                 continue

@@ -92,8 +92,7 @@ class _Registry(Source):
         cc = registered_in(entity.value)
         if cc:
             return cc == self.country
-        known = ctx.knowledge.country_code() if ctx.knowledge else None
-        return bool(known) and known.upper() == self.country
+        return bool(ctx.knowledge) and self.country in ctx.knowledge.countries()
 
     def people(self, ctx: Context, entity: Entity, company: str, url: str, people: list[dict]) -> list[Finding]:
         """Each person the register names; the subject's own role stands out as a strong finding."""

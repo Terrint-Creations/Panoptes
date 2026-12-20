@@ -17,6 +17,7 @@ import asyncio
 import atexit
 import base64
 import contextlib
+import heapq
 import json
 import os
 import shutil
@@ -439,6 +440,61 @@ _process_lock = None
 atexit.register(_process._stop)
 
 
+def tabs_for(profile: str) -> int:
+    """How many pages may be open at once: more where the computer has plenty to spare. Feather and light stay at one."""
+    tabs = TABS.get(profile, 3)
+    if tabs > 1 and (os.cpu_count() or 1) >= 8 and (free_memory() or 0) >= 8 * 2 ** 30:
+        tabs *= 2
+    return tabs
+
+
+def free_memory() -> int | None:
+    """Bytes of memory not in use, or None where it can't be told."""
+    try:
+        if sys.platform == "win32":
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in (
+                    "total", "available", "total_page", "free_page", "total_virtual", "free_virtual", "extended")]
+            s = Status(length=ctypes.sizeof(Status))
+            return s.available if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(s)) else None
+        return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
+class TabQueue:
+    """Who gets the next free tab: the lowest `rank` first, then whoever has waited longest. Nobody is turned away."""
+
+    def __init__(self, tabs: int):
+        self.free = tabs
+        self.waiting: list[tuple[int, int, asyncio.Future]] = []
+        self.count = 0
+
+    async def acquire(self, rank: int = 0) -> None:
+        if self.free > 0:
+            self.free -= 1
+            return
+        self.count += 1
+        turn = asyncio.get_running_loop().create_future()
+        heapq.heappush(self.waiting, (rank, self.count, turn))
+        try:
+            await turn
+        except asyncio.CancelledError:
+            if turn.done() and not turn.cancelled():
+                self.release()                       # handed a tab at the very moment it gave up
+            raise
+
+    def release(self) -> None:
+        while self.waiting:
+            turn = heapq.heappop(self.waiting)[2]
+            if not turn.done():
+                turn.set_result(None)
+                return
+        self.free += 1
+
+
 class Browser:
     """A search session's connection to the local browser: a pool of tabs."""
 
@@ -447,7 +503,7 @@ class Browser:
         self.ctx = ctx
         self.window = window
         self.captcha_lock = asyncio.Lock()
-        self.slots = asyncio.Semaphore(tabs)
+        self.slots = TabQueue(tabs)
         self.free: list[str] = []          # idle tab session ids
         self.targets: dict[str, str] = {}
         self.cookies_set: set[str] = set()
@@ -535,16 +591,29 @@ class Browser:
 
     @contextlib.asynccontextmanager
     async def _slot(self):
-        while True:                      # queueing for a free tab isn't idleness
-            try:
-                await asyncio.wait_for(self.slots.acquire(), 5)
-                break
-            except asyncio.TimeoutError:
-                self.ctx.touch()
+        turn = asyncio.ensure_future(self.slots.acquire(self._rank()))
+        try:
+            while not (await asyncio.wait({turn}, timeout=5))[0]:
+                self.ctx.touch()         # queueing for a free tab isn't idleness
+        except asyncio.CancelledError:
+            if not turn.cancel() and not turn.cancelled():
+                self.slots.release()
+            raise
         try:
             yield
         finally:
             self.slots.release()
+
+    def _rank(self) -> int:
+        """The person asked about comes before what was found on the way, and organisations come last."""
+        from panoptes.sources.base import current_run
+        run, report = current_run.get(), getattr(self.ctx, "report", None)
+        if not run or report is None:
+            return 0
+        for e, depth, _ in list(report.entities.values()):
+            if str(e) == run[1]:
+                return 2 * depth + (depth > 0 and e.kind == "company")
+        return 0
 
     async def _visit(self, url, settle, timeout, wait_for, script, scroll=0, consent=True):
         async with self._slot():
@@ -797,7 +866,7 @@ async def get(ctx) -> Browser | None:
                 _process.stop()
         if not ready:
             return None
-        tabs = TABS.get(ctx.options.profile, 3)
+        tabs = tabs_for(ctx.options.profile)
         ctx.shared["browser"] = Browser(cdp, tabs, ctx, window)
         who = "the Panoptes browser" if is_own_browser(exe) else f"{Path(exe).stem} on this computer"
         if extensions and not extensions_for(exe, extensions):

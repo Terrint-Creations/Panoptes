@@ -379,7 +379,7 @@ class SteamSource(Source):
     description = "Steam community search: profiles by persona name or real name, with real name, location and avatar"
 
     async def search(self, entity: Entity, ctx: Context):
-        rows = await self._search(entity.value, ctx)
+        rows = await self._search(entity, ctx)
         target = fold(entity.value)
         from panoptes.sources.profiles import _Out
         if entity.kind == "username":
@@ -419,8 +419,9 @@ class SteamSource(Source):
                 async for x in self._xml(row["url"], entity, ctx):
                     yield x
 
-    async def _search(self, text: str, ctx: Context) -> list[dict]:
+    async def _search(self, entity: Entity, ctx: Context) -> list[dict]:
         import secrets
+        text = entity.value
         # a session id of this search's own: one fixed id shared by every copy of Panoptes was counted as one visitor
         sid = ctx.shared.setdefault("steam-sid", secrets.token_hex(12))
         rows = []
@@ -428,9 +429,10 @@ class SteamSource(Source):
             d = None
             for attempt in range(2):
                 try:
-                    r = await ctx.get("https://steamcommunity.com/search/SearchCommunityAjax",
-                                      params={"text": text, "filter": "users", "sessionid": sid, "steamid_user": "false",
-                                              "page": page}, headers={"Cookie": f"sessionid={sid}", **API_HEADERS}, timeout=20)
+                    async with ctx.lock("steam-search"):       # a dozen handles asked about at once were all refused
+                        r = await ctx.get("https://steamcommunity.com/search/SearchCommunityAjax",
+                                          params={"text": text, "filter": "users", "sessionid": sid, "steamid_user": "false",
+                                                  "page": page}, headers={"Cookie": f"sessionid={sid}", **API_HEADERS}, timeout=20)
                     d = r.json()
                 except (httpx.HTTPError, ValueError):
                     d = None
@@ -438,6 +440,8 @@ class SteamSource(Source):
                     break
                 await asyncio.sleep(4)          # Steam answers "null" when asked too often: once more, a little later
             if not isinstance(d, dict):
+                from panoptes.sources.archives import unfinished
+                unfinished(ctx, self.name, entity)         # no answer isn't "nobody": the engine comes back to it
                 break
             h = d.get("html") or ""
             for row in re.findall(r'<div class="search_row".*?(?=<div class="search_row"|\Z)', h, re.S):
@@ -849,8 +853,10 @@ class SocialPageReaderSource(Source):
                               pivots=[Entity("email", e)], **base)
             for site in info["sites"]:
                 host = re.sub(r"^https?://", "", site).split("/")[0].removeprefix("www.")
+                from panoptes.detect import social_handle
+                handle = social_handle(site)
                 yield Finding(category="profile", title=f"Website ({kind})", value=site, confidence=0.8,
-                              pivots=[Entity("domain", host)], **base)
+                              pivots=[Entity("username", handle) if handle else Entity("domain", host)], **base)
             if info["place"]:
                 yield Finding(category="location", title=f"Place ({kind})", value=info["place"], confidence=0.7, **base)
             if info["category"]:

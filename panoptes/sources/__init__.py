@@ -63,6 +63,7 @@ from panoptes.sources.registries import (CodeSearchSource, CzechRegistrySource, 
 from panoptes.sources.whitepages import WhitePagesSource
 from panoptes.sources.peoplesearch import USPeopleSource
 from panoptes.sources.olympiads import OlympiadSource
+from panoptes.sources.at_address import AtAddressSource
 from panoptes.sources.address_registers import AddressRegistersSource, IcelandLandSource
 from panoptes.sources.iceland_open import ReykjavikRaceSource, ReykjavikSource, TourismSource, TransportSource
 from panoptes.sources.uk_fleet import UKFleetSource
@@ -104,7 +105,7 @@ SOURCES: list[Source] = [
     GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), AbuseReportsSource(), ReverseDNSSource(), ReverseIPSource(), VulnIntelSource(), ASNSource(),
     # cars, aircraft, flights
     VehicleRegisterSource(), AircraftSource(), FlightSource(), OwnedVehiclesSource(),
-    ShipRegisterSource(), UKFleetSource(), OwnedBoatsSource(), HomesSource(),
+    ShipRegisterSource(), UKFleetSource(), OwnedBoatsSource(), HomesSource(), AtAddressSource(),
     IcelandLandSource(), ReykjavikSource(), ReykjavikRaceSource(), TourismSource(), TransportSource(), AddressRegistersSource(),
     # geo / wifi
     LocationSource(), WigleSource(), MacVendorSource(),

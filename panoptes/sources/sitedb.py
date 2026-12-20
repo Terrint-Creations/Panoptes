@@ -7,6 +7,7 @@ the checker runs them all against the same response and takes a vote.
 """
 from __future__ import annotations
 
+import functools
 import json
 import re
 import time
@@ -15,6 +16,7 @@ from dataclasses import dataclass, field
 import httpx
 
 from panoptes.config import CACHE_DIR
+from panoptes.detect import SOCIAL_PROFILE_PATTERNS
 
 DATABASES = {
     "sherlock": "https://raw.githubusercontent.com/sherlock-project/sherlock/master/sherlock_project/resources/data.json",
@@ -219,6 +221,17 @@ def site_key(url: str) -> str:
     u = re.sub(r"^www\.", "", u)
     u = u.replace("/#!/", "/").rstrip("/")
     return u
+
+
+@functools.lru_cache(maxsize=1)
+def platform_hosts() -> frozenset[str]:
+    """Hosts where anybody can have an account: 'twitter.com' on a profile is a link to an account, not the person's own
+    website. 'anna.blogspot.com' is hers, 'blogspot.com' isn't."""
+    out = set(SOCIAL_PROFILE_PATTERNS)
+    for site in build_catalog("full", nsfw=True):
+        if site.dbs != {"discovered"}:
+            out.add(re.sub(r"^https?://|^www\.", "", site.profile_url.lower()).split("/")[0].removeprefix("www.").removeprefix(U.lower() + "."))
+    return frozenset(h for h in out if "." in h and U.lower() not in h)
 
 
 def language_copy(key: str) -> str | None:

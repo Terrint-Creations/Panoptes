@@ -743,6 +743,7 @@ class Engine:
         name_leads |= {re.split(r"\s\(@", f.value)[0] for f in report.findings.values()
                        if f.category in ("alias", "profile") and "name" in f.title.lower() + " display title"}
         from panoptes.sources.registries import registered_in
+        from panoptes.sources.sitedb import platform_hosts
         for f in report.findings.values():
             floor = max(self.options.pivot_min_confidence, min_conf or 0)
             made = f.title == "Username candidate" and min_conf is not None and f.confidence >= self.options.pivot_min_confidence
@@ -761,6 +762,9 @@ class Engine:
             for p in f.pivots:
                 if p.kind not in self.options.pivot_kinds or p.key() in report.entities:
                     continue
+                if p.kind == "domain" and f.target.kind in ("username", "name", "email", "phone") \
+                        and p.value.lower().removeprefix("www.") in platform_hosts():
+                    continue              # a link to an account on a platform, not a website of their own
                 if f.confidence < floor and not made and not (p.kind == "company" and registered_in(p.value)):
                     continue
                 if p.kind == "name":

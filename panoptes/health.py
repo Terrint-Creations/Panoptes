@@ -23,6 +23,8 @@ PROBES = {
 }
 # Sources that only cover one country or one kind of member need a target they know.
 OWN_PROBES = {
+    "white-pages": ("name", "Katrín Jakobsdóttir"),
+    "at-address": ("location", "Laugavegur 40, 101 Reykjavík"),
     "is-land": ("location", "Austurstræti 16, 101 Reykjavík"),
     "reykjavik-records": ("location", "Austurvöllur"),
     "is-tourism": ("company", "Blue Lagoon"),
@@ -45,6 +47,34 @@ OWN_PROBES = {
 # sources that check thousands of sites: too heavy for a quick health check, run with --all
 HEAVY = {"accounts", "walled-accounts", "registrations", "site-discovery", "alt-accounts", "darkweb-search",
          "darkweb-index", "social-analyzer"}
+
+
+# One common name per country. A directory that changed its pages shows up here, not as a person who isn't listed.
+DIRECTORY_PROBES = {"SE": "Lars Johansson", "NO": "Kari Hansen", "DK": "Lars Hansen", "FI": "Timo Virtanen", "CH": "Peter Müller"}
+
+
+async def directories(ctx, limit: float, gate) -> list["Health"]:
+    """Each country's directory on its own."""
+    from panoptes import browser
+    from panoptes.sources.directories import READERS
+
+    async def one(cc, site, reader, needs) -> Health:
+        name = f"white-pages ({site})"
+        if needs and not browser.available(ctx.config):
+            return Health(name, "name", "not set up", note="needs a local browser")
+        async with gate:
+            t0 = time.monotonic()
+            try:
+                b = await browser.get(ctx) if needs else None
+                n = len(await asyncio.wait_for(reader(ctx, b, DIRECTORY_PROBES[cc]), limit))
+                h = Health(name, "name", "working" if n else "empty", n)
+            except asyncio.TimeoutError:
+                h = Health(name, "name", "failed", note=f"no answer within {int(limit)}s")
+            except Exception as exc:
+                h = Health(name, "name", "failed", note=f"{type(exc).__name__}: {str(exc)[:120]}")
+            h.seconds = round(time.monotonic() - t0, 1)
+            return h
+    return list(await asyncio.gather(*(one(cc, site, reader, needs) for cc, rows in READERS.items() for site, reader, needs, _ in rows)))
 
 
 @dataclass
@@ -103,6 +133,8 @@ async def check(names: set[str] | None = None, everything: bool = False, limit: 
         ctx = Context(client, cfg, opts, Events())
         ctx.report, ctx.knowledge = Report(targets=[]), Knowledge()      # as in a real search, minus the history
         chosen = [s for s in SOURCES if names is None or s.name in names]
-        out = await asyncio.gather(*(one(s, ctx) for s in chosen))
+        out = list(await asyncio.gather(*(one(s, ctx) for s in chosen)))
+        if any(s.name == "white-pages" for s in chosen):
+            out += await directories(ctx, limit, gate)
     order = {"failed": 0, "slow": 1, "empty": 2, "not set up": 3, "working": 4, "skipped": 5}
     return sorted(out, key=lambda h: (order.get(h.status, 9), h.source))

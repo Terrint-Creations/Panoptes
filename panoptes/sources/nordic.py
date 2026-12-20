@@ -42,9 +42,9 @@ def concerns(ctx: Context, name: str, countries: set[str], unknown: bool) -> boo
     """Is it worth asking these countries? Yes when the subject is known to be there or the name comes from there;
     `unknown` says what to do when neither is known."""
     from panoptes.sources.synthesis import _name_origin
-    cc = ctx.knowledge.country_code() if ctx.knowledge else None
+    cc = ctx.knowledge.countries() if ctx.knowledge else []
     origin = _name_origin(name)
-    if (cc and cc.upper() in countries) or (origin and origin[0] in countries):
+    if countries & set(cc) or (origin and origin[0] in countries):
         return True
     return unknown and not cc
 

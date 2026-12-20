@@ -193,3 +193,59 @@ async def fill_ships(ctx, seconds: float = 420, progress=None, path=None) -> flo
         return index.coverage()
     finally:
         index.close()
+
+
+# ------------------------------------------------------------------------------------------- Iceland's home sales by address
+SALES_URL = ("https://frs3o1zldvgn.objectstorage.eu-frankfurt-1.oci.customer-oci.com/n/frs3o1zldvgn/b/public_data_for_download/o/"
+             "kaupskra.csv")
+
+
+def _build_sales(raw: bytes, path) -> None:
+    """HMS's purchase register (every registered home sale since 2006) as a small database on house number and postcode."""
+    fresh = path.with_suffix(".new")
+    fresh.unlink(missing_ok=True)
+    db = sqlite3.connect(fresh)
+    try:
+        db.execute("CREATE TABLE sales (post TEXT, number INTEGER, address TEXT, town TEXT, sold TEXT, price INTEGER, size TEXT, "
+                   "rooms TEXT, kind TEXT, built TEXT, property TEXT, flat TEXT, usable TEXT)")
+        rows = []
+        for r in csv.DictReader(io.StringIO(raw.decode("latin-1")), delimiter=";"):
+            address = " ".join((r.get("HEIMILISFANG") or "").split())
+            number = "".join(c if c.isdigit() else " " for c in address).split()
+            if number and (r.get("KAUPVERD") or "").isdigit():
+                rows.append((r["POSTNR"], int(number[0]), address, " ".join(r["SVEITARFELAG"].split()), r["UTGDAG"][:10],
+                             int(r["KAUPVERD"]) * 1000, r["EINFLM"], r["FJHERB"], r["TEGUND"], r["BYGGAR"], r["FASTNUM"], r["FEPILOG"],
+                             "" if r.get("ONOTHAEFUR_SAMNINGUR") == "0" else "not an ordinary market sale"))
+        if not rows:
+            raise ValueError("no sales in the file")
+        db.executemany(f"INSERT INTO sales VALUES ({','.join('?' * 13)})", rows)
+        db.execute("CREATE INDEX at ON sales(number, post)")
+        db.commit()
+    finally:
+        db.close()
+    fresh.replace(path)
+
+
+async def home_sales(ctx, number: int, post: str = "") -> list[dict]:
+    """Registered sales at a house number (and postcode) in Iceland, newest first."""
+    path = CACHE_DIR / "registers" / "home-sales-IS.db"
+    async with ctx.lock("register home sales"):
+        if not path.exists() or time.time() - path.stat().st_mtime > KEEP:
+            try:
+                r = await ctx.get(SALES_URL, headers={"Accept": "*/*"}, timeout=180, deadline=180)
+                r.raise_for_status()
+                path.parent.mkdir(parents=True, exist_ok=True)
+                await asyncio.to_thread(_build_sales, r.content, path)
+            except (httpx.HTTPError, ValueError, KeyError, sqlite3.Error, OSError):
+                if not path.exists():
+                    raise
+
+    def read():
+        db = sqlite3.connect(path)
+        try:
+            db.row_factory = sqlite3.Row
+            where, args = ("number = ? AND post = ?", (number, post)) if post else ("number = ?", (number,))
+            return [dict(r) for r in db.execute(f"SELECT * FROM sales WHERE {where} ORDER BY sold DESC", args)]
+        finally:
+            db.close()
+    return await asyncio.to_thread(read)

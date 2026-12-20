@@ -489,11 +489,12 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
     if report is None:
         return Profile(sections=[], headline={}, findings=0, entities=0, final=bool(final))
     from panoptes.correlate import correlate
-    from panoptes.knowledge import ambiguous_handles, doubtful_entities, owned
+    from panoptes.knowledge import ambiguous_handles, doubtful_entities, employers, owned
     findings = [f for f in list(report.findings.values()) if f.category not in ("summary", "insight")]
     findings += [x for f in findings for x in data_facts(f)]
     doubtful = doubtful_entities(report) | unconfirmed_guesses(report)
     ambiguous = ambiguous_handles(report)
+    organisations = employers(report)
     from panoptes.identity import resolve
     who = resolve(report)
     try:
@@ -593,6 +594,9 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         if sec == "unverified":
             key = f"unv:{f.target}:{key}"
             label = f"{f.title}  ({f.target})"
+        elif str(f.target) in organisations and sec in ("identity", "contact", "places", "social", "gaming", "dev", "accounts", "details",
+                                                        "vehicles", "finance", "infra"):
+            sec, key, label = "work", f"org:{f.target}:{key}", f"{f.target.value}: {f.title}"     # the employer's, not the person's
         conf = None
         if who.of(f) is None and ambiguous and sec not in ("unverified", "accounts") and not owned(report, f, ambiguous):
             # A handle several people use: details from accounts not tied to the subject may be a namesake's.
@@ -667,7 +671,7 @@ def _registry_title(report: Report) -> str | None:
     if not report.targets or any(t.kind not in labels for t in report.targets):
         return None
     if all(t.kind == "location" for t in report.targets) and not any(
-            f.source in ("is-land", "reykjavik-records", "address-registers") for f in list(report.findings.values())):
+            f.source in ("is-land", "reykjavik-records", "address-registers", "at-address") for f in list(report.findings.values())):
         return None
     return ", ".join(f"{labels[e.kind]} {e.value}".strip() for e in report.targets[:3])
 

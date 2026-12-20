@@ -182,7 +182,7 @@ def test_an_olympiad_gives_the_earliest_birth_year_and_rules_out_older_namesakes
               {"year": "2025", "name": "Jakob", "surname": "Helgason Nowak", "award": None, "rank": 8}]
     ctx = Once({"imo-official.org/results": Resp(text=f"<script data-results-individual-country-"
                 f"contestants>{json.dumps(people)}</script>")})
-    ctx.knowledge = SimpleNamespace(country_code=lambda: "IS")
+    ctx.knowledge = SimpleNamespace(country_code=lambda: "IS", countries=lambda hints=True: ["IS"])
 
     async def once(key, factory):
         return {"iceland": "ISL"}

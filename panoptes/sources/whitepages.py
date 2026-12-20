@@ -17,21 +17,18 @@ from urllib.parse import quote, urlparse
 
 from panoptes.models import Entity, Finding
 from panoptes.sources.base import Context, Source
+from panoptes.sources.directories import COUNTRY_NAMES, MERINFO, READERS, Listing, fits, look_up, merinfo_home, merinfo_vehicles
 
 DIRECTORIES = {
     "IS": [("ja.is", "https://ja.is/?q={q}")],
-    "NO": [("1881.no", "https://www.1881.no/?query={q}")],
-    "SE": [("hitta.se", "https://www.hitta.se/s%C3%B6k?vad={q}"), ("eniro.se", "https://www.eniro.se/{q}/personer")],
-    "DK": [("krak.dk", "https://www.krak.dk/{q}/personer")],
-    "FI": [("fonecta.fi", "https://www.fonecta.fi/haku/{q}")],
     # (site, name search, reverse number search) - the number as dialled at home ('030 1234567' -> '0301234567')
     "DE": [("dasoertliche.de", "https://www.dasoertliche.de/?kw={q}&form_name=search_nat",
             "https://www.dasoertliche.de/rueckwaertssuche/?ph={q}")],
     "CA": [("canada411.ca", "https://www.canada411.ca/search/?stype=si&what={q}",
             "https://www.canada411.ca/search/?stype=re&what={q}")],
 }
-NATIONAL_TRUNK = {"DE": "0", "SE": "0", "FI": "0"}     # countries whose directories want the number with its trunk prefix
-COUNTRY_WAIT = 120.0          # seconds to wait for the subject's country before giving up on directories
+NATIONAL_TRUNK = {"DE": "0", "SE": "0", "FI": "0", "CH": "0"}     # countries whose directories want the number with its trunk prefix
+COUNTRY_WAIT = 90.0           # seconds to wait for the subject's country before giving up on directories
 PHONE_LINE = re.compile(r"^\s*(\+?\d[\d \-]{5,16}\d)\s*$")
 EMAIL = re.compile(r"[\w.+\-]+@[\w\-]+\.[\w.\-]+")
 POSTCODE_LINE = re.compile(r"\b\d{3,5}\s+[A-ZÀ-Þ][\w\-]+")
@@ -123,14 +120,13 @@ def international(number: str, cc: str | None) -> str:
 class WhitePagesSource(Source):
     name = "white-pages"
     kinds = ("name", "phone")
-    description = ("National phone directories (Iceland ja.is, Norway 1881, Sweden hitta.se/Eniro, Denmark Krak, "
-                   "Finland Fonecta, Germany Das Örtliche, Canada 411): a person's listed numbers, address, title and email, "
-                   "and the others listed at the same address - or who a number belongs to")
+    description = ("National directories (Iceland ja.is, Sweden Merinfo and Eniro, Norway 1881, Denmark Krak, Finland Fonecta, "
+                   "Switzerland search.ch, Germany Das Örtliche, Canada 411): a person's listed numbers, address, title and email, in "
+                   "Sweden also birth date, household and the vehicles they own - or who a number belongs to")
 
     async def search(self, entity: Entity, ctx: Context):
         import asyncio
         import time
-        from panoptes import browser
         cc = country_for(ctx, entity)
         # the country often becomes known a little later (the subject's own site, a phone, a profile): wait for it
         # rather than give up on the directory that would have the answer
@@ -139,10 +135,25 @@ class WhitePagesSource(Source):
             await asyncio.sleep(5)
             ctx.touch()
             cc = country_for(ctx, entity)
-        dirs = DIRECTORIES.get((cc or "").upper())
-        if not dirs or not browser.available(ctx.config):
-            return
         if entity.kind == "name" and ctx.report and str(entity) in ctx.report.meta.get("speculative", []):
+            return
+        known = [cc.upper()] if cc else []
+        if entity.kind == "name" and ctx.knowledge:
+            from panoptes.sources.synthesis import _name_origin
+            sure = ctx.knowledge.countries(hints=False)
+            origin = _name_origin(entity.value)
+            # a name that only hints at a country ('Hansen') is asked about everywhere
+            known = sure or ([] if origin and origin[1] < 0.4 else known)
+        # nothing says where the person lives: every directory that can be asked directly, as weaker leads
+        for code in known or (list(READERS) if entity.kind == "name" else []):
+            async for f in self._records(ctx, entity, code, bool(known)) if code in READERS else self._pages(ctx, entity, code):
+                yield f
+
+    async def _pages(self, ctx: Context, entity: Entity, cc: str):
+        """The directories that have to be read page by page."""
+        from panoptes import browser
+        dirs = DIRECTORIES.get(cc)
+        if not dirs or not browser.available(ctx.config):
             return
         b = await browser.get(ctx)
         if b is None:
@@ -166,6 +177,107 @@ class WhitePagesSource(Source):
             if entity.kind == "name":
                 for f in await self._same_family(ctx, b, entity, site, template, chrome, cc):
                     yield f
+
+    async def _records(self, ctx: Context, entity: Entity, cc: str, known: bool):
+        """Directories that print whole records (`directories.py`): everyone with the name, or whoever has the number."""
+        from panoptes import browser
+        from panoptes.names import plain
+        b = await browser.get(ctx) if browser.available(ctx.config) else None
+        phone = entity.kind == "phone"
+        query = local_number(entity.value, cc) if phone else entity.value
+        most = 0                         # one directory may list one of them, another all three: the fuller one is right
+        async for site, found in look_up(ctx, b, cc, query, "p" if phone else "n"):
+            if phone:
+                last = re.sub(r"\D", "", entity.value)[-8:]
+                mine = [x for x in found if any(re.sub(r"\D", "", p)[-8:] == last for p in x.phones)]
+            else:
+                mine = [x for x in found if fits(entity.value, x.name) and not self._other_fuller_name(ctx, x.name, entity.value)]
+                # somebody who goes by another of their names, or whose first name is another, is the less likely one
+                first = plain(entity.value).split()[0]
+                by_it = [x for x in mine if plain(x.called or x.name).split()[0] == first]
+                mine = by_it + [x for x in mine if x not in by_it]
+                mine, tied = self._tied(ctx, entity, mine)
+            for i, x in enumerate(mine):
+                if phone:
+                    conf, crowd = 0.85 if len(mine) == 1 else 0.6, len(mine)
+                elif x in tied:
+                    conf, crowd = 0.85 if len(tied) == 1 else 0.6, len(tied)
+                else:
+                    crowd = most = max(most, len(mine))
+                    conf = 0.25 if tied else 0.75 if crowd == 1 else 0.55 if crowd <= 3 else 0.35
+                    if not known:
+                        conf *= 0.6
+                    if x not in by_it:
+                        conf *= 0.8
+                async for f in self._listing(ctx, b, entity, site, cc, x, round(conf, 3), crowd, known, i):
+                    yield f
+
+    @staticmethod
+    def _tied(ctx: Context, entity: Entity, people: list[Listing]) -> tuple[list[Listing], list[Listing]]:
+        """Those whose birth date, number or town is already known to be the subject's, put first."""
+        from panoptes.identity import BORN_TITLE
+        from panoptes.names import plain
+        from panoptes.sources.base import findings_for
+        if not ctx.knowledge:
+            return people, []
+        born = {m[0] for f in findings_for(ctx, entity, "profile") if BORN_TITLE.search(f.title) and f.confidence >= 0.6
+                and f.source != "white-pages" and (m := re.search(r"\d{4}-\d\d-\d\d", f.value))}
+        if same := [x for x in people if x.born in born]:
+            return same + [x for x in people if x not in same], same
+        phones = {re.sub(r"\D", "", p)[-8:] for p in ctx.knowledge.trusted_values("phone")}
+        towns = {w for v in ctx.knowledge.trusted_values("location") for w in re.findall(r"[^\W\d_]{4,}", plain(v))}
+        towns -= {plain(n) for n in COUNTRY_NAMES.values()}
+        tied = [x for x in people if any(re.sub(r"\D", "", p)[-8:] in phones for p in x.phones)]
+        tied = tied or [x for x in people if towns & set(re.findall(r"\w+", plain(x.address.rpartition(",")[2])))]
+        return tied + [x for x in people if x not in tied], tied
+
+    async def _listing(self, ctx: Context, b, entity: Entity, site: str, cc: str, x: Listing, conf: float, crowd: int,
+                       known: bool, rank: int):
+        """What one record says. In a crowd of namesakes it stays one line each; for a few, every fact is its own finding."""
+        phones = [international(p, cc) for p in x.phones if re.fullmatch(r"[+\d \-()/]+", p)]      # not '050 500 ●●●●'
+        country = COUNTRY_NAMES.get(cc, cc)
+        note = "; ".join(n for n in (x.note, "" if known or entity.kind == "phone" else
+                                     f"nothing says the person lives in {country}: may be a namesake") if n)
+        base = dict(source=self.name, target=entity, url=x.url)
+        data = {"listed_name": x.name, "country": country, **({"note": note} if note else {})}
+        yield Finding(category="record", title=f"Directory listing ({site})", value=x.line(), confidence=conf,
+                      data={**data, "listings_with_this_name": crowd, "phones": phones, **({"born": x.born} if x.born else {}),
+                            **({"address": x.address} if x.address else {})},
+                      pivots=[Entity("name", x.name)] if entity.kind == "phone" else [], **base)
+        if crowd > 3:
+            return
+        follow = entity.kind == "name" and crowd == 1
+        for p in phones:
+            yield Finding(category="phone", title=f"Phone ({site} listing)", value=p, confidence=conf,
+                          pivots=[Entity("phone", p)] if follow else [], data=dict(data), **base)
+        if x.address:
+            yield Finding(category="location", title=f"Address ({site} listing)", value=x.address, confidence=conf, data=dict(data), **base)
+        if x.title:
+            yield Finding(category="profile", title=f"Title / occupation ({site} listing)", value=x.title, confidence=conf,
+                          data=dict(data), **base)
+        if x.born:
+            yield Finding(category="profile", title=f"Born ({site} listing)", value=x.born, confidence=conf, data=dict(data), **base)
+        if x.url.startswith(MERINFO) and b is not None and rank < 3:
+            async for f in self._swedish_details(b, x, conf, data, base):
+                yield f
+
+    async def _swedish_details(self, b, x: Listing, conf: float, data: dict, base: dict):
+        """Who they live with and what they drive: both are public in Sweden."""
+        from panoptes.sources.directories import PAGE_JS
+        page = await b.run(x.url, PAGE_JS, settle=2.0, timeout=30)
+        if page and isinstance(page[1], str):
+            family, status = merinfo_home(page[1], x.name)
+            for name, age in family:
+                yield Finding(category="relationship", title="Lives with (merinfo.se)", value=f"{name}, {age}",
+                              confidence=round(conf * 0.9, 3), data={**data, "listed_name": name, "address": x.address}, **base)
+            if status:
+                yield Finding(category="profile", title="Marital status (merinfo.se)", value=status, confidence=conf, data=dict(data), **base)
+        page = await b.run(x.url + "/fordon", PAGE_JS, settle=2.0, timeout=30)
+        for v in merinfo_vehicles(page[1]) if page and isinstance(page[1], str) else []:
+            told = " · ".join(str(y) for y in (f"{v['model']} ({v['year']})" if v["year"] else v["model"], v["plate"], v["colour"], v["type"],
+                                               f"bought {v['bought']}" if v.get("bought") else "", f"owner {x.name}") if y)
+            yield Finding(category="vehicle", title="Owns a vehicle (Sweden)", value=told, confidence=conf, source=base["source"],
+                          target=base["target"], url=v["url"] or x.url + "/fordon", data={**data, **v, "owner": x.name})
 
     async def _look(self, ctx: Context, b, entity: Entity, site: str, template: str, q: str, missing: str, cc: str | None,
                     chrome: set[str]):
@@ -291,10 +403,17 @@ class WhitePagesSource(Source):
 
     async def _at_address(self, ctx: Context, b, template: str, address: str) -> list[tuple[str, str, list[str]]]:
         """(name, link, lines) of everybody a directory lists in one street and number."""
+        return [(name, href, lines) for name, href, lines, business in await self.listed_at(ctx, b, template, address) if not business]
+
+    @staticmethod
+    async def listed_at(ctx: Context, b, template: str, address: str) -> list[tuple[str, str, list[str], bool]]:
+        """(name, link, lines, is it a business) of everything a directory lists in one street and number."""
+        from panoptes.names import patronym
+        from panoptes.sources.directories import same_address
         from panoptes.sources.social_login import LINKS_JS
         street = address.split(",")[0].strip()
-        cache = ctx.shared.setdefault("at-address", {})
-        if (template, address) not in cache:
+
+        async def read():
             got = await b.run(template.format(q=quote(street)), LINKS_JS, settle=2.5, timeout=30)
             try:
                 links = json.loads(got[1]) if got and isinstance(got[1], str) else []
@@ -303,11 +422,13 @@ class WhitePagesSource(Source):
             out = []
             for link in links:
                 lines = [x.strip() for x in link["text"].split("\n") if x.strip()]
-                if lines and len(lines[0].split()) >= 2 and not business_listing(lines[0], lines[0]) and any(
-                        street.lower() == x.split(",")[0].strip().lower() for x in lines[1:]):
-                    out.append((lines[0], link["href"].split("#")[0], lines))
-            cache[(template, address)] = out
-        return cache[(template, address)]
+                if lines and any(same_address(x, address) for x in lines[1:]):
+                    words = lines[0].split()
+                    person = len(words) >= 2 and not business_listing(lines[0], lines[0]) and (
+                        bool(patronym(words[-1])) or urlparse(link["href"]).path.startswith("/e/"))
+                    out.append((lines[0], link["href"].split("#")[0], lines, not person))
+            return out
+        return await ctx.once(f"at-address:{template}:{address.lower()}", read)
 
     @staticmethod
     def _other_fuller_name(ctx: Context, shown: str, searched: str) -> bool:

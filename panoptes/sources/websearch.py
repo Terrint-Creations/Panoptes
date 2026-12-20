@@ -134,6 +134,8 @@ def companies_in(text: str, person: str) -> list[str]:
         words = name.split()
         while words and words[0].lower() in ("the", "and", "of", "in", "at", "for", "by", "with", "a", "an"):
             words = words[1:]
+        if words and words[-1] in ("as", "As", "ab", "spa", "Spa", "sas"):
+            continue                    # 'visited Norway as prime minister', 'Harbour Spa': words, not company forms
         if len(words) >= 2:
             out.append(" ".join(words))
     return list(dict.fromkeys(out))[:5]
