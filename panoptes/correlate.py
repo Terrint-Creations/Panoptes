@@ -76,17 +76,14 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     for e, depth, _ in report.entities.values():
         if e.kind == "name" and depth == 0:
             vote(names, e.value, "user", True)
-    from panoptes.knowledge import ambiguous_handles, doubtful_entities, employers, no_place, owned
+    from panoptes.knowledge import doubtful_entities, employers, no_place
     doubtful = doubtful_entities(report)
     # guessed handles nothing has tied to the subject don't vote on who the subject is
     from panoptes.profile import unconfirmed_guesses
     excluded = doubtful | unconfirmed_guesses(report) | employers(report)
-    ambiguous, tied = ambiguous_handles(report), {}
     for f in findings:
         if f.category in ("summary", "insight") or str(f.target) in excluded:
             continue
-        if ambiguous and not owned(report, f, ambiguous, tied):
-            continue  # a shared handle: other people's profiles don't describe the subject
         if f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
             # one vote per *platform* ("Codewars name", "GitHub name"), not per Panoptes module
             vote(names, f.value, re.sub(r"\s*(real |display |full )?name$", "", f.title, flags=re.I) or f.source, True)
@@ -137,7 +134,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
         by_kind[e.kind].add(e.value)
     basis: dict[tuple[str, str], float] = {}
     for f in findings:
-        if str(f.target) in excluded or (ambiguous and not owned(report, f, ambiguous, tied)):
+        if str(f.target) in excluded:
             continue
         for p in f.pivots:
             if f.category not in ("summary", "insight"):
@@ -361,7 +358,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     # ------------------------------------------------------------------ email <-> username joins
     # An email registered on a service + the person's handle = the likely profile on that service (and when the
     # handle's account there was already found, the two corroborate each other).
-    out += _service_joins(report, findings, excluded, ambiguous, mutate)
+    out += _service_joins(report, findings, excluded, mutate)
 
     # ------------------------------------------------------------------ fusions across sources
     out += _timezone_fusion(primary, findings, excluded)
@@ -405,7 +402,7 @@ def _service_key(text: str) -> str | None:
     return None
 
 
-def _service_joins(report: Report, findings: list[Finding], doubtful: set[str], ambiguous: set[str],
+def _service_joins(report: Report, findings: list[Finding], doubtful: set[str],
                    mutate: bool = True) -> list[Finding]:
     handles = [e.value for e, d, _ in report.entities.values() if e.kind == "username" and str(e) not in doubtful]
     if not handles:

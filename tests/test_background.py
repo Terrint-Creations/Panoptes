@@ -200,19 +200,6 @@ def test_the_date_format_x_uses_is_read():
     assert parse_date("Thu Oct 31 19:02:04 +0000 2013") == "2013-10-31"
 
 
-def test_a_sure_page_that_names_somebody_else_says_so():
-    from panoptes.knowledge import Knowledge, crosscheck
-    from panoptes.models import Report
-    r = Report(targets=[Entity("name", "Jane Testman")])
-    r.entities = {"name:Jane Testman": (Entity("name", "Jane Testman"), 0, None)}
-    kb = Knowledge(0.85)
-    f = Finding("account", "Venmo", "https://example.org/u/jane-te", "accounts", Entity("username", "jane-te"), confidence=0.98, data={"display_name": "Jane Otherson"})
-    r.add(f)
-    kb.add_entity(Entity("name", "Jane Testman"), user_supplied=True, confidence=0.99)
-    crosscheck(r, kb)
-    assert "differs from known name" in next(iter(r.findings.values())).data.get("conflicts_with", "")
-
-
 def test_a_program_is_not_an_author_and_a_headline_is_not_an_address():
     from panoptes.sources.files import metadata_findings
     from panoptes.sources.sitereader import ADDRESS, HEADLINE

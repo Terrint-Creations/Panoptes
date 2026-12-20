@@ -279,7 +279,7 @@ async def page_signals(ctx: Context, url: str) -> dict:
 def _mentions(text: str, who: str, own: str) -> bool:
     """Does `text` refer to @who - ignoring the page's own handle, which may contain `who` as a substring?"""
     # Only explicit references count: "@who" or a link ".../who". A bare word is too often just a fan's
-    # display name ("Linus Torvalds" on a 'linus-torvalds' account says nothing about @torvalds).
+    # display name ("Jane Testman" on a 'jane-testman' account says nothing about @testman).
     t = text.lower().replace(own.lower(), " ")
     return re.search(rf"(?:@|/){re.escape(who.lower())}(?![a-z0-9_.\-])", t) is not None
 

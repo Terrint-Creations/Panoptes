@@ -127,15 +127,38 @@ def respelled(name: str) -> str:
     return " ".join(one(w) for w in name.split())
 
 
+def spelling(word: str) -> str:
+    """A name's last or middle word, so that one letter too many or too few in '-son' makes no difference: 'Bragasson' is 'Bragason' and
+    'Sigurdson' is 'Sigurðsson'. Everybody spells these wrong now and then, and it never makes somebody another person."""
+    w = plain(word)
+    return re.sub(r"s+on$", "son", w) if len(w) > 5 else w
+
+
+def other_spelling(name: str) -> str | None:
+    """The name with its patronymic spelled the other way ('Sturlasson' / 'Sturlason', 'Sigurðson' / 'Sigurðsson'), where the list of parents'
+    names can't say which is right. Icelandic names only: 'Jackson' has no second spelling."""
+    home = icelandic(name) or any(icelandic_patronymic(w) for w in name.split()[1:])
+    out = []
+    for i, w in enumerate(name.split()):
+        low = w.lower()
+        if i and len(w) > 6 and w == respelled(w):
+            stem = plain(w[:-3])                       # 'Jonas' + 'son' as it stands, or 'Jona' + 'son'
+            if low.endswith("asson") and stem not in PARENTS and stem[:-1] not in PARENTS and (home or len(w) > 7):
+                w = w[:-4] + w[-3:]
+            elif home and low.endswith("son") and not low.endswith("sson") and stem not in PARENTS:
+                w = w[:-3] + "s" + w[-3:]
+        out.append(w)
+    new = " ".join(out)
+    return new if new != name else None
+
+
 def listed_forms(name: str) -> list[tuple[str, str]]:
     """(form, what it leaves out) for each way a register may list somebody, the fullest first. Somebody with a
     patronymic and a family name is often listed under only one of them."""
     parts, right = name.split(), respelled(name)
+    out = [(name, "")] + [(x, "") for x in (right if right != name else None, other_spelling(right)) if x]
     if is_quoted(name):
-        return [(name, "")]
-    out = [(name, "")]
-    if right != name:
-        out.append((right, ""))
+        return out                               # quotes rule out other names, not the right spelling of this one
     mid = middle_patronymic(right)
     if mid:
         out.append((f"{parts[0]} {mid}", f"without the family name {parts[-1]}"))
@@ -161,6 +184,8 @@ def written_forms(name: str, country: str | None = None) -> list[tuple[str, str]
     out = [("Web mention (declined)", x) for x in (declined(name) if icelandic(name, country) else [])]
     if respelled(name) != name:
         out.insert(0, ("Web mention (patronymic as usually spelled)", respelled(name)))
+    if other := other_spelling(respelled(name)):
+        out.insert(0, ("Web mention (patronymic spelled the other way)", other))
     if (mid := middle_patronymic(respelled(name))) and not is_quoted(name):
         out += [("Web mention (without the family name)", f"{name.split()[0]} {mid}"),
                 ("Web mention (without the patronymic)", f"{name.split()[0]} {name.split()[-1]}")]
@@ -274,7 +299,7 @@ SITE_WORDS = re.compile(r"(['’]s (closet|profile|page|channel|blog|shop|store|
 
 
 def untitled(name: str) -> str:
-    """'Sen. Cory Booker' and 'Jane Doe, PhD' without what isn't their name. At least a first and a last name stay."""
+    """'Dr. Jane Testman' and 'Jane Doe, PhD' without what isn't their name. At least a first and a last name stay."""
     name = SITE_WORDS.sub("", name or "") or name
     words = (name or "").split()
     def bare(w):
@@ -294,7 +319,7 @@ def quoted(text: str) -> str | None:
 
 
 def _words(name: str) -> list[str]:
-    return [w for w in re.sub(r"[^\w' ]+|_", " ", plain(name.replace("-", ""))).split() if w]
+    return [spelling(w) for w in re.sub(r"[^\w' ]+|_", " ", plain(name.replace("-", ""))).split() if w]
 
 
 def only_these(names) -> None:

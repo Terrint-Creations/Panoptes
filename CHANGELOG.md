@@ -8,6 +8,10 @@ History menu. Searches now reach registers and sites on every continent.
 
 - **A name in quotation marks is that name only.** `"Jane Doe"` leaves out Jane Ann Doe, Jane A. Doe and everyone else with a name in
   between. The search says how many results it left out. In the terminal, use `--exact`.
+- **Misspelled patronymics.** One letter too many or too few ('Bragasson' for 'Bragason', 'Sigurðson' for 'Sigurðsson') is the same person,
+  also inside quotation marks. Both spellings are looked for.
+- **Usernames several people use.** What is found under one is no longer marked down or left unfollowed as a whole; each page is judged by
+  itself. A site that shows a page for every username guessed from a name is marked as proving little.
 - **Names in every alphabet.** Names in Cyrillic, Greek, Hebrew, Arabic, Chinese, Japanese and Korean used to match nothing. They are
   now compared as written, recognised across alphabets (Сергей Петров is Sergei Petrov), and searched in Latin letters as well. Japanese names are read as
   Japanese (佐藤健一 is Kenichi Sato, not a Chinese name), Ukrainian ones as in Ukrainian passports, and where Wikidata knows how

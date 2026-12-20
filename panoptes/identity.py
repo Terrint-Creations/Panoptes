@@ -172,7 +172,8 @@ def _initial_of(a: str, b: str) -> bool:
 
 
 def _token_same(a: str, b: str) -> bool:
-    return a == b or _initial_of(a, b)
+    from panoptes.names import spelling
+    return a == b or _initial_of(a, b) or spelling(a) == spelling(b)
 
 
 # everyday short forms of first names (English and Nordic): the same person writes 'Bill' on one site and 'William'
@@ -278,7 +279,8 @@ def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozense
         # a single word ('Gunnar', a nickname) is shared by thousands of people
         return 0.2 if set(x) & set(y) and len((x + y)[0]) > 3 else 0.0
     first = _token_same(x[0], y[0])
-    last = x[-1] == y[-1]
+    from panoptes.names import spelling
+    last = spelling(x[-1]) == spelling(y[-1])
     if not (first and last):
         # 'Jane Doe' and 'Doe Jane'; a surname written first
         if set(x) == set(y) or _put_together(a) & _put_together(b):

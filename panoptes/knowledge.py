@@ -184,7 +184,7 @@ class Knowledge:
 
         Sharing a first or middle name ("Anna Smith" vs "Maria Anna Jones") is NOT a match -
         given names are common; surnames (and Icelandic patronymics) are what identify a person."""
-        from panoptes.names import untitled
+        from panoptes.names import spelling, untitled
         display = untitled(display)
         known = self.user_names() or self.trusted_values("name")
         if any(_written_otherwise(display, n) for n in known):
@@ -194,7 +194,7 @@ class Knowledge:
         if len(d) < 2 or not names or set(d) & GENERIC_NAMES:
             return None
         for n in names:
-            if len(n) >= 2 and d[-1] == n[-1]:
+            if len(n) >= 2 and spelling(d[-1]) == spelling(n[-1]):
                 return None          # same surname
             if len(n) >= 2 and d[:2] == n[:2]:
                 return None          # same first two names ('Jane Doe Photography', 'Jane Doe Smith')
@@ -370,7 +370,7 @@ def _host(url: str | None) -> str:
 
 
 def ambiguous_handles(report: Report) -> set[str]:
-    """Usernames that clearly belong to several different people (common handles like 'torvalds' or 'ken').
+    """Usernames that clearly belong to several different people (common handles like 'anna' or 'ken').
 
     Signals: account profiles naming people with no name in common, or an enormous number of hits."""
     out = set()
@@ -547,18 +547,17 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
     Returns the findings that changed (already updated in place)."""
     changed = []
     for f in list(report.findings.values()):
-        if f.category not in ("account", "profile", "email", "related-domain"):
+        if f.category not in ("account", "profile", "email", "related-domain") or f.confidence >= 0.97:
             continue
-        sure = f.confidence >= 0.97             # nothing left to raise, but the page may still name somebody else
         text = " ".join(str(x) for x in (f.title, f.value, f.data.get("page_title", ""), f.data.get("page_desc", ""),
                                          f.data.get("display_name", "")))
         own = f.target.value if f.target.kind == "username" else None
         hits = [h for h in kb.evidence_in(text, exclude_username=own, exclude_value=f.value,
                                           from_sources=set(f.sources) - {"cross-check"})
-                if h not in f.data.get("corroborated_by", [])] if not sure else []
+                if h not in f.data.get("corroborated_by", [])]
         if own:
             handle = re.sub(r"[^a-z0-9]", "", own.lower())
-            # A handle generated from the name ("linus-torvalds") trivially "contains" the name - not evidence.
+            # A handle generated from the name ("jane-testman") trivially "contains" the name - not evidence.
             hits = [h for h in hits if not (h.startswith("name ") and all(
                 tok in handle for tok in norm_text(h[6:-1]).split()))]
         if f.target.kind != "username":
@@ -570,7 +569,7 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
             f.sources.add("cross-check")
             changed.append(f)
         display = f.data.get("display_name") or (f.value if f.category == "profile" and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)) else "")
-        fuller = kb.fuller_name(display) if display and not sure else None
+        fuller = kb.fuller_name(display) if display else None
         if fuller and "fuller name" not in " ".join(f.data.get("corroborated_by", [])):
             # 'Jane Mary Doe' on the subject's own account: the same person's fuller name - a sharper lead
             f.data.setdefault("corroborated_by", []).append(f"fuller name of '{fuller}'")
@@ -589,8 +588,24 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
     changed += _shows_subject_contact(report, kb)
     changed += _namesake_listings(report, kb)
     changed += _before_birth(report)
+    changed += _says_yes_to_all(report)
     _same_record(report)
     return changed
+
+
+def _says_yes_to_all(report: Report) -> list[Finding]:
+    """Nobody signs up as 'jane.doe', 'janedoe' and 'jane_doe' on one site: a site that has three handles guessed from one name answers yes
+    to any handle. The accounts stay listed, as the weak leads they are."""
+    guessed = set(report.meta.get("speculative", []))
+    sites: dict[str, list[Finding]] = {}
+    for f in report.findings.values():
+        if f.category == "account" and str(f.target) in guessed and not f.data.get("corroborated_by") and not f.data.get("display_name"):
+            sites.setdefault(f.title, []).append(f)
+    out = [f for fs in sites.values() if len({f.target.value.lower() for f in fs}) >= 3 for f in fs if not f.data.get("says_yes_to_all")]
+    for f in out:
+        f.confidence = min(f.confidence, 0.15)
+        f.data.update(says_yes_to_all=True, note="this site shows a page for every handle guessed from the name, so it proves little")
+    return out
 
 
 def _before_birth(report: Report) -> list[Finding]:

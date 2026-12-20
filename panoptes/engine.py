@@ -492,6 +492,10 @@ class Engine:
             names = ", ".join(f'"{n}"' for n in report.meta["exact_names"])
             lines.append(f"Only {names}, as you put the name in quotation marks: {report.meta.get('left_out', 0)} result(s) about "
                          "people with another name in between were left out.")
+            from panoptes.names import other_spelling, respelled
+            also = [x for n in report.meta["exact_names"] for x in (respelled(n), other_spelling(respelled(n))) if x and x != n]
+            if also:
+                lines.append("The same name in its other spelling was looked for too: " + ", ".join(dict.fromkeys(also)) + ".")
         used = st.get("used", {})
         if used:
             via = "the local browser" if st.get("local") else "a search API" if st.get("keyed") else "free search engines"
@@ -766,13 +770,12 @@ class Engine:
         candidates: dict[tuple, tuple[Entity, str, float]] = {}
         from panoptes.identity import resolve
         who = resolve(report) if self.options.cooperative else None
-        doubtful, ambiguous, unsettled, settled, same = set(), set(), set(), set(), set()
+        doubtful, unsettled, settled, same = set(), set(), set(), set()
         from panoptes.knowledge import confirmed_handles
         sure = confirmed_handles(report) if self.options.cooperative else {}
         if self.options.cooperative:
-            from panoptes.knowledge import ambiguous_handles, doubtful_entities, owned
+            from panoptes.knowledge import doubtful_entities
             doubtful = doubtful_entities(report)
-            ambiguous = ambiguous_handles(report)
             told = report.meta.setdefault("told", [])     # each note once, however often this runs
             for key in sorted(doubtful):
                 if f"doubt:{key}" in told:
@@ -781,12 +784,6 @@ class Engine:
                 self.events.on_log("info", f"not following leads from {key}: " + (
                     "it is a guess that nothing has tied to the subject yet" if key in report.meta.get("speculative", [])
                     else "its profiles name a different person"))
-            for key in sorted(ambiguous - doubtful):
-                if f"amb:{key}" in told:
-                    continue
-                told.append(f"amb:{key}")
-                self.events.on_log("info", f"{key} is shared by several different people - leads from accounts not "
-                                           f"tied to the subject are searched as unverified")
         name_leads = {p.value for f in report.findings.values() for p in f.pivots if p.kind == "name"}
         tied_names = {p.value for f in report.findings.values() for p in f.pivots if p.kind == "name"
                       and any("fuller name of" in str(x) for x in f.data.get("corroborated_by", []))}
@@ -796,7 +793,6 @@ class Engine:
                        if f.category in ("alias", "profile") and "name" in f.title.lower() + " display title"}
         from panoptes.sources.registries import registered_in
         from panoptes.sources.sitedb import platform_hosts
-        tied: dict = {}
         for f in report.findings.values():
             floor = max(self.options.pivot_min_confidence, min_conf or 0)
             made = f.title == "Username candidate" and min_conf is not None and f.confidence >= self.options.pivot_min_confidence
@@ -806,9 +802,6 @@ class Engine:
                     and any(p.kind == "company" and registered_in(p.value) for p in f.pivots)):
                 continue
             if str(f.target) in doubtful:
-                continue
-            shared = bool(ambiguous) and not owned(report, f, ambiguous, tied)
-            if shared and (f.confidence < 0.75 or min_conf is not None):
                 continue
             if f.data.get("conflicts_with"):
                 continue  # don't follow leads out of findings that look like a different person
@@ -840,17 +833,13 @@ class Engine:
                 if p.kind == "name" and (plain := untitled(p.value)) != p.value:
                     p = Entity("name", plain, exact=p.exact)
                     if p.key() in report.entities:
-                        continue              # 'Senator Cory Booker' is being searched already
+                        continue              # 'Dr. Jane Testman' is being searched already
                 if p.kind == "name":
                     from panoptes.knowledge import looks_like_name
                     if not looks_like_name(p.value) or _truncated(p.value, name_leads):
                         continue          # 'Jane Doe Photographer' / 'Jane Doe Smi' aren't people to search
                 whose = who.of(f) if who else None
-                if whose is not None and whose < 0.6 and not shared:      # probably somebody else's page: still searched, but labelled
-                    unsettled.add(p.key())
-                elif shared:          # a handle several people use: its names and addresses are searched, as unverified leads
-                    if p.kind not in ("name", "email"):
-                        continue
+                if whose is not None and whose < 0.6:      # probably somebody else's page: still searched, but labelled
                     unsettled.add(p.key())
                 elif p.kind != "name" or f.confidence >= 0.9 or f.data.get("corroborated_by"):
                     settled.add(p.key())

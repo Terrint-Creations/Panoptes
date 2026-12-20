@@ -521,3 +521,40 @@ def test_an_archive_record_from_before_the_birth_is_marked_once_the_year_is_know
     r.add(Finding("profile", "Born", "1970-02-03", "wikidata", Entity("name", "Jane Testman"), 0.9))
     crosscheck(r, kb)
     assert record.confidence == 0.1 and "before the subject was born (1970)" in record.data["note"]
+
+
+def test_a_site_with_every_guessed_handle_proves_nothing_but_stays_listed():
+    from panoptes.knowledge import Knowledge, crosscheck
+    from panoptes.models import Finding, Report
+    r = Report(targets=[Entity("name", "Jane Testman")])
+    handles = ["janetestman", "jane.testman", "jane_testman"]
+    r.meta["speculative"] = [f"username:{h}" for h in handles]
+    for h in handles:
+        r.add(Finding("account", "Yes Site", f"https://yes.example/{h}", "accounts", Entity("username", h), 0.45, f"https://yes.example/{h}"))
+    r.add(Finding("account", "Real Site", "https://real.example/jane.testman", "accounts", Entity("username", "jane.testman"), 0.45))
+    crosscheck(r, Knowledge(0.85))
+    by = {f.value: f for f in r.findings.values()}
+    assert len(by) == 4 and by["https://real.example/jane.testman"].confidence == 0.45
+    assert all(by[f"https://yes.example/{h}"].confidence == 0.15 for h in handles)
+
+
+def test_one_letter_too_many_in_a_patronymic_is_the_same_person_also_in_quotes():
+    from panoptes.identity import name_evidence
+    from panoptes.names import listed_forms, not_the_quoted, only_these, other_middle
+    from panoptes.sources.works import same_one
+    pairs = (("Dagur Bragasson Testowski", "Dagur Bragason Testowski"), ("Dagur Sturlasson Testowski", "Dagur Sturlason Testowski"),
+             ("Dagur Sigurðson", "Dagur Sigurðsson"), ("Dagur Tómason", "Dagur Tómasson"))
+    try:
+        for quotes in (False, True):
+            for typed, right in pairs:
+                only_these([typed] if quotes else [])
+                assert same_one(right, typed) and not other_middle(typed, right) and not not_the_quoted(right), (typed, quotes)
+                assert right in [f for f, _ in listed_forms(typed)], (typed, quotes)
+                assert name_evidence(typed.lower(), right.lower(), []) > 0
+        only_these(["Dagur Bragasson Testowski"])
+        assert not_the_quoted("Dagur Jónsson Testowski") and other_middle("Dagur Bragasson Testowski", "Dagur Jónsson Testowski")
+        only_these([])
+        assert [f for f, _ in listed_forms("Jane Jackson")] == ["Jane Jackson"]        # no Icelander: nothing to put right
+        assert not same_one("Dagur Jónsson", "Dagur Jensson")
+    finally:
+        only_these([])

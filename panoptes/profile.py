@@ -517,11 +517,10 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
     if report is None:
         return Profile(sections=[], headline={}, findings=0, entities=0, final=bool(final))
     from panoptes.correlate import correlate
-    from panoptes.knowledge import ambiguous_handles, doubtful_entities, employers, owned
+    from panoptes.knowledge import doubtful_entities, employers
     findings = [f for f in list(report.findings.values()) if f.category not in ("summary", "insight")]
     findings += [x for f in findings for x in data_facts(f)]
     doubtful = doubtful_entities(report) | unconfirmed_guesses(report)
-    ambiguous = ambiguous_handles(report)
     organisations = employers(report)
     from panoptes.identity import resolve
     who = resolve(report)
@@ -615,7 +614,6 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
     # Only names that correlation actually voted for are "Name"; any other display name is an alias.
     voted = {_fold(f.value) for f in synthesized if f.category == "summary" and f.title == "Name"}
     voted |= {_fold(e.value) for e, d, _ in list(report.entities.values()) if e.kind == "name" and d == 0}
-    tied: dict = {}
     for f in findings:
         sec = route(f, doubtful)
         key, label, value = _item_key(sec, f)
@@ -627,13 +625,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         elif str(f.target) in organisations and sec in ("identity", "contact", "places", "social", "gaming", "dev", "accounts", "details",
                                                         "vehicles", "finance", "infra"):
             sec, key, label = "work", f"org:{f.target}:{key}", f"{f.target.value}: {f.title}"     # the employer's, not the person's
-        conf = None
-        if who.of(f) is None and ambiguous and sec not in ("unverified", "accounts") and not owned(report, f, ambiguous, tied):
-            # A handle several people use: details from accounts not tied to the subject may be a namesake's.
-            conf = round(f.confidence * 0.6, 3)
-        item = add(sec, key, label, value, f, conf=conf)
-        if conf is not None and not item.note:
-            item.note = f"from {f.target}, a handle several people use - may describe someone else"
+        add(sec, key, label, value, f)
 
     _apply_ownership(buckets, who)
     timeline = _timeline(findings, doubtful)
