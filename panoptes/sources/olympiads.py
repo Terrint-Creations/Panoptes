@@ -16,6 +16,7 @@ from panoptes.sources.interests import country_name
 from panoptes.sources.works import _Named, same_one
 
 IMO, IOI, IPHO = "https://www.imo-official.org", "https://stats.ioinformatics.org", "https://ipho-unofficial.org"
+KATTIS = "https://open.kattis.com"
 AWARDS = {"hm": "honourable mention"}
 # a contestant must be younger than this on a day in early summer (each olympiad's regulations)
 UNDER = {"IMO": 20, "IOI": 21, "IPhO": 20}
@@ -52,7 +53,7 @@ class OlympiadSource(_Named):
     kinds = ("name",)
     stage = "enrich"                     # the results are kept by country
     description = ("Contestants of the International Olympiads in mathematics, informatics and physics, by country: year, rank, "
-                   "award, and the earliest year they can have been born")
+                   "award, and the earliest year they can have been born; and each country's best programmers on Kattis, with their university")
 
     async def search(self, entity: Entity, ctx: Context):
         if len(entity.value.split()) < 2:
@@ -60,7 +61,7 @@ class OlympiadSource(_Named):
         async for f in super().search(entity, ctx):
             yield f
 
-    async def _code(self, ctx: Context, site: str, page: str, pattern: str) -> str | None:
+    async def _code(self, ctx: Context, site: str, page: str, pattern: str, swapped: bool = False) -> str | None:
         """The site's own three letters for the subject's country, from its list of countries."""
         name = country_name(ctx.knowledge.country_code()) if ctx.knowledge and ctx.knowledge.country_code() else None
         if not name:
@@ -68,7 +69,8 @@ class OlympiadSource(_Named):
 
         async def read():
             r = await patient_get(ctx, page, headers=PAGE_HEADERS, timeout=30)
-            return {SAME.get(n := _plain(label), n).lower(): code for code, label in re.findall(pattern, r.text, re.S)}
+            return {SAME.get(n := _plain(label), n).lower(): code for code, label in (
+                x[::-1] if swapped else x for x in re.findall(pattern, r.text, re.S))}
         codes = await ctx.once(f"olympiad countries {site}", read)
         return codes.get(SAME.get(name, name).lower())
 
@@ -120,6 +122,22 @@ class OlympiadSource(_Named):
         url = f"{IPHO}/countries/{code}/individual"
         hits = [(_plain(r[0]), _plain(r[1]), _plain(r[3]), url) for r in _rows(await self._page(ctx, url)) if len(r) > 3]
         return self._told(e, "IPhO", "International Physics Olympiad", [h for h in hits if h[0].isdigit() and same_one(h[1], e.value)])
+
+    async def _on_kattis(self, e, ctx):
+        """Kattis, where universities and contests set programming problems: the hundred best of each country, with school or employer. Only the
+        ranking is read: the site's rules close the users' own pages to tools."""
+        code = await self._code(ctx, "kattis", f"{KATTIS}/ranklist/countries", r'"text":\s*"([^"]+)",\s*"url":\s*"\\?/countries\\?/([A-Z]{3})"', swapped=True)
+        if not code:
+            return []
+        url, out = f"{KATTIS}/countries/{code}", []
+        for row in _rows(await self._page(ctx, url)):
+            who = re.search(r'href="(/users/[^"]+)" title="([^"]+)"', " ".join(row))
+            if who and same_one(name := _plain(who[2]), e.value):
+                place = country_name(ctx.knowledge.country_code())
+                out.append(self._f(e, "record", "Competitive programmer (Kattis)", " · ".join(x for x in (
+                    name, _plain(row[3]) if len(row) > 3 else "", f"{_plain(row[4])} points" if len(row) > 4 else "",
+                    f"no. {_plain(row[0])} in {place}") if x), KATTIS + who[1], 0.55, person=name, affiliation=_plain(row[3]) if len(row) > 3 else "", country=place))
+        return out
 
     async def finalize(self, ctx: Context, report: Report) -> list[Finding]:
         mark_too_early(report)

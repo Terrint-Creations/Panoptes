@@ -24,7 +24,7 @@ WORDPRESS = {"fri.is": "Icelandic athletics association", "www.golf.is": "Icelan
              "www.karfan.is": "Karfan (basketball)", "www.sunnlenska.is": "Sunnlenska", "www.trolli.is": "Trölli",
              "www.fjardarfrettir.is": "Fjarðarfréttir", "www.lifdununa.is": "Lifðu núna",
              "www.utvarpsaga.is": "Útvarp Saga", "kopavogsbladid.is": "Kópavogsblaðið", "legstadaleit.is": "Legstaðaleit",
-             "nutiminn.is": "Nútíminn", "frettin.is": "Fréttin"}
+             "nutiminn.is": "Nútíminn", "frettin.is": "Fréttin", "www.ru.is": "Reykjavík University"}
 SLOW = ("nutiminn.is",)                   # takes 20 seconds to answer: the others aren't kept waiting for it
 FEEDS = {"skak.is": "Skák.is (chess)", "glatkistan.com": "Glatkistan (music history)"}
 MOYA = {"www.akureyri.net": "Akureyri.net", "www.feykir.is": "Feykir"}
@@ -58,7 +58,7 @@ class IcelandLocalSource(_People):
     name = "iceland-local"
     country = "IS"
     countries = {"IS"}
-    description = ("Iceland close up, by name in every declined form: local papers and Heimildin, Nútíminn and Fréttin, university theses with the author's birth year (Skemman), research (Opin vísindi), the athletics, golf, "
+    description = ("Iceland close up, by name in every declined form: local papers, Reykjavík University's news and Heimildin, Nútíminn and Fréttin, university theses with the author's birth year (Skemman), research (Opin vísindi), the athletics, golf, "
                    "basketball and chess sites, music history, graves, upcoming court hearings, forced sales, homes let to guests "
                    "with their address, certified tradespeople, and the registers of lawyers, estate agents, brokers, "
                    "driving instructors and everybody licensed to work in health care, with date of birth")

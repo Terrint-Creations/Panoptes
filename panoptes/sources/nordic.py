@@ -118,14 +118,35 @@ class _People(_Named):
     async def search(self, entity: Entity, ctx: Context):
         if len(entity.value.split()) < 2 or not concerns(ctx, entity.value, self.countries, self.unknown):
             return
-        async for f in super().search(entity, ctx):
-            yield f
         if "IS" not in self.countries:
+            async for f in super().search(entity, ctx):
+                yield f
             return
         # 'Jakob Bragason Nowak' is also written 'Jakob Bragason' and 'Jakob Nowak', and papers pick either
         from panoptes.names import listed_forms, other_middle
-        for form, missing in listed_forms(entity.value)[1:]:
-            async for f in super().search(Entity("name", form), ctx):
+        forms = listed_forms(entity.value)
+        found: asyncio.Queue = asyncio.Queue()
+        ask = super().search
+
+        async def look(form, missing, first):
+            """The forms are asked side by side: one after the other, a search with a time limit never got to the last ones."""
+            try:
+                async for f in ask(entity if first else Entity("name", form), ctx):
+                    await found.put((f, form, missing, first))
+            finally:
+                found.put_nowait(None)
+        jobs = [asyncio.ensure_future(look(form, missing, not i)) for i, (form, missing) in enumerate(forms)]
+        left = len(jobs)
+        try:
+            while left:
+                got = await found.get()
+                if got is None:
+                    left -= 1
+                    continue
+                f, form, missing, first = got
+                if first:
+                    yield f
+                    continue
                 shown = next((f.data[k] for k in ("listed_name", "person", "name") if isinstance(f.data.get(k), str)), "")
                 if shown and other_middle(entity.value, shown):
                     continue
@@ -134,6 +155,11 @@ class _People(_Named):
                     f.confidence = round(f.confidence * 0.65, 3)
                     f.data["note"] = f"named as {form}, {missing} - may be a namesake"
                 yield f
+            for j in jobs:
+                j.result()                         # a failure is reported, as it was when the forms were asked in turn
+        finally:
+            for j in jobs:
+                j.cancel()
 
     def _mail(self, e, site, mail, url, name) -> Finding:
         return self._f(e, "email", f"Email ({site})", mail, url, 0.5, [Entity("email", mail)], listed_name=name)

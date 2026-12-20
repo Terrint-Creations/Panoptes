@@ -229,3 +229,52 @@ def test_a_link_page_with_one_broken_link_still_gives_the_others(monkeypatch):
     async def go():
         return [f async for f in cls().search(Entity("username", "testhandle"), Ctx())]
     assert [f.value for f in asyncio.run(go())] == ["https://example.org/jane"]
+
+
+def test_every_form_of_an_icelandic_name_is_asked_at_once():
+    from panoptes.names import only_these
+    from panoptes.sources import nordic
+    asked, together = [], []
+
+    class Paper(nordic._People):
+        name = "paper"
+        countries = {"IS"}
+        unknown = True
+
+        async def _on_paper(self, e, ctx):
+            asked.append(e.value)
+            await asyncio.sleep(0.05)
+            together.append(len(asked))
+            return [self._f(e, "news", "Paper", e.value, None, 0.5, person=e.value)]
+    ctx = type("C", (), {"knowledge": None})()
+
+    async def go(name):
+        return [f async for f in Paper().search(Entity("name", name), ctx)]
+    found = {f.value: f for f in asyncio.run(go("Dagur Bragasson Testowski"))}
+    assert set(found) == {"Dagur Bragasson Testowski", "Dagur Bragason Testowski", "Dagur Bragason", "Dagur Testowski"} and together[0] == 4
+    assert found["Dagur Bragason"].confidence < found["Dagur Bragason Testowski"].confidence == 0.5
+    assert all(f.target.value == "Dagur Bragasson Testowski" for f in found.values())
+    try:
+        only_these(["Dagur Bragasson Testowski"])
+        assert {f.value for f in asyncio.run(go("Dagur Bragasson Testowski"))} == {"Dagur Bragasson Testowski", "Dagur Bragason Testowski"}
+    finally:
+        only_these([])
+
+
+def test_kattis_ranking_gives_the_university(monkeypatch):
+    from panoptes.sources import olympiads
+    pages = {"ranklist/countries": '"text": "Testland", "url": "\\/countries\\/TST" } , {', "countries/TST":
+             '<tr><td>7</td><td><a href="/users/jane" title="Jane Testman">Jane Testman</a></td><td></td><td>Sample University</td><td>1,234.5</td></tr>'}
+
+    async def get(ctx, url, **kw):
+        return type("R", (), {"status_code": 200, "text": next(v for k, v in pages.items() if url.endswith(k))})()
+    monkeypatch.setattr(olympiads, "patient_get", get)
+    monkeypatch.setattr(olympiads, "country_name", lambda cc: "Testland")
+
+    class Ctx:
+        knowledge = type("K", (), {"country_code": lambda self: "TS"})()
+
+        async def once(self, key, make):
+            return await make()
+    found = asyncio.run(olympiads.OlympiadSource()._on_kattis(JANE, Ctx()))
+    assert [f.value for f in found] == ["Jane Testman · Sample University · 1,234.5 points · no. 7 in Testland"]
