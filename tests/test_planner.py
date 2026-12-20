@@ -143,3 +143,30 @@ def test_handles_take_turns_and_cut_ones_are_completed(monkeypatch, tmp_path):
     for p in people:
         assert {k for u, k in checks if u == p.value} == {s.key for s in sites}, p
     assert len(checks) > 180 and not e._missed           # some were cut short and started over
+
+
+def test_a_handle_stopped_for_another_is_noted_even_if_nobody_waits_afterwards(monkeypatch):
+    from panoptes.sources import accounts
+
+    monkeypatch.setattr(accounts, "load_stats", lambda: {})
+    monkeypatch.setattr(accounts, "save_stats", lambda s: None)
+    monkeypatch.setattr(accounts, "likelihood", lambda s, st: 0)
+    monkeypatch.setattr(accounts, "_effective", lambda u, r: u)
+    monkeypatch.setattr(accounts, "_walled", lambda c, r: False)
+    rule = type("R", (), {"db": "d", "applies_to": lambda s, u: True})()
+    sites = [type("S", (), {"key": f"s{i}", "rules": [rule]})() for i in range(30)]
+
+    class Acc(accounts.AccountsSource):
+        async def _catalog(self, ctx):
+            return sites
+
+        async def _check_site(self, ctx, site, rules, username, timeout=None, fetch=None):
+            return site, None, False
+    answers = iter([False] * 5 + [True])                # somebody waits for one moment only
+    ctx = type("Ctx", (), {"options": SearchOptions(), "report": None, "shared": {}, "partial": set(), "log": lambda *a: None,
+                           "progress": lambda *a: None, "lock": lambda self, k: asyncio.Lock()})()
+
+    async def go():
+        return [f async for f in Acc()._search(Entity("username", "testhandle"), ctx, lambda: next(answers, False))]
+    asyncio.run(go())
+    assert ctx.partial == {("accounts", "username:testhandle")}

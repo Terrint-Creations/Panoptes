@@ -323,21 +323,25 @@ class AccountsSource(Source):
         checked: set[str] = set()
         dead_now = ctx.shared.setdefault("dead-sites", set())   # unreachable for an earlier username this search
         started = time.monotonic()
+        cut = False                      # stopped for another handle. Noted when it happens: asked afterwards, nobody may be waiting any more
 
         async def run_pass(batch, timeout, label, fetch=None):
             """A fixed pool of workers takes the sites most-likely-first and checks each one completely - the
             hit, then its random-name verification - before taking the next. (Queueing every site at once put
             each hit's verification behind thousands of other checks, so the first account showed up only when
             the whole pass was nearly done.)"""
-            nonlocal done, found
+            nonlocal done, found, cut
             order = list(batch)
             out: asyncio.Queue = asyncio.Queue()
             width = max(8, min(len(order), ctx.options.concurrency))
             position = 0
 
             async def worker():
-                nonlocal position
-                while position < len(order) and not over():
+                nonlocal position, cut
+                while position < len(order):
+                    if cut or over():
+                        cut = True
+                        break
                     s, r = order[position]
                     position += 1
                     try:
@@ -385,15 +389,15 @@ class AccountsSource(Source):
                 f"{len(retry)} slow/blocked sites" + (" will be re-checked with a longer timeout" if two_pass else ""))
         if not two_pass:
             dead_now.update(unanswered)
-        if over():
-            ctx.partial.add((self.name, str(entity)))
-            ctx.log(f"accounts: '{username}' checked on {len(checked)} of {len(jobs)} sites - other handles get their "
-                    "turn now, the rest follows if there's time")
-        elif two_pass and retry:
+        if not cut and two_pass and retry:
             total += len(retry)
             async for f in run_pass(retry, ctx.options.timeout, "thorough"):
                 yield f
             ctx.log(f"accounts: pass 2 done - {found} accounts total for '{username}'")
+        if cut:
+            ctx.partial.add((self.name, str(entity)))
+            ctx.log(f"accounts: '{username}' checked on {len(checked)} of {len(jobs)} sites - other handles get their "
+                    "turn now, the rest follows if there's time")
 
         # Sites that answered with a bot wall: handed to walled-accounts, which checks them through the local
         # browser while the next stage already runs.
