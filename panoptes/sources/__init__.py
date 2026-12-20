@@ -14,11 +14,13 @@ from panoptes.sources.company import (CompaniesHouseSource, EDGARSource, GLEIFSo
                                       OpenCorporatesSource, OpenSanctionsSource)
 from panoptes.sources.community import CommunityProfilesSource
 from panoptes.sources.crypto import CryptoWalletSource, Web3IdentitySource
+from panoptes.sources.education import CertificatesSource, EducationSource
 from panoptes.sources.exposure import ExposureInferenceSource, RansomwareSource, SiteBreachSource
 from panoptes.sources.infra import (ASNSource, MailSecuritySource, ThreatFeedsSource, VulnIntelSource, WebSecuritySource)
 from panoptes.sources.objects import HashLookupSource, MacVendorSource, VINSource
 from panoptes.sources.works import EmailFootprintSource, OrganisationRecordsSource, PublishedWorksSource
 from panoptes.sources.forums import EmailTracesSource, ForumProfilesSource
+from panoptes.sources.justice import CourtRecordsSource, LicencesSource, WatchListsSource
 from panoptes.sources.localpress import BritainSource, GermanySource, IcelandLocalSource
 from panoptes.sources.nordic import EuropeSource, IcelandSource, NordicSource
 from panoptes.sources.pursuits import PursuitsSource
@@ -114,7 +116,8 @@ SOURCES: list[Source] = [
     # cars, aircraft, flights
     VehicleRegisterSource(), AircraftSource(), FlightSource(), OwnedVehiclesSource(),
     ShipRegisterSource(), UKFleetSource(), OwnedBoatsSource(), HomesSource(), PropertyOwnersSource(), AtAddressSource(),
-    CivicRecordsSource(), WorldRegistersSource(), WorldCompaniesSource(),
+    CivicRecordsSource(), WorldRegistersSource(), WorldCompaniesSource(), EducationSource(), CertificatesSource(),
+    LicencesSource(), CourtRecordsSource(), WatchListsSource(),
     IcelandLandSource(), ReykjavikSource(), ReykjavikRaceSource(), TourismSource(), TransportSource(), AddressRegistersSource(),
     RaceResultsSource(), IntellectualPropertySource(),
     # links, tracking IDs, ID and account numbers

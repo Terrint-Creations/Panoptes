@@ -86,6 +86,14 @@ REGISTERS = (
              old=True),
     Register("IE", "624c9044-c4f2-4c85-a4e4-e166d915b789", "Liquor licence, Ireland", ("Licensee Name",), ("Description", "Trading Name"),
              ("Address 1", "Address 2", "Address 3", "County"), "", (("licence", "Licence Ref"),)),
+    Register("AU-QLD", "89c60504-76f5-4a71-98e6-9179c87b1a91", "Teacher, Queensland archives", ("Given names", "LAST Name"), ("Notes",), (), "Start Year",
+             (("until", "End Year"),), old=True),
+    Register("AU-QLD", "a4be3485-fade-4b7a-b55c-77351449c979", "Pharmacy apprentice, Queensland archives", ("Given names", "Last name"), ("Type", "Notes"), ("Locality",), "Date",
+             old=True),
+    Register("AU-QLD", "a4d24e21-3105-403c-91b5-6d6f9ee6c4bb", "Nursing examination, Queensland archives", ("Given names", "Last name"), ("Type", "Notes"), ("District",), "Date",
+             (("age", "Age"),), old=True),
+    Register("AU-QLD", "f79328f8-faa0-4465-8e9d-b9a65f3ab386", "Convict transported to Moreton Bay, Queensland archives", ("Given Names", "LAST Name"), ("Ship", "Notes"),
+             ("Native place",), "Date of Conviction", (("age", "Age"),), old=True),
 )
 
 

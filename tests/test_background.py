@@ -1,0 +1,151 @@
+"""Schools, degrees, certificates, licences and court records. The people are invented."""
+import asyncio
+import csv
+
+import pytest
+
+from panoptes.engine import Events
+from panoptes.models import Entity, Finding
+from panoptes.profile import route
+from panoptes.sources import education, justice
+from panoptes.sources.base import Context, SearchOptions
+
+JANE = Entity("name", "Jane Testman")
+
+
+class Reply:
+    def __init__(self, data=None, text="", kind="application/json"):
+        self._data, self.text, self.status_code, self.headers, self.content = data, text, 200, {"content-type": kind}, text.encode()
+
+    def json(self):
+        return self._data
+
+    def raise_for_status(self):
+        pass
+
+
+def ask(monkeypatch, source, entity, answers, module=education, report=None):
+    """Runs a source against canned answers, by a piece of the address."""
+    async def get(ctx, url, **kw):
+        return next((r for part, r in answers.items() if part in url), Reply({}))
+
+    class Ctx(Context):
+        async def get(self, url, **kw):
+            return await get(self, url, **kw)
+
+        async def post(self, url, **kw):
+            return await get(self, url, **kw)
+    for mod in ("panoptes.sources.works", "panoptes.sources.homes", "panoptes.sources.community", "panoptes.sources.education", "panoptes.sources.justice"):
+        monkeypatch.setattr(f"{mod}.patient_get", get, raising=False)
+
+    async def go():
+        ctx = Ctx(None, {}, SearchOptions(), Events())
+        ctx.report = report
+        return [f async for f in source.search(entity, ctx)]
+    return asyncio.run(go())
+
+
+def test_a_catalogue_entry_is_turned_into_a_name():
+    assert education.turned("Testman, Jane Ann, 1956- [Verfasser]") == "Jane Ann Testman"
+    assert education.turned("Jane Testman") == "Jane Testman"
+    assert justice.turned("TESTMAN, Jane Ann") == "Jane Ann Testman"
+
+
+def test_degrees_from_orcid_say_where_what_and_when(monkeypatch):
+    record = {"activities-summary": {"educations": {"affiliation-group": [{"summaries": [{"education-summary": {
+        "department-name": "Physics", "role-title": "PhD", "start-date": {"year": {"value": "2001"}}, "end-date": {"year": {"value": "2005"}},
+        "organization": {"name": "Testburg University", "address": {"city": "Testburg", "country": "NO"}},
+        "source": {"source-client-id": {"path": "x"}, "source-name": {"value": "Testburg University"}}}}]}]}}, "person": {}}
+    found = ask(monkeypatch, education.EducationSource(), JANE, {
+        "/record": Reply(record), "expanded-search": Reply({"expanded-result": [{"orcid-id": "0000-0001", "given-names": "Jane", "family-names": "Testman"},
+                                                                                {"orcid-id": "0000-0002", "given-names": "Janet", "family-names": "Testman"}]})})
+    degree = [f for f in found if f.title == "Education (ORCID)"]
+    assert len(degree) == 1 and degree[0].value == "Testburg University"
+    assert degree[0].data["role"] == "PhD" and degree[0].data["years"] == "2001-2005" and degree[0].data["confirmed_by"] == "Testburg University"
+
+
+def test_one_thesis_in_two_catalogues_is_one_thesis(monkeypatch):
+    book = {"authors": [{"fullName": "Testman, Jane"}], "mainTitle": "On invented people", "publisher": "Testburg University", "publicationDate": "2005-06-01", "instances": []}
+    found = ask(monkeypatch, education.EducationSource(), JANE, {
+        "researchProducts": Reply({"results": [book]}),
+        "xsearch": Reply({"xsearch": {"list": [{"creator": "Testman, Jane, 1975-", "title": "On invented people", "publisher": "Testburg", "date": "c2005."}]}})})
+    theses = [f for f in found if f.title.startswith("Thesis")]
+    assert len(theses) == 1 and theses[0].data["date"] == "2005"
+
+
+def test_a_yearbook_counts_for_more_when_the_age_fits(monkeypatch):
+    from panoptes.models import Report
+    hit = {"fields": {"title": "Testburg High School Yearbook", "year": 1974, "__href__": "/details/x"}, "highlight": {"text": ["{{{Jane Testman}}}, Otto Prufer"]}}
+    answer = {"page_production": Reply({"response": {"body": {"hits": {"total": 1, "hits": [hit]}}}})}
+    assert ask(monkeypatch, education.EducationSource(), JANE, answer)[0].confidence == 0.3
+    r = Report([JANE])
+    r.add(Finding("profile", "Born", "1957-03-02", "t", JANE, 0.8))
+    f = ask(monkeypatch, education.EducationSource(), JANE, answer, report=r)[0]
+    assert f.confidence == 0.55 and f.data["age_then"] == 17 and "{" not in f.data["snippet"] and f.url == "https://archive.org/details/x"
+    next(iter(r.findings.values())).value = "1994"
+    assert ask(monkeypatch, education.EducationSource(), JANE, answer, report=r)[0].confidence == 0.22
+
+
+def test_certificates_with_issuer_and_expiry(monkeypatch):
+    found = ask(monkeypatch, education.CertificatesSource(), Entity("username", "janetestman"), {
+        "/badges": Reply({"data": [{"id": "1", "issued_at_date": "2019-01-01", "expires_at_date": "2022-01-01", "badge_template": {"name": "Cloud Tester"},
+                                    "issuer": {"entities": [{"entity": {"name": "Testcorp"}}]}}]}),
+        "credly.com": Reply({"data": {"first_name": "Jane", "last_name": "Testman"}})})
+    cert = next(f for f in found if f.title == "Certificate (Credly)")
+    assert cert.value == "Cloud Tester" and cert.data["issued_by"] == "Testcorp" and cert.data["expired"]
+
+
+@pytest.mark.parametrize("title, body, stage", [
+    ("Jane Testman Sentenced to Two Years", "", "sentence"), ("Testburg Woman Charged with Fraud", "", "charge, not a conviction"),
+    ("Testburg Woman Arrested", "", "arrest, not a conviction"), ("Jane Testman Pleads Guilty", "", "guilty plea"), ("A new office opens", "", "announcement")])
+def test_how_far_a_case_had_come(title, body, stage):
+    assert justice.stage_of(title, body) == stage
+
+
+def test_the_texas_prison_list_is_the_newest_and_says_life(monkeypatch):
+    sets = {"results": [{"resource": {"id": i, "createdAt": d, "columns_field_name": ["tdcj_number"]}} for i, d in (("old1-old1", "2026-01"), ("new1-new1", "2026-11"))]}
+    row = {"name": "TESTMAN,JANE ANN", "tdcj_offense": "FRAUD", "sentence_years": "5555.0", "projected_release": "5555-01-01T00:00:00.000", "sentence_date": "2001-02-03T00:00:00.000"}
+    found = ask(monkeypatch, justice.CourtRecordsSource(), JANE, {"catalog/v1": Reply(sets), "new1-new1": Reply([row])})
+    f = next(f for f in found if f.title == "In prison, Texas")
+    assert f.data["release_expected"] == "never (life)" and f.data["sentence_years"] == "life" and "Jane Ann Testman" in f.value
+
+
+def test_lists_are_read_by_name_and_keep_the_birth_date(tmp_path):
+    src = justice.WatchListsSource()
+    path = tmp_path / "x.csv"
+    cols = "LASTNAME,FIRSTNAME,MIDNAME,BUSNAME,GENERAL,SPECIALTY,UPIN,NPI,DOB,ADDRESS,CITY,STATE,ZIP,EXCLTYPE,EXCLDATE,REINDATE,WAIVERDATE,WVRSTATE".split(",")
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(cols)
+        w.writerow(["TESTMAN", "JANE", "A", "", "NURSE", "", "", "", "19700102", "1 MAIN ST", "TESTBURG", "NY", "1", "1128a1", "20100203", "", "", ""])
+        w.writerow(["TESTMAN", "OTTO", "", "", "NURSE", "", "", "", "19700102", "", "TESTBURG", "NY", "1", "1128a1", "20100203", "", "", ""])
+    found = src._excluded(path, JANE)
+    assert len(found) == 1 and found[0].data["born"] == "1970-01-02" and "convicted" in found[0].data["why"]
+    sdn, alt = tmp_path / "sdn.csv", tmp_path / "alt.csv"
+    sdn.write_text('1,"PRUFER, Otto","individual","TEST",-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,-0- ,"DOB 02 Jan 1970; nationality Nowhere."\n', encoding="utf-8")
+    alt.write_text('1,9,"aka","TESTMAN, Jane",-0- \n', encoding="utf-8")
+    hit = src._treasury(sdn, alt, JANE)
+    assert hit[0].data["born"] == "02 Jan 1970" and hit[0].data["listed_as"] == "Jane Testman" and hit[0].data["person"] == "Otto Prufer"
+
+
+@pytest.mark.parametrize("category, title, section", [
+    ("profile", "Education (ORCID)", "education"), ("record", "Thesis (doctoral)", "education"), ("record", "Trade licence, Texas", "education"),
+    ("profile", "Certificate (Credly)", "education"), ("record", "In prison, Texas", "legal"), ("threat", "UN sanctions list (name match)", "legal"),
+    ("record", "Disqualified company director (UK)", "legal"), ("profile", "Convicted of", "legal"), ("record", "UK court judgment, party", "legal"),
+    ("record", "Paper or thesis (HAL)", "work"), ("profile", "Employer (ORCID)", "work"), ("profile", "Position held", "work"), ("record", "Police officer, New York City", "work")])
+def test_sections(category, title, section):
+    assert route(Finding(category, title, "x", "t", JANE, 0.5), set()) == section
+
+
+def test_icelandic_health_staff_by_name_with_birth_date():
+    from panoptes.sources.localpress import IcelandLocalSource
+    table = "".join(f"<tr><td>{n}</td><td>{b}</td><td>{j}</td><td>{d}</td><td>-</td></tr>" for n, b, j, d in (
+        ("Prófa Ýr Prufudóttir", "02.01.1970", "Hjúkrunarfræðingur", "03.04.1995"), ("Prófa Ýr Prufudóttir", "02.01.1970", "Ljósmóðir", "05.06.1999"),
+        ("Prófa Ósk Prufudóttir", "07.08.1980", "Læknir", "01.01.2010")))
+
+    class Ctx:
+        async def get(self, url, **kw):
+            return Reply(text=f"<table>{table}</table>", kind="text/html")
+    found = asyncio.run(IcelandLocalSource()._on_health_staff(Entity("name", "Prófa Ýr Prufudóttir"), Ctx()))
+    assert [f.data["occupation"] for f in found if f.category == "record"] == ["Hjúkrunarfræðingur", "Ljósmóðir"]
+    assert [f.value for f in found if f.title.startswith("Born")] == ["1970-01-02"]

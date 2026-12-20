@@ -51,6 +51,8 @@ OWN_PROBES = {
     "reddit-history": ("username", "spez"), "archived-accounts": ("username", "amandapalmer"),
     "owned-vehicles": ("company", "Icelandair"), "owned-boats": ("company", "Brim hf."), "homes-and-licences": ("name", "John Smith"),
     "us-property": ("name", "John Smith"), "civic-records": ("name", "John Smith"), "world-registers": ("name", "John Smith"),
+    "education": ("name", "Jennifer Doudna"), "certificates": ("username", "quincylarson"), "professional-licences": ("name", "John Smith"),
+    "us-court-and-prison": ("name", "John Smith"), "watch-lists": ("name", "John Smith"),
     "world-companies": ("company", "Atlassian Pty Ltd"), "world-profiles": ("username", "mizchi"), "other-alphabets": ("name", "Сергей Петров"),
     "science-olympiads": ("name", "Sigurður Örn Stefánsson"), "comb-names": ("name", "John Smith"), "email-traces": ("email", "lamby@debian.org"),
 }

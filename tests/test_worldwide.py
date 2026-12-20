@@ -9,7 +9,7 @@ from panoptes import names, scripts
 from panoptes.detect import parse_target
 from panoptes.idworld import luhn, world_readings
 from panoptes.models import Entity, Finding, Report
-from panoptes.sources import get_source, homes, property as owners_of, world, worldprofiles
+from panoptes.sources import get_source, homes, justice, property as owners_of, world, worldprofiles
 from panoptes.sources.synthesis import _name_origin
 from panoptes.sources.works import same_person
 
@@ -174,7 +174,7 @@ def test_dates_as_the_layers_write_them():
 
 # ------------------------------------------------------------------------------------------------ city and state tables
 def test_every_table_is_named_once():
-    ids = [(t.site, t.id, t.title, t.name) for t in homes.TABLES + tuple(x for _, x in homes.ABROAD)]
+    ids = [(t.site, t.id, t.title, t.name) for t in homes.TABLES + tuple(x for _, x in homes.ABROAD) + justice.LICENCES + justice.JUSTICE]
     assert len(ids) == len(set(ids))
 
 
@@ -193,7 +193,7 @@ def test_a_supplier_in_colombia():
 
 def test_an_arrest_is_not_a_conviction():
     row = {"first_name": "JANE", "last_name": "TESTMAN", "offense": "TEST", "arrest_date": "2026-01-02T00:00:00.000"}
-    got = run("homes-and-licences", "name", "Jane Testman", Ctx({"xhwt-7h2h": [row]}))
+    got = run("us-court-and-prison", "name", "Jane Testman", Ctx({"xhwt-7h2h": [row]}))
     assert "not a conviction" in got[0].data["note"]
 
 

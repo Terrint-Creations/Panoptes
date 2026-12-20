@@ -29,7 +29,9 @@ SECTIONS: list[tuple[str, str]] = [
     ("accounts", "Other online accounts"),
     ("details", "Profile details"),
     ("associates", "People & associates"),
+    ("education", "Education, licences & certificates"),
     ("work", "Work, companies & records"),
+    ("legal", "Court & police records"),
     ("media", "Photos & faces"),
     ("exposure", "Breaches & exposure"),
     ("activity", "Activity & habits"),
@@ -108,8 +110,13 @@ def account_kind(f: Finding) -> str:
 
 NAME_TITLE = re.compile(r"(\bname\b|display name|full name|^person)", re.I)
 IDENTITY_TITLE = re.compile(r"\b(born|birth|age|gender|pronouns?|nationality|citizenship|languages?|description)\b", re.I)
-WORK_TITLE = re.compile(r"\b(occupation|job|employer|employ|works? at|company|organi[sz]ation|school|education|"
-                        r"university|college|position|affiliation|officer|appointment)\b", re.I)
+WORK_TITLE = re.compile(r"\b(occupation|job|employer|employ|works? at|company|organi[sz]ation|position|affiliation|officer|appointment|professorship|"
+                        r"plays for|military)\b", re.I)
+EDUCATION_TITLE = re.compile(r"\b(education|educated|schools?|university|college|studied|stud(y|ies) at|degree|doctoral|thes[ie]s|yearbook|academic|qualifications?|"
+                             r"certificates?|certified|licen[cs]es?|licensed|apprentice\w*|exam)\b", re.I)
+# who was arrested, charged, tried or barred - and the lists of people wanted for it
+LEGAL_TITLE = re.compile(r"\b(arrest\w*|jail|prison\w*|inmates?|offenders?|convict\w*|charged with|penalty|detention|custody|courts?|judge?ments?|wanted|red notice|"
+                         r"disqualified|disciplin\w*|barred|excluded from|sanction(s|ed)?|most wanted|justice department)\b", re.I)
 PLACE_TITLE = re.compile(r"\b(location|country|city|region|hometown|address|lives in|time ?zone)\b", re.I)
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,24}$", re.I)
 NEGATIVE = re.compile(r"^\s*(not (determined|found|available|set)\b|unknown\s*$|none\s*$|no data\b|n/?a\s*$|-\s*$)", re.I)
@@ -297,6 +304,11 @@ def route(f: Finding, doubtful: set[str]) -> str:
     if NEGATIVE.match(f.value or ""):
         return "files" if f.target.kind == "file" else "details"     # a "nothing found" result is not a fact
     title = re.sub(r"\(.*?\)", " ", title)          # "Facebook (name match) user ID" is not a name field
+    if cat in ("record", "threat", "profile") and f.target.kind in ("name", "username", "email"):
+        if LEGAL_TITLE.search(title):
+            return "legal"
+        if cat != "threat" and EDUCATION_TITLE.search(title) and not re.search(r"\b(papers?|dataset)\b", title, re.I):
+            return "education"
     if cat in ("profile", "person", "key") or cat not in CATEGORY_SECTION:
         if cat in ("profile", "key") and NAME_TITLE.search(title):
             return "identity"
@@ -725,7 +737,7 @@ def _apply_ownership(buckets: dict[str, dict[str, ProfileItem]], who) -> None:
             it.confidence = round(max([exists * best, *free]), 3)
 
 
-FACT_SECTIONS = ("details", "identity", "places", "work", "media", "activity")
+FACT_SECTIONS = ("details", "identity", "places", "work", "education", "media", "activity")
 
 
 def _account_cards(buckets: dict[str, dict[str, ProfileItem]], findings: list[Finding]) -> None:

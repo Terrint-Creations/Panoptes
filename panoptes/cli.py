@@ -159,7 +159,7 @@ def print_overview(report: Report) -> None:
 def print_summary(report: Report, show_all: bool) -> None:
     print_profile(report, limit=1000 if show_all else 8,
                   sections=None if show_all else {"identity", "contact", "places", "social", "gaming", "dev", "accounts",
-                                                  "associates", "work",
+                                                  "associates", "work", "education", "legal",
                                                   "exposure", "activity", "timeline"})
     print_overview(report)
     print_breaches(report, 1000 if show_all else 60)

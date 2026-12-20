@@ -171,6 +171,9 @@ WD_FACTS = {  # property -> (title, section hint)
     "P21": ("Gender", "item"), "P1412": ("Languages", "item"), "P463": ("Member of", "item"), "P166": ("Award", "item"),
     "P551": ("Residence", "place"), "P26": ("Spouse", "person"), "P22": ("Father", "person"), "P25": ("Mother", "person"),
     "P3373": ("Sibling", "person"), "P40": ("Child", "person"), "P102": ("Political party", "item"),
+    "P512": ("Academic degree", "item"), "P184": ("Doctoral adviser", "item"), "P803": ("Professorship", "item"), "P101": ("Field of work", "item"),
+    "P39": ("Position held", "item"), "P54": ("Plays for", "item"), "P241": ("Military branch", "item"), "P410": ("Military rank", "item"),
+    "P1595": ("Charged with", "item"), "P1399": ("Convicted of", "item"), "P1596": ("Penalty", "item"), "P2632": ("Place of detention", "item"),
     # organisations
     "P571": ("Founded", "date"), "P159": ("Headquarters", "place"), "P112": ("Founder", "person"),
     "P169": ("Chief executive", "person"), "P749": ("Parent organisation", "item"), "P452": ("Industry", "item"),
@@ -180,6 +183,9 @@ WD_FACTS = {  # property -> (title, section hint)
 # which editions of Wikidata know a name written in this alphabet, and where a citizen's name is written in another one
 WD_LANGUAGES = {"han": ("zh", "ja"), "kana": ("ja",), "hangul": ("ko",), "cyrillic": ("ru", "uk"), "greek": ("el",), "hebrew": ("he",), "arabic": ("ar", "fa"),
                 "devanagari": ("hi",), "bengali": ("bn",), "tamil": ("ta",), "thai": ("th",), "georgian": ("ka",), "armenian": ("hy",)}
+WD_STUDY = {"P512": "degree", "P812": "subject", "P184": "adviser"}
+
+
 def wd_label(item: dict) -> str:
     """The English label, or the one Wikidata keeps for all languages ('mul'): a name that is the same everywhere has only that."""
     labels = item.get("labels") or {}
@@ -261,7 +267,8 @@ class WikidataSource(Source):
         known_domains = {u.lower() for u in (ctx.knowledge.trusted_values("domain") if ctx.knowledge else [])}
         ambiguous = len(items) > 1
         for qid, it in items[:3]:
-            claims = it.get("claims", {})
+            # what Wikidata keeps only to say that it is wrong isn't a fact
+            claims = {p: [c for c in cs if c.get("rank") != "deprecated"] for p, cs in it.get("claims", {}).items()}
             handles = {p: [self._str(c) for c in claims.get(p, []) if self._str(c)] for p in WD_HANDLES}
             sites = [self._str(c) for c in claims.get("P856", []) if self._str(c)]
             tie = ({h.lower() for v in handles.values() for h in v} & known_handles) or (
@@ -290,7 +297,8 @@ class WikidataSource(Source):
             ids = sorted({c["mainsnak"]["datavalue"]["value"]["id"] for p, (_, hint) in WD_FACTS.items()
                           for c in claims.get(p, []) if hint in ("place", "item", "person")
                           and c.get("mainsnak", {}).get("datavalue", {}).get("type") == "wikibase-entityid"})
-            labels = await self._labels(ids[:200], ctx)
+            ids += [v for c in claims.get("P69", []) for p in WD_STUDY for v in self._qualified(c, p)]
+            labels = await self._labels(list(dict.fromkeys(ids))[:200], ctx)
             for p, (title, hint) in WD_FACTS.items():
                 for c in claims.get(p, [])[:60]:
                     dv = c.get("mainsnak", {}).get("datavalue") or {}
@@ -309,6 +317,8 @@ class WikidataSource(Source):
                                [Entity("name", v)] if hint == "person" and len(v.split()) >= 2 else
                                [Entity("company", v)] if p in ("P108", "P749") else [])
                         when = self._period(c)
+                        if p == "P69":
+                            when |= {key: ", ".join(x) for q, key in WD_STUDY.items() if (x := [labels[v] for v in self._qualified(c, q) if labels.get(v)])}
                         # a former home is still a home, only not the one they have now
                         past = p in ("P551", "P108", "P26", "P159") and when.get("to")
                         yield Finding(category=cat, title=title, value=v, url=url, source=self.name, target=entity,
@@ -355,10 +365,15 @@ class WikidataSource(Source):
         return out[:2]
 
     @staticmethod
+    def _qualified(claim: dict, prop: str) -> list[str]:
+        """What an entry says about itself: which degree, in which subject."""
+        return [v["id"] for q in (claim.get("qualifiers") or {}).get(prop, []) if isinstance(v := (q.get("datavalue") or {}).get("value"), dict) and v.get("id")]
+
+    @staticmethod
     def _period(claim: dict) -> dict:
         """When a home, a job or a marriage began and ended."""
         out = {}
-        for prop, key in (("P580", "from"), ("P582", "to")):
+        for prop, key in (("P580", "from"), ("P582", "to"), ("P585", "date")):
             for q in (claim.get("qualifiers") or {}).get(prop, [])[:1]:
                 t = ((q.get("datavalue") or {}).get("value") or {})
                 if t.get("time"):

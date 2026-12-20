@@ -85,6 +85,8 @@ def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
                                  f'OR site:kaggle.com OR site:devpost.com OR olympiad OR hackathon)'),
                 ("School & research", f'{q} (site:researchgate.net OR site:academia.edu OR site:orcid.org OR '
                                       f'site:scholar.google.com OR thesis OR dissertation)'),
+                ("School & study", f'{q} (yearbook OR alumni OR graduated OR graduation OR scholarship OR "dean\'s list" OR valedictorian)'),
+                ("Courts & police", f'{q} (court OR charged OR arrested OR convicted OR sentenced OR indicted OR lawsuit)'),
                 ("Hobbies", f'{q} (site:goodreads.com OR site:letterboxd.com OR site:inaturalist.org OR '
                             f'site:boardgamegeek.com OR site:flickr.com OR site:deviantart.com)'),
                 ("Work", f'{q} (site:linkedin.com/in OR site:xing.com OR site:theorg.com OR site:crunchbase.com OR '

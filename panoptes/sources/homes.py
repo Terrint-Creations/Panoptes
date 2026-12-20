@@ -155,13 +155,6 @@ TABLES = (
           date="saledate", extra={"assessed_usd": "assessedvalue", "price_usd": "saleprice"}),
     Table("hicscdata.hawaii.gov", "jexd-xbcg", "Campaign donor, Hawaii", ("contributor_name",), "last", upper=True, what=("candidate_name", "employer", "occupation"),
           address=("street_address_1", "city", "state", "zip_code"), latest="date", date="date"),
-    # ---- police and jail records: an arrest or a booking isn't a conviction
-    Table("data.kingcounty.gov", "j56h-zgnm", "Booked into jail, King County (Seattle)", ("first_name", "middle_name", "last_name"), upper=True, what=("charge", "release_reason"),
-          latest="booking_date_time", date="booking_date_time", extra={"court": "court"}, note="a booking, not a conviction"),
-    Table("data.montgomerycountymd.gov", "xhwt-7h2h", "Arrested, Montgomery County (Maryland)", ("first_name", "middle_name", "last_name"), upper=True, what=("offense",),
-          address=("street", "city", "state"), latest="arrest_date", date="arrest_date", extra={"age": "age"}, note="an arrest, not a conviction"),
-    Table("data.providenceri.gov", "vank-fyx9", "Arrested or cited, Providence", ("first_name", "last_name"), upper=True, what=("statute_desc",),
-          address=("from_address", "from_city", "from_state"), latest="arrest_date", date="arrest_date", extra={"born": "year_of_birth"}, note="an arrest, not a conviction"),
     # ---- births, marriages, deaths and immigration
     Table("health.data.ny.gov", "vafa-pf2s", "Died, New York State index", ("decedent_fn", "decedent_mn", "decedent_ln"), upper=True, what=("gender",), date="dateof_death",
           extra={"age": "decedent_age"}),
@@ -274,7 +267,7 @@ class HomesSource(Source):
     stage = "enrich"
     description = ("Addresses in American open data by name: owners of homes and land (New York State and City, Cook County, Baton Rouge, "
                    "Norfolk, Orlando, Providence, Cambridge), professional licences with town or phone (ten states), public payrolls, businesses and their "
-                   "officers, campaign donors with address, jail bookings, and births, marriages, deaths and naturalisations")
+                   "officers, campaign donors with address, and births, marriages, deaths and naturalisations")
 
     def tables(self, ctx: Context) -> list[Table]:
         return [] if _not_us(ctx) else list(TABLES)
@@ -327,7 +320,7 @@ class HomesSource(Source):
             conf = 0.55 if middle and len(who.split()) > 2 and not t.spanish else 0.42 if len(people) <= 5 else 0.32
             where = joined(row, t.address)
             town = joined(row, t.place)
-            when = iso(row.get(t.date)) or str(row.get(t.date) or "").replace("null", "")[:10]
+            when = iso(row.get(t.date)) or str(row.get(t.date) or "").replace("null", "").split(",")[0][:10]
             if (m := re.fullmatch(r"(\d{4})-(\d\d)-(\d\d)", when)) and int(m[2]) > 12:      # some write year, day, month
                 when = f"{m[1]}-{m[3]}-{m[2]}"
             what = " · ".join(dict.fromkeys(v for c in t.what if (v := " ".join(str(row.get(c) or "").split()).capitalize())))
@@ -337,6 +330,7 @@ class HomesSource(Source):
                     continue
             url = f"https://{t.site}/d/{t.id}"
             extra = {k: (joined(row, c) if isinstance(c, tuple) else row.get(c)) for k, c in t.extra.items()}
+            extra = {k: re.sub(r"T00:00:00(\.0+)?$", "", v) if isinstance(v, str) else v for k, v in extra.items()}
             data = {k: v for k, v in {"person": who, "date": when, "country": COUNTRY.get(t.site, "United States"), "location": town or where,
                                       "note": f"name match; {t.note}" if t.note else "name match", **extra}.items() if v}
             value = " · ".join(x for x in ((what if t.category == "relationship" else who), "" if t.category == "relationship" else what,

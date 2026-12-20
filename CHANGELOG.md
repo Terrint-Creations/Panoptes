@@ -21,6 +21,18 @@ History menu. Searches now reach registers and sites on every continent.
   persons, companies), New Zealand (charity officers), Singapore (estate agents), Taiwan (company directors), Hong Kong (companies), India (election candidates and
   their declared cases), Japan and Brazil (parliament), Colombia (state suppliers with phone and email, contracts, sanctions), Ireland, Canada (public pay in Ontario and
   British Columbia among others) and Queensland (building licences, also suspended ones, and the state archive's indexes).
+- **Schools, degrees and research.** A section of its own for education: degrees and jobs from ORCID, theses from universities worldwide,
+  Polish academics with each degree and year, the medical school and graduation year of US doctors, American research grants, degree and
+  subject from Wikidata, and the full text of 70,000 school yearbooks. A yearbook ranks higher when the person was of school age that year.
+- **Certificates and licences.** Credly and freeCodeCamp certificates by username with issuer and expiry date. By name: over a million
+  Texan trade licences, trades in New York, Oregon, Washington and Delaware, estate agents in Connecticut, civil service exams, police
+  officers in New York and lobbyists.
+- **Courts, prisons and sanctions.** Also a section of its own: everybody in prison in Texas with offence and sentence, jail in Atlanta, deaths in
+  custody, disciplined doctors and licence holders, Justice Department announcements, the sanctions lists of the US Treasury and the UN,
+  people barred from American health programmes, and disqualified British directors. Each says whether it is an arrest, a charge, a
+  conviction or a board's decision, and gives the date of birth where the register has one.
+- **Iceland's health staff.** The official register of doctors, nurses, midwives, psychologists and some thirty other professions, with
+  date of birth and the day the licence was granted.
 - **25 more profile sites,** read in detail: Qiita, note, Zenn, Hatena, Ameba, Velog, Naver Blog, Tistory, V2EX, Bangumi, Plurk, CodeChef,
   GeeksforGeeks, Habr, Pikabu, DOU, WakaTime and others.
 - **One record counts once.** An address found under several spellings of a name, or repeated inside the record it came from, no longer

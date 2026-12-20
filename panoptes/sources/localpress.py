@@ -25,6 +25,7 @@ WORDPRESS = {"fri.is": "Icelandic athletics association", "www.golf.is": "Icelan
              "www.fjardarfrettir.is": "Fjarðarfréttir", "www.lifdununa.is": "Lifðu núna",
              "www.utvarpsaga.is": "Útvarp Saga", "kopavogsbladid.is": "Kópavogsblaðið", "legstadaleit.is": "Legstaðaleit",
              "nutiminn.is": "Nútíminn", "frettin.is": "Fréttin"}
+SLOW = ("nutiminn.is",)                   # takes 20 seconds to answer: the others aren't kept waiting for it
 FEEDS = {"skak.is": "Skák.is (chess)", "glatkistan.com": "Glatkistan (music history)"}
 MOYA = {"www.akureyri.net": "Akureyri.net", "www.feykir.is": "Feykir"}
 REGISTERS = (("getLawyers", "name licenceType", "Lawyer's licence (Iceland)", "https://island.is/logmannaskra"),
@@ -48,14 +49,19 @@ ARGUMENTS = {"getHomestays": [f"(input: {{year: {THIS_YEAR - i}}})" for i in ran
 PEOPLE_FIELDS = ("name", "manager", "licenseHolder", "licenseResponsible", "responsibleParty", "licensee", "respondent")
 
 
+def _iso(day: str) -> str:
+    m = re.fullmatch(r"(\d\d)\.(\d\d)\.(\d{4})", day)
+    return f"{m[3]}-{m[2]}-{m[1]}" if m else ""
+
+
 class IcelandLocalSource(_People):
     name = "iceland-local"
     country = "IS"
     countries = {"IS"}
     description = ("Iceland close up, by name in every declined form: local papers and Heimildin, Nútíminn and Fréttin, university theses with the author's birth year (Skemman), research (Opin vísindi), the athletics, golf, "
                    "basketball and chess sites, music history, graves, upcoming court hearings, forced sales, homes let to guests "
-                   "with their address, certified tradespeople, and the registers of lawyers, estate agents, brokers and "
-                   "driving instructors")
+                   "with their address, certified tradespeople, and the registers of lawyers, estate agents, brokers, "
+                   "driving instructors and everybody licensed to work in health care, with date of birth")
 
     def _hit(self, e, site, title, url, text, when="") -> Finding | None:
         """Kept only when the page really names the person, in whatever case."""
@@ -75,19 +81,32 @@ class IcelandLocalSource(_People):
         return [f for part in got if isinstance(part, list) for f in part if f]
 
     async def _on_papers(self, e: Entity, ctx) -> list[Finding]:
+        return await self._papers(e, ctx, {h: x for h, x in WORDPRESS.items() if h not in SLOW})
+
+    async def _on_slow_papers(self, e: Entity, ctx) -> list[Finding]:
+        return await self._papers(e, ctx, {h: WORDPRESS[h] for h in SLOW})
+
+    async def _papers(self, e: Entity, ctx, papers: dict[str, str]) -> list[Finding]:
         forms = [e.value, *declined(e.value)]
 
         async def ask(host, label):
             out, seen = [], set()
-            for form in forms:
-                r = await ctx.get(f"https://{host}/wp-json/wp/v2/posts", headers=PAGE_HEADERS, timeout=30, params={
-                    "search": f'"{form}"', "per_page": "20", "_fields": "link,title,date,content"})
+            # two of a paper's forms at a time: one slow paper used to hold back all the others
+            gate = asyncio.Semaphore(2)
+
+            async def page(form):
+                async with gate:
+                    return await ctx.get(f"https://{host}/wp-json/wp/v2/posts", headers=PAGE_HEADERS, timeout=30, params={
+                        "search": f'"{form}"', "per_page": "20", "_fields": "link,title,date,content"})
+            for r in await asyncio.gather(*map(page, forms), return_exceptions=True):
+                if isinstance(r, BaseException):
+                    continue                    # the other forms still count
                 for x in (r.json() if r.status_code == 200 else []):
                     if x["link"] not in seen:
                         seen.add(x["link"])
                         out.append(self._hit(e, label, x["title"]["rendered"], x["link"], x["content"]["rendered"], x["date"]))
             return out
-        return await self._each(ask, WORDPRESS)
+        return await self._each(ask, papers)
 
     async def _on_feeds(self, e: Entity, ctx) -> list[Finding]:
         async def ask(host, label):
@@ -187,6 +206,28 @@ class IcelandLocalSource(_People):
             return out
         got = await asyncio.gather(*(ask(*x) for x in REGISTERS), return_exceptions=True)
         return [f for part in got if isinstance(part, list) for f in part]
+
+    async def _on_health_staff(self, e: Entity, ctx) -> list[Finding]:
+        """The Directorate of Health's register: every doctor, nurse, midwife, pharmacist, psychologist and the rest of some thirty professions with a valid
+        licence, with date of birth and the day it was granted."""
+        words = e.value.split()
+        link = f"https://vefkerfi.landlaeknir.is/apex/f?p=2600:5::Leita:::P5_NAFN:{quote(f'{words[0]} {words[-1]}')}"
+        r = await ctx.get(link, headers=PAGE_HEADERS, timeout=30)
+        rows: dict[tuple, list] = {}
+        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", _utf8(r) if r.status_code == 200 else "", re.S):
+            cell = [_text(htmlmod.unescape(x)) for x in re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)]
+            at = next((i for i, x in enumerate(cell) if re.fullmatch(r"\d\d\.\d\d\.\d{4}", x)), 0)
+            if at and len(cell) > at + 2 and same_person(cell[at - 1], e.value) and not other_middle(e.value, cell[at - 1]):
+                rows.setdefault((cell[at - 1], _iso(cell[at])), []).append((cell[at + 1], _iso(cell[at + 2])))
+        out = []
+        full = len(words) > 2
+        for (who, born), licences in rows.items():
+            conf = 0.65 if full and len(who.split()) > 2 else 0.6 if len(rows) == 1 else 0.5
+            for job, since in licences:
+                out.append(self._f(e, "record", "Health professional's licence (Iceland)", " - ".join(x for x in (who, job, since) if x), link, conf, place="Iceland",
+                                   born=born, occupation=job, date=since))
+            out.append(self._f(e, "profile", "Born (Iceland's register of health staff)", born, link, conf, person=who, date=born, place="Iceland"))
+        return out
 
     def _register(self, e: Entity, p: dict, who: str, label: str, link: str) -> list[Finding]:
         """One row of a public register: what it says about the person, and the address when it is a home."""

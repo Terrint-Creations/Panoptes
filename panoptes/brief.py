@@ -25,12 +25,14 @@ KEY_FACTS = (("identity", lambda x: x in ("Name", "Alias / display name") or x.l
              ("contact", lambda x: x in ("Email", "Phone", "Website / domain")),
              ("places", lambda x: x in ("Place", "Address")),
              ("work", lambda x: "works at" in x or x.lower().startswith(("job", "title", "employer", "school"))),
+             ("education", lambda x: x.lower().startswith(("education", "educated at", "academic degree", "certificate", "thesis"))),
+             ("legal", lambda x: "name match" not in x.lower()),
              ("social", _accountish), ("dev", _accountish), ("gaming", _accountish))
 
 
 # unconfirmed, but what an investigator would look at next; how many of each the brief names
 LEADS = (("places", lambda x: x == "Address" or x.startswith("Likely family home"), 3), ("contact", lambda x: x in ("Phone", "Email"), 3),
-         ("work", lambda x: True, 3), ("associates", lambda x: True, 3), ("vehicles", lambda x: True, 2))
+         ("work", lambda x: True, 3), ("education", lambda x: True, 3), ("legal", lambda x: True, 3), ("associates", lambda x: True, 3), ("vehicles", lambda x: True, 2))
 
 
 @dataclass
