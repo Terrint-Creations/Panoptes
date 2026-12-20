@@ -27,11 +27,26 @@ LOG_FILE = DATA_DIR / "logs" / "panoptes.log"
 EARLY_PIVOT = 0.85        # leads this strong are followed while their entity is still being searched
 
 
+class _SearchLog(logging.handlers.RotatingFileHandler):
+    """A second open window can temporarily prevent Windows from renaming the log."""
+    retry_at = 0.0
+
+    def shouldRollover(self, record):
+        return time.monotonic() >= self.retry_at and super().shouldRollover(record)
+
+    def doRollover(self):
+        try:
+            super().doRollover()
+        except PermissionError:
+            # FileHandler.emit reopens the current log for appending after a failed rename.
+            self.retry_at = time.monotonic() + 30
+
+
 def file_logger() -> logging.Logger:
     log = logging.getLogger("panoptes")
     if not log.handlers:
         LOG_FILE.parent.mkdir(parents=True, exist_ok=True)
-        h = logging.handlers.RotatingFileHandler(LOG_FILE, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
+        h = _SearchLog(LOG_FILE, maxBytes=2_000_000, backupCount=3, encoding="utf-8")
         h.setFormatter(logging.Formatter("%(asctime)s %(levelname)-7s %(message)s"))
         log.addHandler(h)
         log.setLevel(logging.INFO)

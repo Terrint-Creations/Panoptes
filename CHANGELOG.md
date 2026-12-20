@@ -6,6 +6,22 @@ Number plates, aircraft, flights, boats and ships are new kinds of target, and a
 and where they live. Reddit is found every time and says far more, Fiverr sellers are found, and earlier searches have a
 History menu.
 
+- **Icelandic parcels.** Search by address or land number. HMS supplies address points and registered and measured areas.
+- **Reykjavík buildings.** Join building districts and conservation records to the same land number.
+- **Reykjavík directories.** Find institutions, sports facilities, named buildings, parks, public art and heritage records.
+- **Tourism licences.** Search valid and cancelled agency and day tour licences by holder, trade name or number.
+  A website can also identify a current listing.
+- **Transport.** Check air operator certificates, approved and declared flight training organisations and driving schools.
+- **Race results.** Provisional Reykjavík Marathon, half marathon and 10 km results show as name-only leads.
+- **UK fishing vessels.** Search both monthly fleet lists by name, port number or registration. Keep each licence category.
+- **International addresses.** Check national address records in Norway, France and the Netherlands, UK postcode
+  districts and US Census street ranges.
+- **Search and summaries.** New parcel and licence fields in the desktop and terminal. Explicit address, place and
+  company prefixes keep multiword targets together. Registry searches open with the requested records.
+- **Performance.** Share catalogue downloads and local indexes across a search. Fetch Reykjavík records in pages of
+  up to 2,000 rows and reuse parcel lookups.
+- **Windows logging.** Keep appending when a second process prevents log rotation and retry after 30 seconds.
+
 - **Street addresses.** Matching now distinguishes a shared building from a shared town for common Nordic and English
   street formats. A street and house number without a town carry less weight.
 - **History links.** Keep listings for the same street and number in different towns and show both sides of a conflict.

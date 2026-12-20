@@ -99,6 +99,11 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **GEOINT** | GEOINT toolkits / Geo-Sleuth / SunCalc: geocoding, nearby landmarks, time zone, elevation, sun position & shadows, historical weather at a photo's capture time, satellite/street-level links, WiGLE Wi-Fi geolocation |
 | **Companies & power networks** | OpenCorporates, GLEIF, SEC EDGAR, UK Companies House (officers + appointments), OpenSanctions, LittleSis (the data behind **Oligrapher**) |
 | **National company registers** (original) | Iceland, Norway, Denmark, Finland, France, Czech Republic, Slovakia, Estonia and Latvia, free: address, founding date, website, board, managers and beneficial owners (birth month, share). The subject's own roles are picked out; France and Latvia also list every company a person runs |
+| **Icelandic licences** | Current and cancelled travel agency and day tour licences, trade names, air operator certificates, flight training organisations and driving schools |
+| **Icelandic land and city records** | HMS addresses, land numbers and parcel areas. Reykjavík building districts, conservation records, institutions, sports facilities, parks, named buildings, heritage sites and public art |
+| **Address registers abroad** | Norwegian and Dutch parcel references, French address identifiers, UK postcode districts and US Census street ranges |
+| **UK fishing fleet** | Both monthly vessel lists, searchable by exact vessel name, port number or registry number |
+| **Reykjavík Marathon** | Provisional marathon, half marathon and 10 km result listings. A name match remains a lead |
 | **US open records** (original) | By name: company officers and agents (New York, Colorado, Oregon, Connecticut), health licences with birth year (Washington State), Chicago business owners, Chicago and New York City employees |
 | **Phone directories** (original) | Iceland, Norway, Sweden, Denmark, Finland, Germany and Canada, by name or by number: listed numbers, street address, title, email |
 | **US people search** | Reverse email and phone lookups, and names of US subjects: aliases, birth month, addresses, relatives (ThatsThem, in the local browser) |
@@ -222,6 +227,37 @@ panoptes benchmark --vague                      # how often a description finds 
 panoptes sources --check                        # ask every source about a public test target
 panoptes search --file targets.txt              # many targets, one per line
 ```
+
+### Checking a public record
+
+The same prefixes work in the desktop search field. Separate desktop targets with a semicolon.
+Use the official spelling of an Icelandic street and include a postcode where possible.
+
+```sh
+panoptes search "address:Austurstræti 16, 101 Reykjavík" --only is-land,reykjavik-records
+panoptes search "parcel:100861"
+panoptes search "licence:IS-001" "licence:2019-047"
+panoptes search "company:Blue Lagoon" --only is-tourism
+panoptes search "place:Austurvöllur" --only reykjavik-records
+panoptes search "address:Dam 1, Amsterdam, Netherlands" --only address-registers
+panoptes search "ship:GB:FR54" --only uk-fleet
+```
+
+The [HMS registers](https://gis.fasteignaskra.is/geoserver/web/) connect addresses to land numbers.
+[Reykjavík municipal data](https://reykjavik.is/borgarvefsja) can add a construction year, conservation details
+and local districts. A parcel can have several buildings. A district boundary establishes neither school
+attendance nor residence. Registered and measured areas can differ.
+
+The [Tourist Board](https://www.ferdamalastofa.is/en/licences-legislation/valid-licences/list-of-travel-agencies-1)
+publishes separate lists for current and cancelled licences. Check the number, licence type and date together.
+A business may have switched categories. The [aviation register](https://island.is/handhafar-flugrekendaskirteina)
+also lists trading names. The [UK fleet lists](https://www.gov.uk/government/statistical-data-sets/uk-fishing-vessel-lists)
+identify vessels and licence categories. A producer organisation is not necessarily the owner.
+
+For Norway, France, the Netherlands and the USA, end the address with the country name in English.
+For the UK, enter a full postcode. The international reader matches the candidates returned by each service.
+US Census results locate a street range and cannot confirm a building. The [race results](https://results.marathon.is/)
+are provisional and do not state the event year.
 
 Toggles: `--no-coop --no-faces --no-reverse-image --no-alts --no-discovery --no-darkweb --passive`.
 

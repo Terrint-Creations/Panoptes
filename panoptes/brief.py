@@ -114,11 +114,12 @@ def _about_a_thing(profile, b: Brief) -> Brief:
     """A car, an aircraft or a flight: what it is and where it was, not which person facts are missing."""
     b.who, b.sure, b.words = profile.headline["thing"], 1.0, "given"
     seen = set()
-    for key in ("vehicles", "work", "associates"):
+    for key in ("vehicles", "places", "work", "associates"):
         sec = profile.section(key)
         for it in sec.items if sec else []:
-            if it.status == "given" or it.label in seen or len(b.facts) >= 9 or (key != "vehicles" and not any(
-                    f.source in ("aircraft", "flight", "vehicle-registers", "ship-registers") for f in it.findings)):
+            if it.status in ("given", "rejected") or it.label in seen or len(b.facts) >= 9 or (key != "vehicles" and not any(
+                    f.source in ("aircraft", "flight", "vehicle-registers", "ship-registers", "is-land",
+                                 "is-tourism", "is-transport", "reykjavik-records", "address-registers") for f in it.findings)):
                 continue
             seen.add(it.label)
             b.facts.append((it.label, it.value[:160], it.confidence_label))

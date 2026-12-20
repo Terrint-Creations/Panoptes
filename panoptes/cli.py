@@ -347,6 +347,8 @@ def investigate(
     file: List[str] = typer.Option([], "--file", "-f", help="Image/document path or URL (repeatable)"),
     company: List[str] = typer.Option([], "--company", help="Company / organisation (repeatable)"),
     location: List[str] = typer.Option([], "--location", help="Place name or 'lat, lon' (repeatable)"),
+    parcel: List[str] = typer.Option([], "--parcel", help="Icelandic land number (repeatable)"),
+    licence: List[str] = typer.Option([], "--licence", "--license", help="Icelandic tourism or aviation licence (repeatable)"),
     onion: List[str] = typer.Option([], "--onion", help=".onion address (needs tor_proxy)"),
     vin: List[str] = typer.Option([], "--vin", help="Vehicle identification number (repeatable)"),
     plate: List[str] = typer.Option([], "--plate", help="Number plate, with the country if you know it: DK:AB12345 (repeatable)"),
@@ -373,7 +375,8 @@ def investigate(
 
     fields = {"name": [name] if name else [], "username": username, "email": email, "phone": phone,
               "domain": domain, "ip": ip, "crypto": wallet, "file": file, "company": company, "location": location,
-              "onion": onion, "vin": vin, "plate": plate, "aircraft": aircraft, "flight": flight, "ship": ship}
+              "onion": onion, "vin": vin, "plate": plate, "aircraft": aircraft, "flight": flight, "ship": ship,
+              "parcel": parcel, "licence": licence}
     if not any(fields.values()):
         console.print(Panel("[bold yellow]◉ Full investigation[/]\nFill in whatever you know - leave blank to skip. "
                             "Separate multiple values with commas.", border_style="yellow"))
@@ -381,14 +384,15 @@ def investigate(
         for key, label in (("name", "Full name"), ("username", "Usernames"), ("email", "Emails"), ("phone", "Phone numbers"),
                            ("domain", "Websites / domains"), ("ip", "IP addresses"), ("crypto", "Crypto wallets"),
                            ("file", "Images / documents (path or URL)"), ("company", "Companies / organisations"),
-                           ("location", "Places or coordinates"), ("onion", ".onion addresses"),
+                           ("location", "Places or coordinates (separate with ;)"), ("onion", ".onion addresses"),
+                           ("parcel", "Land numbers (Iceland)"), ("licence", "Tourism or aviation licences (Iceland)"),
                            ("plate", "Number plates"), ("aircraft", "Aircraft registrations"), ("flight", "Flight numbers"), ("ship", "Boats and ships"),
                            ("clues", "Anything else you know, in your own words (town, school, hobbies, age...)")):
             raw = Prompt.ask(label, default="")
             if key in ("name", "clues"):
                 fields[key] = [raw.strip()] if raw.strip() else []
             else:
-                fields[key] = [v.strip() for v in raw.split(",") if v.strip()]
+                fields[key] = [v.strip() for v in raw.split(";" if key == "location" else ",") if v.strip()]
         notes = notes or Prompt.ask("Notes / context", default="")
     from panoptes.morsel import expand
     entities = expand([parse_target(v, kind) for kind, values in fields.items() for v in values])

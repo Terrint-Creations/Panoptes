@@ -63,6 +63,9 @@ from panoptes.sources.registries import (CodeSearchSource, CzechRegistrySource, 
 from panoptes.sources.whitepages import WhitePagesSource
 from panoptes.sources.peoplesearch import USPeopleSource
 from panoptes.sources.olympiads import OlympiadSource
+from panoptes.sources.address_registers import AddressRegistersSource, IcelandLandSource
+from panoptes.sources.iceland_open import ReykjavikRaceSource, ReykjavikSource, TourismSource, TransportSource
+from panoptes.sources.uk_fleet import UKFleetSource
 from panoptes.sources.leakdb import (CombUsernameSource, DeHashedSource, IntelXSource, LeakCheckProSource,
                                      SnusbaseSource)
 from panoptes.sources.social_login import FacebookSearchSource, InstagramSearchSource, LinkedInSearchSource
@@ -101,7 +104,8 @@ SOURCES: list[Source] = [
     GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), AbuseReportsSource(), ReverseDNSSource(), ReverseIPSource(), VulnIntelSource(), ASNSource(),
     # cars, aircraft, flights
     VehicleRegisterSource(), AircraftSource(), FlightSource(), OwnedVehiclesSource(),
-    ShipRegisterSource(), OwnedBoatsSource(), HomesSource(),
+    ShipRegisterSource(), UKFleetSource(), OwnedBoatsSource(), HomesSource(),
+    IcelandLandSource(), ReykjavikSource(), ReykjavikRaceSource(), TourismSource(), TransportSource(), AddressRegistersSource(),
     # geo / wifi
     LocationSource(), WigleSource(), MacVendorSource(),
     # dark web

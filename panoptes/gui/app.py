@@ -611,6 +611,8 @@ class InvestigationDialog(QDialog):
               ("file", "Images / documents", "paths or URLs"), ("plate", "Number plates", "AB12345, DK:AB12345, US-NY:ABC1234"),
               ("vin", "Vehicles (VIN)", "17-character VIN"), ("aircraft", "Aircraft", "TF-FIR, N628TS"), ("ship", "Boats & ships", "Venus, 2881"),
               ("flight", "Flights", "FI615, US Airways Flight 1549"),
+              ("parcel", "Land numbers (Iceland)", "100861"),
+              ("licence", "Tourism or aviation licences (Iceland)", "IS-001, IS.ATO-001"),
               ("hash", "File hashes", "MD5 / SHA-1 / SHA-256"), ("asn", "Networks (AS numbers)", "AS13335"),
               ("cve", "Vulnerabilities", "CVE-2021-44228")]
     SEMICOLON = {"company", "location"}

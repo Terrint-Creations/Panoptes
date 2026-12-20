@@ -165,6 +165,8 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     addresses: dict[str, tuple[str, set[str]]] = {}
     street = re.compile(r"\d+\w?\s*,?\s+\S+|\S+\s+\d+\w?\b")
     for f in findings:
+        if f.source in ("is-land", "address-registers") and f.category == "geo":
+            continue  # A registry point verifies a place, not who lives there.
         if str(f.target) in excluded or f.confidence < 0.55 or f.target.kind == "ip":
             continue  # an IP's RDAP addresses are the network operator's
         if re.search(r"abuse|noc|routing|dns|technical|billing|registrar|administrative", f.title, re.I):

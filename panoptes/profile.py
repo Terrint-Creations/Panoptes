@@ -523,11 +523,13 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         if depth != 0 or ent.kind in ("file",):
             continue
         sec = {"email": "contact", "phone": "contact", "location": "places", "company": "work", "crypto": "finance",
+               "parcel": "places", "licence": "work",
                "domain": "contact", "ip": "infra", "onion": "exposure", "cve": "exposure", "hash": "files", "asn": "infra",
                "vin": "vehicles", "plate": "vehicles", "aircraft": "vehicles", "flight": "vehicles", "ship": "vehicles", "bssid": "infra"}.get(ent.kind, "identity")
         label = {"name": "Name", "username": "Username", "email": "Email", "phone": "Phone", "domain": "Website / domain",
                  "location": "Place", "company": "Company", "cve": "Vulnerability", "asn": "Network (AS)", "vin": "Vehicle (VIN)",
                  "plate": "Number plate", "aircraft": "Aircraft", "flight": "Flight", "ship": "Ship",
+                 "parcel": "Land number", "licence": "Licence number",
                  "hash": "File hash"}.get(ent.kind, ent.kind.capitalize())
         key = {"email": f"email:{ent.value.lower()}", "phone": f"phone:{_phone_key(ent.value)}",
                "name": f"name:{_fold(ent.value)}", "location": f"place:Place:{_fold(ent.value)}"}.get(
@@ -636,9 +638,11 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         it = next((i for i in s.items if (label is None or i.label == label) and i.confidence >= sure), None)
         return it.value if it else None
     accounts = sum(s.total for s in sections if s.key in ("social", "gaming", "dev", "accounts"))
-    thing = _thing(report)
+    registry = _registry_title(report)
+    thing = registry or _thing(report)
     if thing:
-        sections.sort(key=lambda s: s.key != "vehicles")          # what was asked about comes first
+        first = ("places", "work") if registry else ("vehicles",)
+        sections.sort(key=lambda s: s.key not in first)
     headline = {
         "name": thing or top("identity", "Name"),
         "thing": thing,
@@ -658,8 +662,18 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
 VEHICLE_KINDS = ("plate", "vin", "aircraft", "flight", "ship")
 
 
+def _registry_title(report: Report) -> str | None:
+    labels = {"parcel": "Land", "licence": "Licence", "location": ""}
+    if not report.targets or any(t.kind not in labels for t in report.targets):
+        return None
+    if all(t.kind == "location" for t in report.targets) and not any(
+            f.source in ("is-land", "reykjavik-records", "address-registers") for f in list(report.findings.values())):
+        return None
+    return ", ".join(f"{labels[e.kind]} {e.value}".strip() for e in report.targets[:3])
+
+
 def _thing(report: Report) -> str | None:
-    """A search for a car, an aircraft or a flight is about that, not about a person: 'TF-TST - Test Cub'."""
+    """A vehicle search has its own headline."""
     asked = [e for e, d, _ in list(report.entities.values()) if d == 0]
     if not asked or any(e.kind not in VEHICLE_KINDS for e in asked):
         return None

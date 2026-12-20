@@ -23,6 +23,13 @@ PROBES = {
 }
 # Sources that only cover one country or one kind of member need a target they know.
 OWN_PROBES = {
+    "is-land": ("location", "Austurstræti 16, 101 Reykjavík"),
+    "reykjavik-records": ("location", "Austurvöllur"),
+    "is-tourism": ("company", "Blue Lagoon"),
+    "is-transport": ("company", "Icelandair ehf."),
+    "reykjavik-races": ("name", "Willy Fink"),
+    "address-registers": ("location", "Dam 1, Amsterdam, Netherlands"),
+    "uk-fleet": ("ship", "GB:FR54"),
     "is-registry": ("company", "Icelandair ehf"), "no-registry": ("company", "Equinor ASA"), "dk-registry": ("company", "Novo Nordisk A/S"),
     "fi-registry": ("company", "Nokia Oyj"), "fr-registry": ("company", "Free Mobile SAS"), "cz-registry": ("company", "Avast Software s.r.o."),
     "sk-registry": ("company", "ESET, spol. s r.o."), "ee-registry": ("company", "Bolt Technology OÜ"),

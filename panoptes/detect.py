@@ -109,6 +109,8 @@ def valid_vin(v: str) -> bool:
 
 def detect_kind(value: str) -> str:
     v = value.strip().strip('"')
+    if said := SAID.match(v):
+        return SAID_KIND.get(said[1].lower(), "plate")
     from panoptes.morsel import is_morsel
     if is_morsel(v) and not os.path.isfile(v):
         return "clues"
@@ -201,8 +203,11 @@ def clean_flight(v: str) -> str:
 
 
 # 'plate: AB 12 345' says outright what it is
-SAID = re.compile(r"^\s*(plate|car|licen[cs]e plate|number plate|vin|aircraft|plane|tail|flight|ship|boat|yacht|vessel)\s*:\s*(\S.*)$", re.I)
+SAID = re.compile(r"^\s*(plate|car|licen[cs]e plate|number plate|vin|aircraft|plane|tail|flight|ship|boat|yacht|vessel|"
+                  r"address|location|place|company|parcel|landnr|licen[cs]e)\s*:\s*(\S.*)$", re.I)
 SAID_KIND = {"vin": "vin", "aircraft": "aircraft", "plane": "aircraft", "tail": "aircraft", "flight": "flight",
+             "address": "location", "location": "location", "place": "location", "company": "company",
+             "parcel": "parcel", "landnr": "parcel", "licence": "licence", "license": "licence",
              **dict.fromkeys(("ship", "boat", "yacht", "vessel"), "ship")}
 
 CLEAN = {"plate": clean_plate, "aircraft": lambda v: v.upper().replace(" ", ""), "flight": clean_flight, "cve": str.upper, "vin": str.upper, "hash": str.lower,
@@ -212,11 +217,11 @@ CLEAN = {"plate": clean_plate, "aircraft": lambda v: v.upper().replace(" ", ""),
 def parse_target(value: str, kind: str | None = None) -> Entity:
     """Turn raw user input into an Entity, auto-detecting the kind if not given."""
     from panoptes.morsel import is_morsel
-    if kind == "clues" or (kind in (None, "auto") and is_morsel(value)):
-        return Entity("clues", " ".join(value.split()))       # a description: read as clues, not cleaned as an ID
     said = SAID.match(value) if kind in (None, "auto") else None
     if said:
         return parse_target(said.group(2), SAID_KIND.get(said.group(1).lower(), "plate"))
+    if kind == "clues" or (kind in (None, "auto") and is_morsel(value)):
+        return Entity("clues", " ".join(value.split()))       # a description: read as clues, not cleaned as an ID
     v = clean_input(value)
     if not kind or kind == "auto" or kind == "email":
         broken = _broken_email(v)
@@ -260,6 +265,8 @@ def normalize_domain(value: str) -> str:
 def parse_all(value: str) -> list[Entity]:
     """Target type 'all': every plausible reading of the input (a handle, a person's name, the detected type…)."""
     from panoptes.morsel import expand, is_morsel
+    if SAID.match(value):
+        return [parse_target(value)]
     if is_morsel(value):
         return expand([Entity("clues", " ".join(value.split()))])
     v = clean_input(value)
