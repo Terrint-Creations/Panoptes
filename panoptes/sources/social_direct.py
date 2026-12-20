@@ -598,7 +598,8 @@ class SocialDiscoverySource(Source):
         if ctx.report and str(entity) in ctx.report.meta.get("speculative", []):
             return
         from panoptes.search import capacity
-        v = entity.value.strip()
+        from panoptes.names import respelled
+        v = respelled(entity.value.strip()) if entity.kind == "name" else entity.value.strip()
         seen: set[str] = set()
         # The plain quoted query comes first: for an uncommon name, engines often return nothing for `site:`
         # queries but list the person's social profiles at the top of the plain results. Web search runs the

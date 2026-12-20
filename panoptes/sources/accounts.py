@@ -48,6 +48,13 @@ def _random_username(like: str = "") -> str:
     return name
 
 
+def _same_start(username: str) -> str | None:
+    """'jane.zq4k...' for 'jane.testman': many sites cut a username at the dot and show the page of whoever is called 'jane'. A decoy that is
+    random from its first letter never finds that out."""
+    start, dot, rest = username.partition(".")
+    return f"{start}.zq{''.join(random.choices(string.ascii_lowercase + string.digits, k=max(9, len(rest) - 2)))}" if dot and start and rest else None
+
+
 def _effective(username: str, rule: Rule) -> str:
     for ch in rule.strip_chars:
         username = username.replace(ch, "")
@@ -225,6 +232,14 @@ class AccountsSource(Source):
                 verified = any(v is not None for _, v, _ in decoy_results)
                 if yes == 0:
                     return site, None, False
+                alike = _same_start(username)
+                left = [r for r, v, _ in results if v and alike and "." not in r.strip_chars and r.applies_to(alike)]
+                if left:
+                    cut = {id(r) for r, v, _ in await _run_rules(ctx, left, alike, timeout, fetch) if v}
+                    results = [(r, None if id(r) in cut else v, s) for r, v, s in results]
+                    yes, total = _tally(results)
+                    if yes == 0:
+                        return site, None, False         # the page is that of the part before the dot: another username
 
         no = total - yes
         if yes < no or (yes == no and not ctx.options.include_disputed):

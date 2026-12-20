@@ -558,3 +558,86 @@ def test_one_letter_too_many_in_a_patronymic_is_the_same_person_also_in_quotes()
         assert not same_one("Dagur Jónsson", "Dagur Jensson")
     finally:
         only_these([])
+
+
+def test_a_result_keeps_its_title_when_the_first_link_is_only_the_logo():
+    from panoptes.search import parse_links
+    page = ('<a href="https://news.example/a"><style>.x{height:1px}</style><img>news.example</a>'
+            '<a href="https://news.example/a"><h2>Young writers honoured by the city</h2></a><p>Among them Jane Testman of Sample School</p>'
+            '<a href="https://tb-manual.torproject.org/security-settings/#safest">safest</a>')
+    got = parse_links(page, "engine.example")
+    assert [(x["title"], "Jane Testman" in x["snippet"]) for x in got] == [("Young writers honoured by the city", True)]
+
+
+def test_a_page_the_engine_gives_is_opened_when_its_preview_does_not_show_the_name(monkeypatch):
+    import asyncio
+    from panoptes.sources import websearch as w
+    pages = {"https://school.example/results": "<title>Contest 2023</title><p>1. Anna Sample</p><p>7. Dagur Bragason Testowski</p>",
+             "https://other.example/": "<title>Testowski furniture</title><p>Chairs</p>"}
+    asked = []
+
+    async def engine(ctx, query):
+        asked.append(query)
+        return [{"title": "Contest", "url": u, "snippet": "results"} for u in pages] + [
+            {"title": "instagram.com", "url": "https://www.instagram.com/dagur_bt/", "snippet": ""}]
+    monkeypatch.setattr(w, "web_search", engine)
+    monkeypatch.setattr("panoptes.search.search_every", engine)
+    monkeypatch.setattr("panoptes.search.capacity", lambda ctx: "low")
+
+    class Ctx:
+        report = knowledge = None
+        shared = {"likely-country": "IS"}
+        options = type("O", (), {"timeout": 5})()
+
+        def touch(self):
+            pass
+
+        def log(self, *a):
+            pass
+
+        async def get(self, url, **kw):
+            return type("R", (), {"status_code": 200, "headers": {"content-type": "text/html"}, "text": pages.get(url, "")})()
+
+    async def go():
+        return {f.value: f async for f in w.WebSearchSource().search(Entity("name", "Dagur Bragasson Testowski"), Ctx()) if f.category == "web"}
+    found = asyncio.run(go())
+    assert found["https://school.example/results"].confidence == 0.55 and "Dagur Bragason" in found["https://school.example/results"].data["snippet"]
+    assert "https://other.example/" not in found and found["https://www.instagram.com/dagur_bt/"].confidence == 0.3
+    assert any(q.startswith('"Dagur Bragason Testowski" site:.is') for q in asked)      # every query in the right spelling
+
+
+def test_a_school_written_beside_the_name_is_theirs_and_the_next_one_in_a_list_is_not():
+    from panoptes.sources.websearch import school_beside
+    jane, dagur = "Jane Testman", "Dagur Bragasson Testowski"
+    assert school_beside("3. Jane Testman, Sample High School. 4. Anna Sample, Other School", jane) == "Sample High School"
+    assert school_beside("Jane Testman (University of Testland) and Anna", jane) == "University of Testland"
+    assert school_beside("Hlíðaskóli. Jane Testman . Other School. Anna Sample", jane) is None
+    assert school_beside("Jane Testman, Anna Sample, Other School", jane) is None
+    assert school_beside("Dagur Bragason Testowski , Menntaskólanum í Reykjavík. 7. Anna", dagur, "IS") == "Menntaskólinn í Reykjavík"
+    assert school_beside("14. Dagur Bragason Testowski MR 15. Anna", dagur, "IS") == "Menntaskólinn í Reykjavík"
+    assert school_beside("14. Jane Testman MR 15. Anna", jane) is None
+
+
+def test_one_page_has_one_address():
+    from panoptes.search import _clean
+    assert _clean("https://news.example/a/?_t=178.5&utm_source=x") == "https://news.example/a/"
+    assert _clean("https://news.example/a?id=4&fbclid=abc") == "https://news.example/a?id=4"
+    assert _clean("https://xn--st-2ia.is/b") == "https://stæ.is/b"
+
+
+def test_a_site_that_cuts_the_username_at_the_dot_shows_somebody_else():
+    import asyncio
+    from panoptes.sources.accounts import AccountsSource
+    from panoptes.sources.sitedb import Probe, Rule
+    rule = Rule("db", Probe("https://site.example/{username}"), exists_codes=frozenset({200}))
+    site = type("S", (), {
+        "name": "Site", "key": "site", "dbs": {"db"}, "tags": set(), "profile_url": "https://site.example/u"})()
+
+    def check(there, name):
+        async def fetch(ctx, probe, username, timeout):
+            return (200 if there(username) else 404), "", False
+        ctx = type("C", (), {"options": type("O", (), {"timeout": 5, "verify": True, "include_disputed": False})(), "shared": {}})()
+        return asyncio.run(AccountsSource()._check_site(ctx, site, [rule], name, fetch=fetch))[1]
+    assert check(lambda u: u.split(".")[0] == "jane", "jane.testman") is None
+    assert check(lambda u: u == "jane.testman", "jane.testman") is not None
+    assert check(lambda u: u == "jane", "jane") is not None

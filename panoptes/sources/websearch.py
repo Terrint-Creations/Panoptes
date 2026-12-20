@@ -36,7 +36,9 @@ GOV_SITES = {
 
 
 # the queries that matter most for a name are asked of every engine that answers, not only the first free one
-ASK_EVERY = {"Web mention", "Web mention (no accents)", "Web mention (declined)", "Local web"}
+ASK_EVERY = {"Web mention", "Web mention (no accents)", "Web mention (declined)", "Local web",
+             "Web mention (patronymic spelled the other way)"}
+PAGES_READ = 45                # result pages opened per name to see whether they name the person
 
 
 async def web_search(ctx: Context, query: str) -> list[dict]:
@@ -82,7 +84,7 @@ def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
                 ("Sports sites", f'{q} (site:worldathletics.org OR site:transfermarkt.com OR site:eliteprospects.com '
                                  f'OR site:procyclingstats.com OR site:parkrun.com OR site:strava.com)'),
                 ("Competitions", f'{q} (site:chess-results.com OR site:ratings.fide.com OR site:worldcubeassociation.org '
-                                 f'OR site:kaggle.com OR site:devpost.com OR olympiad OR hackathon)'),
+                                 f'OR site:kaggle.com OR site:devpost.com OR site:open.kattis.com OR site:codeforces.com OR olympiad OR hackathon)'),
                 ("School & research", f'{q} (site:researchgate.net OR site:academia.edu OR site:orcid.org OR '
                                       f'site:scholar.google.com OR thesis OR dissertation)'),
                 ("School & study", f'{q} (yearbook OR alumni OR graduated OR graduation OR scholarship OR "dean\'s list" OR valedictorian)'),
@@ -169,7 +171,8 @@ class WebSearchSource(Source):
     description = "Search-engine queries & dorks: exact mentions, social profiles, documents, news and government sites"
 
     def queries(self, entity: Entity, country: str | None) -> list[tuple[str, str]]:
-        v = entity.value
+        from panoptes.names import respelled
+        v = respelled(entity.value) if entity.kind == "name" else entity.value      # every query in the right spelling
         q = f'"{v}"'
         if entity.kind == "username":
             return [("Web mention", q), ("Social / forum mention",
@@ -212,13 +215,17 @@ class WebSearchSource(Source):
         from panoptes.names import written_forms
         for label, form in written_forms(v, country):
             out.append((label, f'"{form}"'))
+        if entity.kind == "name" and v != entity.value:
+            out.append(("Web mention (as typed)", f'"{entity.value}"'))
         return out
 
     def deep_queries(self, entity: Entity, ctx: Context) -> list[tuple[str, str]]:
         """Extra queries when search is cheap (an API key or the local browser): the target combined with what's
         already established about the subject - a handle with the real name, a name with the home town - finds
         pages about *this* person rather than namesakes, and pages that list their contact details."""
-        v, q = entity.value, f'"{entity.value}"'
+        from panoptes.names import respelled
+        v = respelled(entity.value) if entity.kind == "name" else entity.value
+        q = f'"{v}"'
         out: list[tuple[str, str]] = []
         if entity.kind == "username":
             out += [("Handle mention", f'"@{v}"'),
@@ -262,6 +269,7 @@ class WebSearchSource(Source):
         if not country and ctx.shared.get("likely-country"):
             country = ctx.shared["likely-country"]
         seen, empty = set(), 0
+        unseen: list[tuple[str, str, dict]] = []             # results whose few lines don't show the name
         queries = self.queries(entity, country)
         if capacity(ctx) in ("high", "local") or self.stage == "late":
             queries += self.deep_queries(entity, ctx)
@@ -308,6 +316,8 @@ class WebSearchSource(Source):
                         from panoptes.names import named_in
                         exact = named_in(text, entity.value, country)
                         partial = exact == "partial"
+                if not exact and entity.kind == "name":
+                    unseen.append((label, query, res))
                 if not exact:
                     continue  # engines silently drop quotes when throttled - a result without the term is noise
                 handle = social_handle(url)
@@ -346,6 +356,11 @@ class WebSearchSource(Source):
                               data={"page_title": res["title"], "snippet": res["snippet"][:400], "query": query,
                                     "site": urlparse(url).hostname, "date": res.get("date")},
                               pivots=piv if exact else [])
+                if entity.kind == "name" and not partial and (f := self._school(entity, text, url, res["title"], country)):
+                    yield f
+        if unseen:
+            async for f in self._read_unseen(ctx, entity, unseen, country):
+                yield f
         if read_pages:
             async for f in read_for_ventures(ctx, entity, read_pages, self.name):
                 yield f
@@ -353,6 +368,131 @@ class WebSearchSource(Source):
             f = await guess_company_site(ctx, entity, self.name)
             if f:
                 yield f
+
+
+    async def _read_unseen(self, ctx: Context, entity: Entity, results: list[tuple[str, str, dict]], country: str | None):
+        """An engine that was asked for a name and gives a page often shows other lines of it. A list of contestants, a class or a board
+        names somebody far down: the page is opened, and it counts when the name is there."""
+        import asyncio
+        from panoptes.sources.sitereader import page_text
+        from panoptes.sources.social_direct import social_platform
+        words = [w for w in (_ascii(x).lower() for x in entity.value.split()) if len(w) > 2]
+
+        def promise(item):
+            label, _q, res = item
+            text, host = _ascii(f"{res['title']} {res['snippet']} {res['url']}").lower(), urlparse(res["url"]).hostname or ""
+            return (label in ASK_EVERY or label.startswith("Web mention")) * 2 + sum(w in text for w in words) * 2 \
+                + bool(country and host.endswith("." + country.lower()))
+        ranked = sorted((x for x in results if promise(x)), key=promise, reverse=True)[:PAGES_READ]
+        gate = asyncio.Semaphore(8)
+
+        async def look(item):
+            url = item[2]["url"]
+            if social_platform(url):
+                return item, None, "", ""                  # closed to visitors: only what the engine says of it
+            async with gate:
+                try:
+                    r = await ctx.get(url, timeout=min(ctx.options.timeout, 12))
+                except (httpx.HTTPError, ValueError):
+                    return item, None, "", ""
+                ctx.touch()
+            kind = r.headers.get("content-type", "html")
+            if r.status_code != 200 or "html" not in kind and "pdf" not in kind:
+                return item, None, "", ""
+            if "pdf" in kind:
+                page, text = "", await asyncio.to_thread(_pdf_text, r.content)
+            else:
+                page = r.text[:1_500_000]
+                text = page_text(page)
+            title = htmlmod.unescape(re.sub(r"\s+", " ", (re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I) or ["", ""])[1])).strip()
+            return item, _names_them(text, entity.value, country), title, _around(text, entity.value, country)
+        for fut in asyncio.as_completed([look(x) for x in ranked]):
+            (label, query, res), how, title, around = await fut
+            url, note = res["url"], ""
+            if how is None:
+                # the address or title carries part of the name, and the engine gave it for the whole name: worth a look, no more
+                last = urlparse(url).path.lower() + " " + _ascii(res["title"]).lower()
+                if not (label.startswith("Web mention") and social_platform(url) and any(w in last for w in (words[0], words[-1]))):
+                    continue
+                note = "the search engine gave this page for the name; the page itself can't be read without signing in"
+            yield Finding(category="web", title=label, value=url, url=url, source=self.name, target=entity,
+                          sources={res.get("engine", "web")}, confidence={"full": 0.55, "partial": 0.35}.get(how or "", 0.3),
+                          data={k: v for k, v in {"page_title": title or res["title"], "snippet": around or res["snippet"][:400], "query": query,
+                                                  "site": urlparse(url).hostname, "date": res.get("date"), "note": note,
+                                                  "read_on_page": bool(how)}.items() if v})
+            if how == "full" and (f := self._school(entity, around, url, title, country)):
+                yield f
+
+    def _school(self, entity: Entity, text: str, url: str, title: str, country: str | None) -> Finding | None:
+        school = school_beside(text, entity.value, country)
+        if not school:
+            return None
+        year = re.search(r"\b(?:19|20)\d\d\b", f"{title} {urlparse(url).path} {text[:400]}")
+        return Finding(category="profile", title="Education (school named with them)", value=school, url=url, source=self.name, target=entity,
+                       confidence=0.5, data={"page_title": title[:200], "snippet": text[:400], "date": year[0] if year else "", "method": "name match"})
+
+
+SCHOOL_WORD = (r"(?:\w*(?:skól(?:i|inn|a|anum|ans)|skole|skola|skolan|koulu|lukio|schule|school)|college|university|universit\w+|universidad\w*|"
+               r"uniwersytet\w*|politechnik\w+|gymnasium|gimnazjum|lycée|liceo|liceum|colegio|instituto?|academy|akademi\w*|polytechnic)")
+# what newspapers and result lists write for the schools everybody there knows
+SCHOOL_LETTERS = {"IS": {"MR": "Menntaskólinn í Reykjavík", "MH": "Menntaskólinn við Hamrahlíð", "MA": "Menntaskólinn á Akureyri",
+                         "MS": "Menntaskólinn við Sund", "MK": "Menntaskólinn í Kópavogi", "ML": "Menntaskólinn að Laugarvatni",
+                         "MÍ": "Menntaskólinn á Ísafirði", "ME": "Menntaskólinn á Egilsstöðum", "MB": "Menntaskóli Borgarfjarðar",
+                         "VÍ": "Verslunarskóli Íslands", "FB": "Fjölbrautaskólinn í Breiðholti", "FG": "Fjölbrautaskólinn í Garðabæ",
+                         "FSu": "Fjölbrautaskóli Suðurlands", "FÁ": "Fjölbrautaskólinn við Ármúla", "HR": "Háskólinn í Reykjavík", "HÍ": "Háskóli Íslands"}}
+
+
+def school_beside(text: str, name: str, country: str | None = None) -> str | None:
+    """The school written straight after a person's name: 'Jane Testman, Sample School' or 'Jane Testman (Sample School)'. In a list where
+    the next line is somebody else's school ('Jane Testman. Other School') nothing can be told, so nothing is said."""
+    from panoptes.names import respelled, written_forms
+    flat = " ".join(text.split())
+    forms = {name, respelled(name), _ascii(name), *(f for label, f in written_forms(name, country) if "(without" not in label)}
+    letters = SCHOOL_LETTERS.get(country or "", {})
+    for at in re.finditer(r"(?<!\w)(?:" + "|".join(re.escape(f) for f in sorted(forms, key=len, reverse=True) if f) + r")(?!\w)", flat, re.I):
+        rest = flat[at.end():at.end() + 90]
+        short = re.match(r"\s*[,(]?\s*(" + "|".join(map(re.escape, letters)) + r")(?![\w])", rest) if letters else None
+        if short:
+            return letters[short[1]]
+        after = re.match(r"\s*(?:,|\(|\s(?:from|of|at|frá|úr|við)\s)\s*([^,.;()|0-9]{4,70})", rest)
+        if not after:
+            continue
+        said = re.split(r"\s+(?:og|and|und|et|y|och|who|sem)\s+(?=[A-ZÞÆÖÁÉÍÓÚÝ])|\s[-–]\s", after[1])[0].strip()
+        if said[:1].isupper() and len(said.split()) <= 8 and re.search(rf"(?<!\w){SCHOOL_WORD}(?!\w)", said, re.I):
+            return re.sub(r"skólanum\b", "skólinn", re.sub(r"skóla\b", "skóli", said))
+    return None
+
+
+def _names_them(text: str, name: str, country: str | None) -> str | None:
+    """"full" or "partial" when the text names the person: as typed, without accents, declined or in the right spelling."""
+    from panoptes.names import named_in
+    flat = " ".join(text.split())
+    if any(re.search(rf"(?<!\w){re.escape(a)}(?!\w)", b, re.I) for a, b in ((name, flat), (_ascii(name), _ascii(flat))) if a):
+        return "full"
+    return named_in(flat, name, country)
+
+
+def _pdf_text(data: bytes) -> str:
+    """The words of a document's first 60 pages; nothing when it can't be read."""
+    import io
+    import logging
+    if len(data) > 25_000_000:
+        return ""
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    try:
+        from pypdf import PdfReader
+        return "\n".join(p.extract_text() or "" for p in PdfReader(io.BytesIO(data)).pages[:60])
+    except Exception:                            # damaged and protected files raise anything at all
+        return ""
+
+
+def _around(text: str, name: str, country: str | None) -> str:
+    """The words on a page around the first place it names the person."""
+    flat, first = " ".join(text.split()), name.split()[0][:4].lower()
+    for m in re.finditer(re.escape(first), flat, re.I):
+        if _names_them(flat[m.start():m.start() + 90], name, country):
+            return flat[max(0, m.start() - 160):m.start() + 260].strip()
+    return ""
 
 
 async def guess_company_site(ctx: Context, entity: Entity, source: str) -> Finding | None:
@@ -444,7 +584,9 @@ class CorrelatedSearchSource(WebSearchSource):
         return self.combos(entity, ctx)
 
     def combos(self, entity: Entity, ctx: Context) -> list[tuple[str, str]]:
-        v, q = entity.value, f'"{entity.value}"'
+        from panoptes.names import respelled
+        v = respelled(entity.value) if entity.kind == "name" else entity.value
+        q = f'"{v}"'
         kb = ctx.knowledge
         if kb is None:
             return []
@@ -486,7 +628,10 @@ class NewsSource(Source):
         if country and country != "US":
             lang = COUNTRY_LANG.get(country, "en")
             editions.insert(0, (f"{lang}", country, f"{country}:{lang}"))   # local press first
-        variants = list(dict.fromkeys([entity.value, _ascii(entity.value)]))
+        from panoptes.names import named_in, respelled
+        right = respelled(entity.value) if entity.kind == "name" else entity.value
+        q = f'"{right}"'
+        variants = list(dict.fromkeys([right, _ascii(right), entity.value]))
         for hl, gl, ceid in editions:
             for v in variants:
                 try:
@@ -497,7 +642,9 @@ class NewsSource(Source):
                 for item in list(root.iter("item"))[:25]:
                     link, title = item.findtext("link"), item.findtext("title") or ""
                     text = title + (item.findtext("description") or "")
-                    if link and link not in seen and (_mentions(text, entity.value) or _mentions(_ascii(text), _ascii(entity.value))):
+                    if link and link not in seen and (
+                            _mentions(text, entity.value) or _mentions(_ascii(text), _ascii(entity.value))
+                            or entity.kind == "name" and named_in(text, entity.value, country)):
                         seen.add(link)
                         yield Finding(category="news", title=f"News: {item.findtext('source') or 'article'}", value=title[:300],
                                       url=link, source=self.name, target=entity, confidence=0.55,

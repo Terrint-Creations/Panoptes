@@ -33,7 +33,7 @@ _last: dict[str, float] = {}
 SPACING = {"duckduckgo": 2.5, "duckduckgo-lite": 2.5, "mojeek": 2.0, "startpage": 2.5, "yahoo": 2.0, "bing": 1.2}
 ENGINE_HOSTS = ("duckduckgo.com", "mojeek.com", "startpage.com", "yahoo.com", "bing.com", "yimg.com", "msn.com",
                 "microsoft.com", "google.", "gstatic.com", "w3.org", "schema.org", "apple.com/app", "brave.com",
-                "bravesoftware.com", "yandex.", "ecosia.org", "qwant.com")
+                "bravesoftware.com", "yandex.", "ecosia.org", "qwant.com", "torproject.org")
 # Engines opened in the local browser (no key, no monthly limit). Google and Yandex refuse headless browsers more
 # often, so Google comes last; each engine has its own circuit breaker like the keyless HTTP engines.
 BROWSER_ENGINES = [
@@ -117,10 +117,11 @@ def parse_links(page: str, engine_host: str) -> list[dict]:
     """Engine-agnostic result extraction: every outbound link with its anchor text and the text after it.
 
     Result markup changes all the time; outbound links don't, so this survives redesigns."""
-    out, seen = [], set()
+    out, seen = [], {}
+    page = re.sub(r"<(style|script|svg)\b[^>]*>.*?</\1>", " ", page, flags=re.S | re.I)
     anchors = list(re.finditer(r'<a\b[^>]*href=["\']([^"\']+)["\'][^>]*>(.*?)</a>', page, re.S | re.I))
     for i, m in enumerate(anchors):
-        url = _decode(m.group(1))
+        url = _clean(_decode(m.group(1)))
         if not url.startswith("http"):
             continue
         host = (urlparse(url).hostname or "").lower()
@@ -131,13 +132,41 @@ def parse_links(page: str, engine_host: str) -> list[dict]:
         if len(title) < 3 or title.lower().startswith(("http", "www.")) and len(title) > 60:
             title = title[:120]
         key = url.split("#")[0].rstrip("/")
-        if key in seen or len(title) < 2:
+        if key not in seen and len(title) < 2:
             continue
-        seen.add(key)
         end = anchors[i + 1].start() if i + 1 < len(anchors) else m.end() + 1200
         snippet = htmlmod.unescape(re.sub(r"<[^>]+>", " ", page[m.end():min(end, m.end() + 1500)]))
-        out.append({"title": title[:200], "url": url, "snippet": re.sub(r"\s+", " ", snippet).strip()[:400]})
+        snippet = re.sub(r"\s+", " ", snippet).strip()[:400]
+        if key in seen:
+            # engines link a result two or three times: the site's logo first, then the title, then the text under it
+            first = seen[key]
+            if _only_address(first["title"]) and not _only_address(title):
+                first["title"], title = title[:200], first["title"]
+            more = [x for x in (title, snippet) if len(x) > 2 and x not in first["title"] and x not in first["snippet"]]
+            first["snippet"] = " ".join([first["snippet"], *more]).strip()[:700]
+            continue
+        seen[key] = {"title": title[:200], "url": url, "snippet": snippet}
+        out.append(seen[key])
     return out
+
+
+def _clean(url: str) -> str:
+    """One page, one address: without the marks that say where a visitor came from, and 'xn--st-2ia.is' as 'stæ.is'."""
+    url = re.sub(r"(?<=[?&])(?:utm_\w+|fbclid|gclid|msclkid|srsltid|_t)=[^&#]*&?", "", url)
+    url = re.sub(r"[?&](?=#|$)", "", url)
+    host = re.match(r"https?://([^/:?#]+)", url)
+    if host and "xn--" in host[1]:
+        try:
+            url = url.replace(host[1], host[1].encode("ascii").decode("idna"), 1)
+        except UnicodeError:
+            pass
+    return url
+
+
+def _only_address(title: str) -> bool:
+    """'example.org', 'https://example.org › news' or one word: a site's name, not a page's title."""
+    words = [w for w in title.split() if not re.search(r"^https?:|^›|\w\.\w{2,}", w)]
+    return len(words) < 2 or "›" in title and title.startswith("http")
 
 
 async def _keyed(ctx, query: str) -> tuple[str, list[dict]] | None:
@@ -469,7 +498,7 @@ DISK_TTL = 3 * 24 * 3600        # search results are kept for three days
 def _disk_path(key: str):
     import hashlib
     from panoptes.config import CACHE_DIR
-    return CACHE_DIR / "search" / (hashlib.sha256(key.encode("utf-8")).hexdigest()[:32] + ".json")
+    return CACHE_DIR / "search" / (hashlib.sha256(("2:" + key).encode("utf-8")).hexdigest()[:32] + ".json")
 
 
 def _disk_get(key: str) -> list[dict] | None:

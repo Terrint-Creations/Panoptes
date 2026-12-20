@@ -8,6 +8,12 @@ History menu. Searches now reach registers and sites on every continent.
 
 - **A name in quotation marks is that name only.** `"Jane Doe"` leaves out Jane Ann Doe, Jane A. Doe and everyone else with a name in
   between. The search says how many results it left out. In the terminal, use `--exact`.
+- **Pages that name somebody far down are found.** When a search engine gives a page for a name but its preview doesn't show the name, the
+  page (or PDF) is opened and read: result lists, school news, award lists. Titles and previews that several engines' results lost are
+  kept, and a name typed with a misspelled patronymic is searched in the right spelling everywhere.
+- **School named beside the person** in a result list or article is listed under education.
+- **Kattis rankings** by country, with university, and Reykjavík University's news.
+- **Usernames with a dot.** Sites that cut 'first.last' at the dot and show the page of 'first' no longer count as an account.
 - **Misspelled patronymics.** One letter too many or too few ('Bragasson' for 'Bragason', 'Sigurðson' for 'Sigurðsson') is the same person,
   also inside quotation marks. Both spellings are looked for.
 - **Usernames several people use.** What is found under one is no longer marked down or left unfollowed as a whole; each page is judged by

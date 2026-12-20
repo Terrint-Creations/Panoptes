@@ -181,7 +181,7 @@ def shortened(name: str) -> list[str]:
 
 def written_forms(name: str, country: str | None = None) -> list[tuple[str, str]]:
     """(label, form) for each other way the name is written, the most telling first."""
-    out = [("Web mention (declined)", x) for x in (declined(name) if icelandic(name, country) else [])]
+    out = [("Web mention (declined)", x) for x in (declined(respelled(name)) if icelandic(name, country) else [])]
     if respelled(name) != name:
         out.insert(0, ("Web mention (patronymic as usually spelled)", respelled(name)))
     if other := other_spelling(respelled(name)):
