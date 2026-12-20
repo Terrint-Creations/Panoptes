@@ -248,3 +248,19 @@ def test_birth_year_verdict():
     assert got[0].title == "Born" and got[0].value.startswith("1990") and got[0].data["year"] == 1990
     assert "Olympedia gives 1952" in got[1].value
     assert _birth_year(e, [f("GitHub created", "2015", 0.9)], set()) == []
+
+
+def test_a_source_is_judged_by_the_person_not_by_the_guesses(tmp_path, monkeypatch):
+    from types import SimpleNamespace as N
+    from panoptes.planner import Clock, Costs
+    monkeypatch.setattr(Costs, "_own", staticmethod(lambda: tmp_path / "costs.json"))
+    c = Costs()
+    c.table = {}
+    for _ in range(30):         # news finds a page full about the person, and nothing about the relatives and guesses
+        c.learn([("news", "name", 17.0, 18, "name:Jane Doe", True)] + [("news", "name", 17.0, 0, f"name:Guess {i}", False) for i in range(9)])
+    assert c.get("news", "name", True)["hit"] == 1 and c.get("news", "name", True)["runs"] == 30
+    news = [N(name="news")]
+    assert c.choose(news, "name", Clock(300), True)[0] == news and c.choose(news, "name", Clock(120), True)[0] == news
+    assert not c.choose(news, "name", Clock(300))[0]               # for a guess it is left out when time is short
+    c.learn([("pages", "name", 20.0, 5, "name:Jane Doe", True), ("pages", "name", 1.0, 0, "name:Jane Doe", True)])
+    assert c.get("pages", "name", True) == {"seconds": 20.0, "findings": 5, "hit": 1.0, "runs": 1}     # asked again, nothing new: one run

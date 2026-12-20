@@ -259,6 +259,34 @@ QUOTES = re.compile("^\\s*(?:\"([^\"]+)\"|“([^”“\"]+)[”“\"]|„([^“�
 TITLES = {"dr", "mr", "mrs", "ms", "miss", "prof", "professor", "sir", "jr", "sr", "ii", "iii", "iv", "phd", "md", "herr", "frau", "rev"}
 
 
+# written before a name, or after it. Words that are also names ('Dean', 'King', 'Major Johnson') only go when a whole name remains
+BEFORE = {"dr", "mr", "mrs", "ms", "miss", "mx", "prof", "professor", "sir", "dame", "lord", "lady", "baroness", "baron", "rev", "reverend", "fr", "rabbi",
+          "imam", "sheikh", "sen", "senator", "rep", "representative", "congressman", "congresswoman", "gov", "governor", "president", "minister", "hon",
+          "honorable", "honourable", "ambassador", "mayor", "councillor", "cllr", "capt", "captain", "cpt", "lt", "lieutenant", "sgt", "sergeant", "col",
+          "colonel", "gen", "general", "maj", "major", "adm", "admiral", "judge", "justice", "coach", "chef", "atty", "attorney", "adv", "advocate",
+          "herr", "frau", "hr", "fru", "dipl", "ing", "mag", "dott", "dra", "sr", "sra", "shri", "smt", "pastor", "bishop", "us", "former", "ex",
+          "сенатор", "депутат", "проф", "др"}
+AFTER = {"phd", "md", "dds", "dvm", "rn", "bsn", "np", "jd", "llm", "llb", "esq", "cpa", "mba", "msc", "bsc", "cfa", "frcs", "mbe", "obe", "cbe", "kbe", "qc", "kc",
+         "mp", "msp", "mep", "mla", "mph", "lcsw", "pmp", "cissp", "pe", "mbbs", "mbchb", "do", "dmd", "edd", "psyd", "jp"}
+
+
+SITE_WORDS = re.compile(r"(['’]s (closet|profile|page|channel|blog|shop|store|homepage)|\s+GIFs?|\s+on (Teletype|VSCO|Behance|Dribbble|Medium)|\s+in ZEPETO)\s*$", re.I)
+
+
+def untitled(name: str) -> str:
+    """'Sen. Cory Booker' and 'Jane Doe, PhD' without what isn't their name. At least a first and a last name stay."""
+    name = SITE_WORDS.sub("", name or "") or name
+    words = (name or "").split()
+    def bare(w):
+        return re.sub(r"[.,()]", "", w).lower()
+    cut = words[:]
+    while len(cut) > 2 and bare(cut[0]) in BEFORE:
+        cut = cut[1:]
+    while len(cut) > 2 and bare(cut[-1]) in AFTER and (cut[-1].strip(".,()").isupper() or "." in cut[-1] or cut[-2].endswith(",") or bare(cut[-1]) == "phd"):
+        cut = cut[:-1]
+    return " ".join(cut).rstrip(",") if len(cut) < len(words) else name
+
+
 def quoted(text: str) -> str | None:
     """The name inside quotation marks, when the whole input stands in them."""
     m = QUOTES.match(text)

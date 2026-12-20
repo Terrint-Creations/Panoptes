@@ -180,6 +180,12 @@ WD_FACTS = {  # property -> (title, section hint)
 # which editions of Wikidata know a name written in this alphabet, and where a citizen's name is written in another one
 WD_LANGUAGES = {"han": ("zh", "ja"), "kana": ("ja",), "hangul": ("ko",), "cyrillic": ("ru", "uk"), "greek": ("el",), "hebrew": ("he",), "arabic": ("ar", "fa"),
                 "devanagari": ("hi",), "bengali": ("bn",), "tamil": ("ta",), "thai": ("th",), "georgian": ("ka",), "armenian": ("hy",)}
+def wd_label(item: dict) -> str:
+    """The English label, or the one Wikidata keeps for all languages ('mul'): a name that is the same everywhere has only that."""
+    labels = item.get("labels") or {}
+    return next((labels[k]["value"] for k in ("en", "mul") if (labels.get(k) or {}).get("value")), "")
+
+
 WD_HOME = {"Q17": "ja", "Q884": "ko", "Q423": "ko", "Q148": "zh", "Q865": "zh", "Q8646": "zh", "Q159": "ru", "Q212": "uk", "Q184": "ru", "Q219": "bg", "Q232": "ru",
            "Q41": "el", "Q229": "el", "Q801": "he", "Q79": "ar", "Q851": "ar", "Q878": "ar", "Q822": "ar", "Q810": "ar", "Q1028": "ar", "Q262": "ar", "Q948": "ar",
            "Q796": "ar", "Q858": "ar", "Q794": "fa", "Q869": "th", "Q230": "ka", "Q399": "hy", "Q403": "sr", "Q221": "mk", "Q902": "bn"}
@@ -219,7 +225,8 @@ class WikidataSource(Source):
     async def search(self, entity: Entity, ctx: Context):
         names = list(dict.fromkeys([entity.value, _ascii_name(entity.value)]))
         cands: list[str] = []
-        from panoptes.scripts import script_of
+        from panoptes.scripts import latin_forms, script_of
+        from panoptes.sources.phone import username_candidates
         script = script_of(entity.value)
         tongues = WD_LANGUAGES.get(script, ("en",))
         for n, lang in [(n, lang) for lang in tongues for n in (names if lang == "en" else names[:1])]:
@@ -233,7 +240,7 @@ class WikidataSource(Source):
             return
         d = await self._api(ctx, {"action": "wbgetentities", "ids": "|".join(cands[:5]),
                                   "props": "claims|descriptions|labels|sitelinks/urls",
-                                  "languages": "|".join(["en"] + sorted({x for v in WD_LANGUAGES.values() for x in v} | set(WD_HOME.values()))),
+                                  "languages": "|".join(["en", "mul"] + sorted({x for v in WD_LANGUAGES.values() for x in v} | set(WD_HOME.values()))),
                                   "sitefilter": "enwiki"})
         if not d:
             return
@@ -265,12 +272,17 @@ class WikidataSource(Source):
             if tie:
                 extra["corroborated_by"] = [f"username '{sorted(tie)[0]}' is listed on Wikidata"]
             desc = (it.get("descriptions", {}).get("en") or {}).get("value")
-            label = (it.get("labels", {}).get("en") or {}).get("value") or entity.value
+            label = wd_label(it) or entity.value
             yield Finding(category="profile", title="Wikidata description", value=f"{label}: {desc}" if desc else label,
                           url=url, source=self.name, target=entity, confidence=base, data=extra)
             if want_human:
                 for f in self._other_names(entity, it, url, base, extra):
                     yield f
+                    if f.title == "Name in Latin letters" and f.pivots and not latin_forms(entity.value):
+                        # handles are always in Latin letters, and a Hindi or Arabic name can't be spelled out without this entry
+                        for cand in username_candidates(f.value)[:5]:
+                            yield Finding(category="lead", title="Username candidate", value=cand, source=self.name, target=entity, confidence=0.65,
+                                          pivots=[Entity("username", cand)])
             wiki = (it.get("sitelinks", {}).get("enwiki") or {}).get("url")
             if wiki:
                 yield Finding(category="web", title="Wikipedia article", value=wiki, url=wiki, source=self.name,
@@ -278,9 +290,9 @@ class WikidataSource(Source):
             ids = sorted({c["mainsnak"]["datavalue"]["value"]["id"] for p, (_, hint) in WD_FACTS.items()
                           for c in claims.get(p, []) if hint in ("place", "item", "person")
                           and c.get("mainsnak", {}).get("datavalue", {}).get("type") == "wikibase-entityid"})
-            labels = await self._labels(ids[:50], ctx)
+            labels = await self._labels(ids[:200], ctx)
             for p, (title, hint) in WD_FACTS.items():
-                for c in claims.get(p, [])[:6]:
+                for c in claims.get(p, [])[:60]:
                     dv = c.get("mainsnak", {}).get("datavalue") or {}
                     if hint == "date" and dv.get("type") == "time":
                         t = dv["value"]["time"].lstrip("+")
@@ -327,7 +339,7 @@ class WikidataSource(Source):
         labels = {k: v.get("value", "") for k, v in it.get("labels", {}).items()}
         claims = it.get("claims", {})
         if script_of(e.value) != "latin":
-            found = [("Name in Latin letters", labels.get("en", ""))]
+            found = [("Name in Latin letters", wd_label(it))]
         else:
             own = [((c.get("mainsnak", {}).get("datavalue") or {}).get("value") or {}).get("text", "") for c in claims.get("P1559", [])]
             lands = [((c.get("mainsnak", {}).get("datavalue") or {}).get("value") or {}).get("id") for c in claims.get("P27", [])]
@@ -362,11 +374,11 @@ class WikidataSource(Source):
     async def _labels(self, ids: list[str], ctx: Context) -> dict[str, str]:
         if not ids:
             return {}
-        d = await self._api(ctx, {"action": "wbgetentities", "ids": "|".join(ids), "props": "labels", "languages": "en"})
-        if not d:
-            return {}
-        return {k: (v.get("labels", {}).get("en") or {}).get("value") for k, v in (d.get("entities") or {}).items()
-                if (v.get("labels", {}).get("en") or {}).get("value")}
+        out = {}
+        for i in range(0, len(ids), 50):                 # as many as Wikidata answers at once
+            d = await self._api(ctx, {"action": "wbgetentities", "ids": "|".join(ids[i:i + 50]), "props": "labels", "languages": "en|mul"})
+            out |= {k: wd_label(v) for k, v in ((d or {}).get("entities") or {}).items() if wd_label(v)}
+        return out
 
 
 # ----------------------------------------------------------------------------- Wayback history of profiles

@@ -566,7 +566,12 @@ PROFILE_PREFIX = {"in", "user", "users", "u", "c", "channel", "id", "profiles", 
 def profile_shaped(url: str) -> bool:
     """A profile URL is the site plus a handle (/name, /@name, /in/name, /user/name...). Posts, videos, pins and
     articles have deeper paths - they mention a person, they aren't the person's account."""
-    parts = [p for p in urlparse(url).path.split("/") if p]
+    where = urlparse(url)
+    parts = [p for p in where.path.split("/") if p]
+    if re.fullmatch(r"(?!www\.|m\.)[\w-]+\.(medium|tumblr|substack|wordpress|blogspot)\.com", (where.hostname or "").lower()):
+        return not parts                  # 'anna.medium.com' is Anna's; what is under it are her articles, about anybody
+    if (where.hostname or "").lower().endswith("medium.com") and parts and not parts[0].startswith("@"):
+        return False
     if len(parts) == 1:
         return not NOT_PROFILE.search("/" + parts[0] + "/")
     return len(parts) == 2 and parts[0].lower() in PROFILE_PREFIX

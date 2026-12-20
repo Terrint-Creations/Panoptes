@@ -213,6 +213,18 @@ def _cyrillic(word: str, ukrainian: bool = False) -> str:
     return out[:1].upper() + out[1:]
 
 
+def korean_order(name: str) -> list[str] | None:
+    """'Son Heung-min' -> ['heungmin', 'son']: a hyphenated given name after a Korean or Chinese family name is one word."""
+    w = name.lower().split()
+    if len(w) != 2 or sum("-" in x for x in w) != 1:
+        return None
+    given, family = sorted(w, key=lambda x: "-" not in x)
+    first = given.split("-")
+    if w[0] != family or len(first) != 2 or max(map(len, first)) > 6:
+        return None                                              # 'Anne-Marie Smith' keeps her two names
+    return ["".join(first), family]
+
+
 def latin_forms(name: str) -> list[str]:
     """How a name in another alphabet is written in Latin letters, the usual spelling first."""
     s = script_of(name)
@@ -340,11 +352,37 @@ def same_across(a: str, b: str) -> bool | None:
     return any(_same_words(f, plain) for f in forms)
 
 
+def may_be_the_same(shown: str, known: str) -> bool:
+    """For two names in different alphabets: the same one, or too alike in what can be compared to call them different people.
+    False for names in one alphabet, which are compared as they stand."""
+    other, plain = (known, shown) if script_of(known) != "latin" else (shown, known)
+    foreign = re.sub(r"[\W\d_A-Za-z\u00c0-\u024f]+", "", other)
+    if not foreign:
+        return False
+    if other is known and foreign in re.sub(r"\s+", "", shown):
+        return True                                             # 'Son HeungMin(손흥민)' shows both
+    latin = " ".join(re.findall(r"[A-Za-z\u00c0-\u024f][A-Za-z\u00c0-\u024f'\-]*", plain))
+    if not latin or script_of(other) == "latin":
+        return False
+    forms = latin_forms(other)
+    if forms:
+        family = {loose(w) for f in forms for w in f.split()} if script_of(other) in EAST_ASIAN else set()
+        return any(_same_words(f, latin) for f in forms) or any(len(w) > 2 and w in family for w in map(loose, latin.split()))
+    try:
+        from anyascii import anyascii
+    except ImportError:
+        return True
+    mine, theirs = ({re.sub(r"[aeiouywh'`]|(?<=(.))\1", "", keep_letters(w)) for w in re.split(r"[\s\-]+", t)} for t in (latin, anyascii(other)))
+    return any(len(w) > 1 and w in theirs for w in mine)
+
+
 def _same_words(a: str, b: str) -> bool:
     x, y = [loose(w) for w in a.split()], [loose(w) for w in re.sub(r"-", "", b).split()]
     x, y = [w for w in x if w], [w for w in y if w]
     if len(x) < 2 or len(y) < 2:
         return False
+    if "".join(y) in (loose("".join(a.split())), loose("".join(reversed(a.split())))):
+        return True                                             # 'Heung Min Son' is 'Heungmin Son'
     if "".join(sorted(x)) == "".join(sorted(y)) and set(x) == set(y):
         return True
     return {x[0], x[-1]} <= set(y) or {y[0], y[-1]} <= set(x)

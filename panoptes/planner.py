@@ -21,12 +21,14 @@ def limit_seconds(minutes: float | None) -> float:
 
 # ----------------------------------------------------------------------------- what each source costs
 
-COSTS_FILE = "source-costs.json"
+COSTS_FILE = "source-costs-2.json"        # the first one counted every guess like the person asked about, and talked itself out of good sources
 
 
 class Costs:
     """How long each source usually takes on each kind of target, and how often it finds something. Starts from the
-    figures that ship with Panoptes and learns from every search on this computer."""
+    figures that ship with Panoptes and learns from every search on this computer. The person searched for ('news|name|subject')
+    and the leads met on the way ('news|name') are counted apart: a source that finds nothing about ten guesses may still find a
+    page full about the subject."""
 
     def __init__(self):
         import json
@@ -46,24 +48,32 @@ class Costs:
         from panoptes.config import CACHE_DIR
         return CACHE_DIR / COSTS_FILE
 
-    def get(self, source: str, kind: str) -> dict | None:
-        return self.table.get(f"{source}|{kind}")
+    def get(self, source: str, kind: str, subject: bool = False) -> dict | None:
+        return subject and self.table.get(f"{source}|{kind}|subject") or self.table.get(f"{source}|{kind}")
 
-    def learn(self, runs: list[tuple[str, str, float, int]]) -> None:
-        """(source, kind, seconds, findings) of a finished search, folded into what is known (recent runs weigh more)."""
+    def learn(self, runs: list[tuple[str, str, float, int, str, bool]]) -> None:
+        """(source, kind, seconds, findings, entity, is it the subject) of a finished search, folded into what is known. A search
+        counts once, however many guesses it followed, and a source that was asked twice about the same thing counts as one run."""
         import json
         if not runs:
             return
-        for source, kind, secs, found in runs:
-            key = f"{source}|{kind}"
+        asked: dict[tuple, dict[str, tuple[float, int]]] = {}
+        for source, kind, secs, found, entity, subject in runs:
+            group = asked.setdefault((source, kind, subject), {})
+            s, n = group.get(entity, (0.0, 0))
+            group[entity] = max(s, secs), max(n, found)
+        for (source, kind, subject), group in asked.items():
+            key, size = f"{source}|{kind}" + ("|subject" if subject else ""), len(group)
+            secs, found = (sum(x[i] for x in group.values()) / size for i in (0, 1))
+            hit = sum(x[1] > 0 for x in group.values()) / size
             old = self.table.get(key)
             if old is None:
-                self.table[key] = {"seconds": round(secs, 1), "findings": found, "hit": float(found > 0), "runs": 1}
+                self.table[key] = {"seconds": round(secs, 1), "findings": round(found, 2), "hit": round(hit, 2), "runs": 1}
                 continue
-            w = 0.2 if old.get("runs", 0) >= 5 else 1 / (old.get("runs", 0) + 1)
+            w = 0.1 if old.get("runs", 0) >= 10 else 1 / (old.get("runs", 0) + 1)
             self.table[key] = {"seconds": round(old["seconds"] * (1 - w) + secs * w, 1),
                                "findings": round(old["findings"] * (1 - w) + found * w, 2),
-                               "hit": round(old["hit"] * (1 - w) + (found > 0) * w, 2), "runs": old.get("runs", 0) + 1}
+                               "hit": round(old["hit"] * (1 - w) + hit * w, 2), "runs": old.get("runs", 0) + 1}
         try:
             f = self._own()
             f.parent.mkdir(parents=True, exist_ok=True)
@@ -71,29 +81,30 @@ class Costs:
         except OSError:
             pass
 
-    def value(self, source: str, kind: str) -> float:
+    def value(self, source: str, kind: str, subject: bool = False) -> float:
         """Findings a source brings per second of the search's time, as far as is known (unknown: middling)."""
-        c = self.get(source, kind)
+        c = self.get(source, kind, subject)
         if not c:
             return 0.1
         return c["findings"] * max(c["hit"], 0.05) / max(c["seconds"], 2.0)
 
-    def choose(self, sources: list, kind: str, clock: "Clock") -> tuple[list, list[tuple[object, str]]]:
+    def choose(self, sources: list, kind: str, clock: "Clock", subject: bool = False) -> tuple[list, list[tuple[object, str]]]:
         """With a time limit: the sources that fit, the most finding per second first, and why the others don't run.
-        A short search drops sources that take long and seldom find anything; nothing is dropped without a limit."""
+        A short search drops sources that take long and seldom find anything about a lead; what was searched for is asked
+        everywhere unless the search is a very short one. Nothing is dropped without a limit."""
         keep, drop = [], []
         left, short = clock.left, clock.limit <= 6 * 60
         for s in sources:
-            c = self.get(s.name, kind)
+            c = self.get(s.name, kind, subject)
             if not c or c.get("runs", 0) < 3:
                 keep.append(s)                     # never measured: it gets its chance
             elif c["seconds"] > left * 0.9:
                 drop.append((s, f"usually takes {c['seconds']:.0f} s; {left:.0f} s are left"))
-            elif short and c["hit"] < (0.15 if clock.limit <= 3 * 60 else 0.05) and c["seconds"] > 15:
+            elif short and c["seconds"] > 15 and c["hit"] < (0.15 if clock.limit <= 3 * 60 else 0.05) - 0.1 * subject:
                 drop.append((s, f"seldom finds anything ({c['hit']:.0%} of searches) and takes {c['seconds']:.0f} s"))
             else:
                 keep.append(s)
-        keep.sort(key=lambda s: -self.value(s.name, kind))
+        keep.sort(key=lambda s: -self.value(s.name, kind, subject))
         return keep, drop
 
 

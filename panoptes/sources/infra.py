@@ -108,7 +108,7 @@ class ThreatFeedsSource(Source):
                       f"{(task.get('time') or '')[:10]}" + (f" - title: {pg.get('title')}" if pg.get("title") else ""),
                       url=f"https://urlscan.io/domain/{entity.value}", source=self.name, target=entity, confidence=0.9,
                       data={k: v for k, v in {"ip": pg.get("ip"), "server": pg.get("server"), "network": pg.get("asnname"),
-                            "country": pg.get("country"), "screenshot": hits[0].get("screenshot")}.items() if v})
+                            "server_country": pg.get("country"), "screenshot": hits[0].get("screenshot")}.items() if v})
         if bad:
             yield Finding(category="threat", title="Tagged on urlscan.io", value=", ".join(bad[:8]), source=self.name,
                           target=entity, confidence=0.55, url=f"https://urlscan.io/domain/{entity.value}",

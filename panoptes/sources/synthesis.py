@@ -15,7 +15,7 @@ import re
 import time
 from collections import defaultdict
 
-from panoptes.knowledge import doubtful_entities, norm_text
+from panoptes.knowledge import doubtful_entities, no_place, norm_text
 from panoptes.models import Entity, Finding, Report
 from panoptes.sources.base import Context, Source, findings_for
 
@@ -180,6 +180,8 @@ class LocationSynthesisSource(Source):
             is_loc = f.category == "location" or (f.category == "profile" and re.search(r"\blocation\b", f.title, re.I))
             if is_loc and "timezone" not in f.title.lower():
                 val = re.sub(r"\s*\(\d+ posts?\)$", "", f.value).strip()
+                if no_place(val):
+                    continue
                 if re.fullmatch(r"[A-Z]{2}", val):  # bare country code (Lichess flag, TikTok region)
                     vote(val, 0.5 * f.confidence, f.title)
                     continue

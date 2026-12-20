@@ -13,6 +13,7 @@ import httpx
 
 from panoptes.config import DATA_DIR, Config
 from panoptes.knowledge import Knowledge, crosscheck
+from panoptes.names import untitled
 from panoptes.models import Entity, Finding, Report
 from panoptes.planner import Clock
 from panoptes.sources import SOURCES, Context, SearchOptions, Source
@@ -141,6 +142,12 @@ ROUNDS = 2                  # how many times a finished search may go back to so
 UNVERIFIED_NOTE = "about an unverified lead - may be a different person"
 
 
+def same_letters(name: str) -> str:
+    """One key for the ways a name is put together: 'Son Heung-min', 'Heungmin Son' and 'Heung Min Son'."""
+    from panoptes.knowledge import norm_text
+    return "".join(sorted(re.sub(r"[^\w]", "", norm_text(name))))
+
+
 class Engine:
     def __init__(self, config: Config | None = None, options: SearchOptions | None = None,
                  events: Events | None = None, sources: list[Source] | None = None):
@@ -163,7 +170,7 @@ class Engine:
         self._clock: Clock | None = None
         from panoptes.planner import Costs
         self._costs = Costs()
-        self._timings: list[tuple[str, str, float, int]] = []
+        self._timings: list[tuple[str, str, float, int, str, bool]] = []
         self._began = time.time()
         self._early: set[tuple[str, str]] = set()          # started before everything they build on had finished
         self._read: dict[tuple[str, str], dict[str, frozenset]] = {}    # the facts each run asked for, as they were
@@ -208,7 +215,7 @@ class Engine:
             # Never spend more than ~10% of the engine's time on previews, however big the case gets.
             interval = max(self.options.live_interval, cost * 10)
 
-    def plan(self, entity: Entity) -> tuple[list[Source], list[tuple[Source, str]]]:
+    def plan(self, entity: Entity, report: Report | None = None) -> tuple[list[Source], list[tuple[Source, str]]]:
         """Sources that will run for an entity, and those skipped (with reason)."""
         run, skipped = [], []
         for s in self.sources:
@@ -227,10 +234,17 @@ class Engine:
             else:
                 skipped.append((s, why))
         if self._clock and run:
-            run, dropped = self._costs.choose(run, entity.kind, self._clock)
+            run, dropped = self._costs.choose(run, entity.kind, self._clock, self._is_subject(entity, report))
             skipped += [(s, f"time limit: {why}") for s, why in dropped]
             self._missed.extend(f"{s.name} on {entity}" for s, _ in dropped)
         return run, skipped
+
+    @staticmethod
+    def _is_subject(entity: Entity, report: Report | None) -> bool:
+        """Something that was searched for, or the same name in another alphabet - not a lead met on the way."""
+        if report is None:
+            return False
+        return any(entity == t for t in report.targets) or entity.value in report.meta.get("same_name", [])
 
     async def run(self, targets: list[Entity], report: Report | None = None, via: str | None = None,
                   resume: bool = False) -> Report:
@@ -608,7 +622,7 @@ class Engine:
                 self.events.on_log("info", f"{ent} is the subject's ({why}): searching it in full")
                 if str(ent) in spec:
                     spec.remove(str(ent))
-                    again = [s for s in self.plan(ent)[0] if s.name in GUESS_LIGHT]
+                    again = [s for s in self.plan(ent, report)[0] if s.name in GUESS_LIGHT]
                     running[asyncio.ensure_future(self._again(ent, again, ctx, report))] = (ent, depth)
 
         def reach(depth: int) -> bool:
@@ -722,7 +736,7 @@ class Engine:
         for ent, depth, _ in list(report.entities.values()):
             guess = str(ent) in spec
             again = []
-            for s in self.plan(ent)[0]:
+            for s in self.plan(ent, report)[0]:
                 key = (s.name, str(ent))
                 read = self._read.get(key, {})
                 new = [] if guess or not learned else [k for k, was in read.items() if self._facts(k) - was]
@@ -805,17 +819,28 @@ class Engine:
                         and p.value.lower().removeprefix("www.") in platform_hosts():
                     continue              # a link to an account on a platform, not a website of their own
                 if p.kind == "name" and f.title in SAME_NAME and any(f.target == t for t in report.targets):
+                    letters = same_letters(p.value)
+                    if any(same_letters(x) == letters for x in report.meta.get("same_name", [])):
+                        continue                    # 'Heungmin Son' is being searched: 'Son Heung-min' would be the same again
                     # the searched name in the other alphabet is no lead to somebody new: searched first, and as much theirs
                     settled.add(p.key())
                     same.add(p.key())
+                    if f.confidence >= 0.6:
+                        self.knowledge.add_entity(p, confidence=0.9)       # a page that shows it shows the subject's name
+                    if p.value not in report.meta.setdefault("same_name", []):
+                        report.meta["same_name"].append(p.value)
                     if p.exact and p.value not in report.meta.setdefault("exact_names", []):
                         from panoptes.names import only_these
                         report.meta["exact_names"].append(p.value)
                         only_these(report.meta["exact_names"])
-                    candidates[p.key()] = (p, f"{f.target} → {f.title}", 0.97)
+                    candidates[p.key()] = (p, f"{f.target} → {f.title}", f.confidence)
                     continue
                 if f.confidence < floor and not made and not (p.kind == "company" and registered_in(p.value)):
                     continue
+                if p.kind == "name" and (plain := untitled(p.value)) != p.value:
+                    p = Entity("name", plain, exact=p.exact)
+                    if p.key() in report.entities:
+                        continue              # 'Senator Cory Booker' is being searched already
                 if p.kind == "name":
                     from panoptes.knowledge import looks_like_name
                     if not looks_like_name(p.value) or _truncated(p.value, name_leads):
@@ -837,7 +862,7 @@ class Engine:
                 prev = candidates.get(p.key())
                 if prev is None or f.confidence > prev[2]:
                     candidates[p.key()] = (p, f"{f.target} → {f.title}", f.confidence)
-        ranked = sorted(candidates.values(), key=lambda c: -c[2])
+        ranked = sorted(candidates.values(), key=lambda c: (c[0].key() not in same, -c[2]))
         # Trust propagates down the pivot chain. Guess-type leads (aliases, alt candidates, name-generated handles,
         # guessed emails) start low. Low-trust entities are searched, but they don't feed the subject's profile or
         # spawn further leads until something independently ties them to the subject.
@@ -848,8 +873,10 @@ class Engine:
             t = conf * trust.get(parent, 1.0)
             if any(k in via for k in GUESS_SOURCES) or e.key() in unsettled - settled:
                 t = min(t, 0.6)
-            if e.key() in sure or e.key() in same:
+            if e.key() in sure:
                 t = max(t, 0.9)
+            if e.key() in same:
+                t = 0.9 if conf >= 0.6 else 0.8        # a reading that is one of several: theirs, if a little less sure
             if e.kind == "name" and e.value in tied_names:
                 t = max(t, min(0.95, trust.get(parent, 1.0)))   # tied to the subject's known name: as trusted as
                                                                 # the account it came from
@@ -863,7 +890,7 @@ class Engine:
         return [(e, via) for e, via, _ in ranked[:limit]]
 
     async def _search_entity(self, entity: Entity, ctx: Context, report: Report) -> None:
-        run, skipped = self.plan(entity)
+        run, skipped = self.plan(entity, report)
         for s, why in skipped:
             self.events.on_log("debug", f"{s.name}: skipped ({why})")
             if why.startswith("needs config key"):
@@ -995,8 +1022,8 @@ class Engine:
         finally:
             ctx.activity.pop(key, None)
             self._ran[source.name] = self._ran.get(source.name, 0) + 1
-            if not error:
-                self._timings.append((source.name, entity.kind, time.monotonic() - start, count))
+            if not error and key not in ctx.turned_away:       # a site that refuses to answer says nothing about the source
+                self._timings.append((source.name, entity.kind, time.monotonic() - start, said, str(entity), self._is_subject(entity, report)))
             if error and error != "cancelled":
                 self._failed[source.name] = error
             elif not error:

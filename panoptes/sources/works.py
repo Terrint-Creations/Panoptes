@@ -13,6 +13,7 @@ from urllib.parse import quote
 import httpx
 
 from panoptes.models import Entity, Finding
+from panoptes.names import untitled
 from panoptes.scripts import east_asian_name, keep_letters, same_across
 from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails, patient_get
 from panoptes.sources.exposure import strip_legal
@@ -32,7 +33,7 @@ def same_person(a: str, b: str) -> bool:
         across = same_across(a, b)
         if across is not None:
             return across
-    x, y = _fold(a).split(), _fold(b).split()
+    x, y = _fold(untitled(a)).split(), _fold(untitled(b)).split()
     if _cyrillic_order(x, y):
         return True
     return len(x) >= 2 and len(y) >= 2 and x[0] == y[0] and x[-1] == y[-1] and len(x[0]) > 1

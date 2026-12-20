@@ -226,10 +226,10 @@ class OwnedBoatsSource(_Boats):
                 if not hits:
                     continue
                 things = (await api(action="wbgetentities", ids="|".join(h["title"] for h in hits), props="labels|descriptions",
-                                    languages="en|is|de|fr|nb")).get("entities") or {}
+                                    languages="en|mul|is|de|fr|nb")).get("entities") or {}
                 for tid, t in things.items():
                     def say(k):
-                        return next(((t.get(k) or {})[x]["value"] for x in ("en", "is", "de", "fr", "nb") if x in (t.get(k) or {})), "")
+                        return next(((t.get(k) or {})[x]["value"] for x in ("en", "mul", "is", "de", "fr", "nb") if x in (t.get(k) or {})), "")
                     if re.search(r"yacht|ship\b|boat|vessel|aircraft|jet\b|airplane|helicopter|\bcar\b|automobile|schooner|submarine|trawler",
                                  f"{say('descriptions')} {say('labels')}", re.I):
                         out.append(self._v(e, f"Known {rel} of", f"{say('labels')} · {say('descriptions')}",

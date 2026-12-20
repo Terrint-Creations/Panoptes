@@ -20,7 +20,7 @@ from panoptes.sources.company import norm_org
 from panoptes.sources.works import _fold, _Named, same_person
 
 COUNTRIES = {"IL": "Israel", "AU": "Australia", "NZ": "New Zealand", "SG": "Singapore", "TW": "Taiwan", "IN": "India", "JP": "Japan", "BR": "Brazil",
-             "CA": "Canada", "IE": "Ireland", "US": "United States"}
+             "CA": "Canada", "IE": "Ireland", "US": "United States", "HK": "Hong Kong"}
 CKAN = {"IL": "https://data.gov.il/api/3/action/datastore_search", "AU": "https://data.gov.au/data/api/3/action/datastore_search",
         "SG": "https://data.gov.sg/api/action/datastore_search", "CA": "https://catalogue.data.gov.bc.ca/api/3/action/datastore_search",
         "IE": "https://data.gov.ie/api/3/action/datastore_search", "AU-QLD": "https://www.data.qld.gov.au/api/3/action/datastore_search",
@@ -317,7 +317,7 @@ def _tw_date(row: dict) -> str:
 class WorldCompaniesSource(_Named):
     name = "world-companies"
     kinds = ("company",)
-    description = "Companies in Israel, Australia and Taiwan from their registers: number, address, status, founding date and, in Taiwan, the directors"
+    description = "Companies in Israel, Australia, Hong Kong and Taiwan from their registers: number, address, status, founding date and, in Taiwan, the directors"
 
     async def search(self, entity: Entity, ctx: Context):
         jobs = [self._safe(getattr(self, n), entity, ctx) for n in dir(self) if n.startswith("_on_") and not elsewhere(ctx, n[4:6].upper())]
@@ -367,6 +367,25 @@ class WorldCompaniesSource(_Named):
                                               {"REGD": "registered", "DRGD": "deregistered"}.get(row.get("Status"), row.get("Status")), when(row.get("Date of Registration")),
                                               abn=row.get("ABN"), former_name=name.title() if now and now != name else None))
         return list(out.values())[:6]
+
+    async def _on_hk(self, e, ctx):
+        name = re.sub(r"[,.]?\s*\b(limited|ltd)\b\.?$", "", e.value, flags=re.I).strip()
+        r = await ctx.get("https://data.cr.gov.hk/cr/api/api/v1/api_builder/json/local/search", headers=API_HEADERS, timeout=30,
+                                 params={"query[0][key1]": "Comp_name", "query[0][key2]": "begins_with", "query[0][key3]": name.upper()})
+        if r.status_code == 400:            # its answer when nothing matches
+            return []
+        r.raise_for_status()
+        out = []
+        for row in r.json():
+            en, zh = ("" if row.get(k) in (None, "NULL") else str(row[k]).strip() for k in ("English_Company_Name", "Chinese_Company_Name"))
+            if not (en and self._same(en, e.value) or zh and self._same(zh, e.value)):
+                continue
+            where = re.sub(r",\s*,+", ",", str(row.get("Address_of_Registered_Office") or "")).title()
+            where = re.sub(r"(?<=\d)(St|Nd|Rd|Th)\b", lambda m: m[0].lower(), where)
+            founded = "-".join(reversed(str(row.get("Date_of_Incorporation") or "").split("-")))
+            out.append(self._company(e, "HK", en.title() or zh, "https://www.icris.cr.gov.hk/csci/", row.get("Brn"), re.sub(r",?\s*Hong Kong$", "", where), None, founded,
+                                     local_name=zh if en else None, company_type=row.get("Company_Type")))
+        return out[:6]
 
     async def _on_tw(self, e, ctx):
         if not re.search(r"[\u4e00-\u9fff]{2}", e.value):

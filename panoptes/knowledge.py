@@ -83,10 +83,11 @@ class Knowledge:
         where = page(f.url, f.category)
         if f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
             if len(norm_text(f.value).split()) >= 2:
+                from panoptes.names import untitled
                 for s in srcs:
-                    self.add("name", f.value, s, f.confidence, where=where)
+                    self.add("name", untitled(f.value), s, f.confidence, where=where)
         if f.category == "location" or (f.category == "profile" and "location" in f.title.lower()):
-            for s in srcs:
+            for s in srcs if not no_place(f.value) else ():
                 self.add("location", f.value, s, f.confidence * 0.9, where=where)
         owner = bool(set(srcs) & OWNER_DECLARED)
         for p in f.pivots:
@@ -183,8 +184,13 @@ class Knowledge:
 
         Sharing a first or middle name ("Anna Smith" vs "Maria Anna Jones") is NOT a match -
         given names are common; surnames (and Icelandic patronymics) are what identify a person."""
+        from panoptes.names import untitled
+        display = untitled(display)
+        known = self.user_names() or self.trusted_values("name")
+        if any(_written_otherwise(display, n) for n in known):
+            return None              # 'Son HeungMin(손흥민)' and 'Heung Min Son' are 손흥민
         d = norm_text(display).split()
-        names = [norm_text(n).split() for n in self.user_names() or self.trusted_values("name")]
+        names = [norm_text(n).split() for n in known]
         if len(d) < 2 or not names or set(d) & GENERIC_NAMES:
             return None
         for n in names:
@@ -200,7 +206,8 @@ class Knowledge:
 
     def fuller_name(self, display: str) -> str | None:
         """The trusted name that `display` extends (more parts, nothing contradicting), if any."""
-        shown = re.split(r"\s\(@", display)[0]
+        from panoptes.names import untitled
+        shown = untitled(re.split(r"\s\(@", display)[0])
         if not looks_like_name(shown):
             return None                       # a job, a brand, an initial - not a fuller name
         d = norm_text(shown).split()
@@ -256,6 +263,13 @@ NOT_NAME_WORDS = {
 }
 
 
+def _written_otherwise(display: str, known: str) -> bool:
+    """Could `display` be `known` in another alphabet? True for the same name, and when the two can't be told apart that way:
+    a family name that agrees, or an Arabic or Hebrew name whose consonants do."""
+    from panoptes.scripts import may_be_the_same
+    return may_be_the_same(display, known)
+
+
 def looks_like_name(text: str) -> bool:
     """A person's name: 2-5 words, letters only, no initials, none of them a job, brand or filler word.
     'Jane Mary Doe' yes; 'Jane Doe Photographer', 'Jane D.', 'Jane Doe | Studio' no."""
@@ -273,6 +287,20 @@ def looks_like_name(text: str) -> bool:
 
 
 _COUNTRY_NAMES = sorted(COUNTRIES.items(), key=lambda x: -len(x[0]))
+
+
+_NO_PLACE = re.compile(r"""(the\s+)?(everywhere|nowhere|anywhere|somewhere|here|there|earth|planet\s+earth|world(wide)?|global|universe|multiverse|metaverse|internet|
+    online|cyberspace|web|the\s+cloud|cloud|space|outer\s+space|moon|mars|heaven|hell|home|my\s+(room|house|head|bed)|your\s+\w+|in\s+your\s+.+|behind\s+you|
+    remote|unknown|none|n/?a|null|void|127\.0\.0\.1|localhost|/dev/null|
+    везде|нигде|весь\s+мир|мир|земля|планета\s+земля|интернет|космос|дома|скрыто|всюди|ніде|світ|
+    überall|nirgendwo|welt|erde|partout|nulle\s+part|monde|terre|en\s+todas\s+partes|mundo|tierra|em\s+todo\s+lugar|terra|ovunque|mondo|
+    alls\s+staðar|hvergi|jörðin|heima|internetið|överallt|jorden|överallt|overalt|verden|wszędzie|świat|ziemia|dünya|her\s+yer|
+    地球|世界|宇宙|どこか|どこでも|ネット|日本のどこか|火星|全球|互联网|网络|지구|우주|어딘가|인터넷)[\s.!…~🌍🌎🌏🌐❤♥️]*""", re.I | re.X)
+
+
+def no_place(text: str) -> bool:
+    """'Everywhere', 'Planet Earth', 'Везде', '地球': what people write when they don't say where they are."""
+    return bool(_NO_PLACE.fullmatch((text or "").strip(" .,🌍🌎🌏🌐📍✨-")))
 
 
 def country_of(place: str) -> str | None:
@@ -555,7 +583,21 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
     changed += _image_corroboration(report)
     changed += _shows_subject_contact(report, kb)
     changed += _namesake_listings(report, kb)
+    _same_record(report)
     return changed
+
+
+def _same_record(report: Report) -> None:
+    """What ties one line of a Wikidata entry to the subject ties the whole entry: the relatives, employers and dates on it are
+    as much theirs as the description that names them."""
+    entries: dict[tuple, list[Finding]] = {}
+    for f in report.findings.values():
+        if f.data.get("wikidata") and "wikidata" in f.sources:
+            entries.setdefault((str(f.target), f.data["wikidata"]), []).append(f)
+    for group in entries.values():
+        proof = list(dict.fromkeys(str(x) for f in group for x in f.data.get("corroborated_by") or []))
+        for f in group if proof else ():
+            f.data["corroborated_by"] = list(proof)
 
 
 def _namesake_listings(report: Report, kb: Knowledge) -> list[Finding]:

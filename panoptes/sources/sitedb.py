@@ -225,7 +225,14 @@ def site_key(url: str) -> str:
 
 # known before the site databases have been downloaded
 HOSTING = {"facebook.com", "fb.com", "linkedin.com", "blogspot.com", "wordpress.com", "tumblr.com", "medium.com", "substack.com",
-           "wixsite.com", "weebly.com", "github.io", "sites.google.com", "linktr.ee", "discord.gg", "discord.com", "pinterest.com"}
+           "wixsite.com", "weebly.com", "github.io", "sites.google.com", "linktr.ee", "discord.gg", "discord.com", "pinterest.com",
+           # messengers, shops, link shorteners and reference sites: a link to one is never the person's own website
+           "whatsapp.com", "wa.me", "chat.whatsapp.com", "telegram.org", "telegram.me", "messenger.com", "m.me", "viber.com", "signal.me", "signal.group",
+           "zalo.me", "kakao.com", "open.kakao.com", "pf.kakao.com", "weixin.qq.com", "line.me", "lin.ee", "lnkd.in", "youtu.be", "spotify.com",
+           "open.spotify.com", "podcasts.apple.com", "apps.apple.com", "itunes.apple.com", "music.apple.com", "amzn.to", "tinyurl.com", "goo.gl", "forms.gle",
+           "docs.google.com", "drive.google.com", "maps.google.com", "maps.app.goo.gl", "g.page", "eventbrite.com", "change.org", "wikipedia.org", "en.wikipedia.org",
+           "wikidata.org", "imdb.com", "m.imdb.com", "kooapp.com", "zoom.us", "meet.google.com", "teams.microsoft.com", "calendly.com", "doodle.com",
+           "surveymonkey.com", "typeform.com", "mailchi.mp", "us.mailchimp.com", "gofundme.com", "kickstarter.com", "stripe.com", "buy.stripe.com"}
 
 
 def platform_hosts() -> frozenset[str]:

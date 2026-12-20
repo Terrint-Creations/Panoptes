@@ -371,3 +371,134 @@ def test_the_name_in_the_other_alphabet_is_searched_as_the_subjects_own(only):
     follow = Engine(options=options)._next_level(r, 0)
     assert [x.value for x, _ in follow] == ["森杏奈"] and not r.meta["speculative"]
     assert "森杏奈" in r.meta["exact_names"]
+
+
+def test_hong_kong_companies_by_either_name():
+    row = {"Brn": "123", "Chinese_Company_Name": "測試有限公司", "English_Company_Name": "TESTMAN TRADING LIMITED", "Date_of_Incorporation": "10-11-2023",
+           "Address_of_Registered_Office": "FLAT 1,, 1 TEST STREET, HONG KONG", "Company_Type": "Private company limited by shares"}
+    near = dict(row, Brn="124", English_Company_Name="TESTMAN TRADING ASIA LIMITED", Chinese_Company_Name="NULL")
+    got = run("world-companies", "company", "Testman Trading Ltd", Ctx({"data.cr.gov.hk": [row, near]}))
+    assert [f.data["company_number"] for f in got if f.data.get("country") == "Hong Kong"] == ["123"]
+    assert got[0].data["founded"] == "2023-11-10" and got[0].data["location"] == "Flat 1, 1 Test Street, Hong Kong"
+
+
+def test_an_account_in_the_other_alphabet_is_no_stranger():
+    from panoptes.knowledge import Knowledge
+    kb = Knowledge()
+    kb.add_entity(Entity("name", "손흥민"), user_supplied=True)
+    for shown in ("Son HeungMin", "Heung Min Son", "SON HEUNG-MIN", "Son HeungMin(손흥민)🇰🇷"):
+        assert kb.name_conflict(shown) is None, shown
+    assert kb.name_conflict("Sonny Robinson") and kb.name_conflict("Jake Smith")
+    kb = Knowledge()
+    kb.add_entity(Entity("name", "John Smith"), user_supplied=True)
+    assert kb.name_conflict("Иван Петров") and kb.name_conflict("محمد علي") and kb.name_conflict("山田 太郎")
+
+
+def test_one_latin_spelling_is_searched_once(only):
+    from panoptes.engine import Engine, same_letters
+    assert same_letters("Son Heung-min") == same_letters("Heungmin Son") != same_letters("Sonny Robinson")
+    e = Entity("name", "손흥민")
+    r = Report([e])
+    r.entities[e.key()] = (e, 0, None)
+    for value, conf in (("Heungmin Son", 0.62), ("Son Heung-min", 0.6)):
+        r.add(Finding("alias", "Name in Latin letters", value, "wikidata", e, conf, pivots=[Entity("name", value)]))
+    assert len([x for x, _ in Engine()._next_level(r, 0) if x.kind == "name"]) == 1
+
+
+def test_a_wikidata_entry_is_tied_to_the_subject_as_a_whole():
+    from panoptes.knowledge import Knowledge, crosscheck
+    e = Entity("name", "Jane Testman")
+    r = Report([e])
+    r.entities[e.key()] = (e, 0, None)
+    r.add(Finding("profile", "Wikidata description", "Jane Testman: a chess player", "wikidata", e, 0.6, data={"wikidata": "Q1"}))
+    r.add(Finding("relationship", "Sibling", "Otto Testman", "wikidata", e, 0.6, data={"wikidata": "Q1"}, pivots=[Entity("name", "Otto Testman")]))
+    r.add(Finding("relationship", "Sibling", "Olga Testman", "wikidata", e, 0.6, data={"wikidata": "Q2"}, pivots=[Entity("name", "Olga Testman")]))
+    kb = Knowledge()
+    kb.add_entity(e, user_supplied=True)
+    crosscheck(r, kb)
+    tied = {f.value: bool(f.data.get("corroborated_by")) for f in r.findings.values()}
+    assert tied["Otto Testman"] and not tied["Olga Testman"]
+
+
+def test_one_person_in_two_alphabets_is_one_person():
+    from panoptes.identity import fold, name_evidence, resolve
+    def n(a, b):
+        return name_evidence(fold(a), fold(b), [])
+    assert all(n(*x) >= 2 for x in (("손흥민", "Son HeungMin"), ("손흥민", "Heung min son"), ("岸田文雄", "Fumio Kishida"), ("Павел Дуров", "Pavel Durov"),
+                                    ("Son Heung-min", "Heung Min Son"), ("岸田文雄", "岸田 文雄")))
+    assert all(n(*x) < 0 for x in (("손흥민", "Jake Smith"), ("손흥민", "김연아"), ("Павел Дуров", "John Smith"), ("岸田文雄", "Taro Yamada")))
+    assert n("김연아", "Yuna Kim") == 0                                # the spelling can't decide it
+    e = Entity("name", "Anna Mori")
+    r = Report([e])
+    r.entities[e.key()] = (e, 0, None)
+    for host in ("instagram.com/annamori", "x.com/amori_official", "facebook.com/morianna.page"):
+        r.add(Finding("account", "Account (Wikidata)", f"https://{host}", "wikidata", e, 0.9, url=f"https://{host}", data={"wikidata": "Q77"}))
+    x = Entity("username", "amori_official")
+    r.entities[x.key()] = (x, 1, "name:Anna Mori → X / Twitter (Wikidata)")
+    r.add(Finding("profile", "X display name", "森杏奈", "x-twitter", x, 0.9, url="https://x.com/amori_official"))
+    found = resolve(r)
+    assert len(found.people) == 1 and found.people[0].probability > 0.9
+
+
+def test_handles_come_from_the_latin_form_of_a_name():
+    from panoptes.sources.phone import username_candidates
+    assert username_candidates("Son Heung-min")[0] == username_candidates("Heungmin Son")[0] == "heungminson"
+    assert username_candidates("Anne-Marie Smith")[0] == "annemariesmith"
+    e = Entity("name", "손흥민")
+    ctx = Ctx()
+    ctx.options, ctx.report = __import__("types").SimpleNamespace(name_permutations=False), Report([e])
+    ctx.report.entities[e.key()] = (e, 0, None)
+    got = list(run("name-usernames", "name", "손흥민", ctx))
+    assert got[0].value == "heungminson" and got[0].confidence == 0.65
+
+
+def test_wikidata_names_kept_for_all_languages():
+    from panoptes.sources.people import wd_label
+    assert wd_label({"labels": {"mul": {"value": "Jane Testman"}}}) == "Jane Testman"
+    assert wd_label({"labels": {"mul": {"value": "Jane T."}, "en": {"value": "Jane Testman"}}}) == "Jane Testman" and wd_label({}) == ""
+
+
+def test_everywhere_is_no_place():
+    from panoptes.knowledge import no_place
+    for x in ("Везде", "everywhere", "Planet Earth 🌍", "The Internet", "地球", "in your walls", "127.0.0.1", "Überall"):
+        assert no_place(x), x
+    for x in ("Saint Petersburg", "Home, Pennsylvania", "Mars, PA", "Moon Township", "地球市", "Reykjavík", "Earth, Texas", "Cloud County, Kansas"):
+        assert not no_place(x), x
+    e = Entity("username", "kx7")
+    r = Report([e])
+    r.entities[e.key()] = (e, 0, None)
+    r.add(Finding("location", "X location", "Везде", "x-twitter", e, 0.9))
+    from panoptes.profile import build_profile
+    items = [i for s in build_profile(r).sections for i in s.items if i.value == "Везде"]
+    assert items and items[0].label == "Location as they put it"          # shown, but not as where they live
+
+
+def test_a_title_is_no_part_of_the_name():
+    from panoptes.identity import resolve
+    from panoptes.knowledge import Knowledge
+    from panoptes.names import untitled
+    for shown, name in (("Sen. Jane Testman", "Jane Testman"), ("Dr. Jane Testman, PhD", "Jane Testman"), ("Prof. Dr. Hans Testmann", "Hans Testmann"),
+                        ("Jane Testman GIFs", "Jane Testman"), ("Jane Testman's Closet", "Jane Testman"), ("Dean Testman", "Dean Testman"),
+                        ("Major Testman", "Major Testman"), ("Minh Anh Do", "Minh Anh Do")):
+        assert untitled(shown) == name
+    kb = Knowledge()
+    kb.add_entity(Entity("name", "Jane Testman"), user_supplied=True)
+    assert kb.name_conflict("Sen. Jane Testman") is None and kb.name_conflict("Sen. Otto Prufer")
+    e, u = Entity("name", "Jane Testman"), Entity("username", "janetestman")
+    r = Report([e])
+    r.entities[e.key()], r.entities[u.key()] = (e, 0, None), (u, 1, "name:Jane Testman → Username candidate")
+    for host, shown in (("x.com", "Sen. Jane Testman"), ("bsky.app/profile", "Senator Jane Testman"), ("instagram.com", "Jane Testman")):
+        r.add(Finding("account", host, f"https://{host}/janetestman", "accounts", u, 0.9, url=f"https://{host}/janetestman", data={"display_name": shown}))
+    assert len(resolve(r).people) == 1
+
+
+def test_an_article_is_not_the_account_of_whom_it_is_about():
+    from panoptes.sources.social_direct import profile_shaped
+    assert profile_shaped("https://medium.com/@jtestman") and profile_shaped("https://jtestman.medium.com/")
+    assert not profile_shaped("https://otto.medium.com/jane-testmans-best-quotes-bbfb8e655974")
+    assert not profile_shaped("https://medium.com/jane-testmans-best-quotes-bbfb8e655974")
+
+
+def test_example_addresses_are_nobodys():
+    from panoptes.sources.base import extract_emails
+    assert extract_emails("example@website.com your.name@company.com jane@testman.org info@site.is") == {"jane@testman.org", "info@site.is"}

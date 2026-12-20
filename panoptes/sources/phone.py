@@ -182,6 +182,8 @@ def username_candidates(full_name: str) -> list[str]:
     parts = [p for p in re.split(r"[^a-z]+", clean) if p]
     if len(parts) < 2:
         return parts
+    from panoptes.scripts import korean_order
+    parts = korean_order(clean) or parts
     f, l, mids = parts[0], parts[-1], parts[1:-1]
     cands = []
     for m in mids[:1]:
@@ -213,9 +215,13 @@ class NameUsernamesSource(Source):
         active = ctx.options.name_permutations or root   # a name you searched for directly: try its handles too
         conf = 0.65 if active else 0.45
         limit = 7 if active else 10
-        for cand in username_candidates(entity.value)[:limit]:
+        name = entity.value
+        if not username_candidates(name):             # 손흥민: handles are in Latin letters
+            from panoptes.scripts import latin_forms
+            name = next(iter(latin_forms(name)), name)
+        for cand in username_candidates(name)[:limit]:
             yield Finding(category="lead", title="Username candidate", value=cand, source=self.name, target=entity,
-                          confidence=conf - 0.2 if initial_handle(cand, entity.value) else conf,
+                          confidence=conf - 0.2 if initial_handle(cand, name) else conf,
                           pivots=[Entity("username", cand)])
 
 

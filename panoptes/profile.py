@@ -343,6 +343,9 @@ def _item_key(section: str, f: Finding) -> tuple[str, str, str]:
         label = "Address" if f.category == "address" or "address" in f.title.lower() else "Place"
         if re.search(r"time ?zone", f.title, re.I):
             label = "Time zone"
+        from panoptes.knowledge import no_place
+        if label == "Place" and no_place(v):
+            label = "Location as they put it"
         if re.fullmatch(r"[A-Z]{2}", v) and v not in US_STATES and label == "Place":
             v = country_name(v) or v          # "JP" and "Japan" are one place
         return f"place:{label}:{_fold(v)}", label, v

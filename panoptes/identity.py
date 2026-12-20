@@ -27,8 +27,9 @@ NAME_KEYS = ("display_name", "real_name", "full_name", "realname", "fullname")
 DATA_KEYS = {"place": ("city", "location", "lives_in", "hometown"),
              "work": ("works_at", "employer", "company", "school")}
 # log-odds that two pages have one owner when they agree on ... / when they differ on it
-AGREE = {"email": 6.0, "phone": 5.0, "born": 3.0, "link": 4.0, "avatar": 4.0, "work": 2.2, "place": 1.0, "name": 3.0}
-DIFFER = {"born": -4.0, "place": -0.7, "work": -0.4, "name": -4.0}
+AGREE = {"email": 6.0, "phone": 5.0, "born": 3.0, "link": 4.0, "avatar": 4.0, "work": 2.2, "place": 1.0, "name": 3.0, "record": 4.0}
+DIFFER = {"born": -4.0, "place": -0.7, "work": -0.4, "name": -4.0, "record": -4.0}
+ALIAS = -1.5                # another name in another alphabet: somebody else, or a nickname beside the real name
 JOIN = 1.0                  # evidence needed to put a page with a group
 LOOSE = 0.5                 # a page that only shares the name it was searched by: listed with them, proving nothing
 MADE_TRUST = 0.45           # a handle guessed from a name ('janedoe'): whose it is, nobody knows
@@ -39,12 +40,13 @@ MANUAL = 8.0                # your own answer outweighs anything computed
 TOP, FLOOR = 0.97, 0.03
 WORDS = {"email": "email", "phone": "phone number", "born": "birth date", "link": "a link between them",
          "avatar": "picture", "work": "workplace or school", "place": "place", "name": "name",
-         "first": "first name", "years": "age", "masked": "partial email", "building": "street and house number"}
+         "first": "first name", "years": "age", "masked": "partial email", "building": "street and house number",
+         "record": "Wikidata entry"}
 
 
 def fold(s: str) -> str:
-    s = unicodedata.normalize("NFKD", translit(str(s))).casefold()
-    s = "".join(c for c in s if not unicodedata.combining(c))
+    from panoptes.scripts import keep_letters
+    s = keep_letters(translit(str(s))).casefold()
     return " ".join(re.sub(r"[^\w@.+\-]+", " ", s).split()).strip(".- ")
 
 
@@ -72,9 +74,16 @@ class Page:
 
     def add(self, kind: str, value) -> None:
         v = " ".join(str(value or "").split())
+        if kind == "name":
+            from panoptes.names import untitled
+            v = untitled(v)
         k = fold(v)
         if kind == "phone":
             k = re.sub(r"\D", "", k)[-9:]
+        if kind == "place":
+            from panoptes.knowledge import no_place
+            if no_place(v):
+                return
         if k and len(k) <= 120:
             self.facts.setdefault(kind, {}).setdefault(k, v)
 
@@ -218,6 +227,38 @@ def given_name_clash(names, given) -> tuple[str, str] | None:
     return None
 
 
+def _put_together(name: str) -> set[str]:
+    """'Heung Min Son', 'Heungmin Son' and 'Son Heung-min' are one name: a given name of two syllables is written in three ways,
+    before or after the family name."""
+    w = [x for x in re.split(r"[\s\-]+", name) if x]
+    return {"".join(w[i:] + w[:i]) for i in (0, 1, len(w) - 1)} if 2 <= len(w) <= 3 else set()
+
+
+def _across(a: str, b: str, made, handles) -> float | None:
+    """`name_evidence` for names that aren't both in Latin letters: '岸田文雄' beside 'Fumio Kishida', '손흥민' beside itself.
+    None: compare them as they stand (two Cyrillic names)."""
+    from panoptes.scripts import east_asian_name, may_be_the_same, same_across
+    if east_asian_name(a) and east_asian_name(b):
+        x, y = a.replace(" ", ""), b.replace(" ", "")
+        kana = any(re.search(r"[\u3040-\u30ff]", v) for v in (x, y))         # names with kana are as often nicknames
+        return AGREE["name"] if x == y else ALIAS if kana or max(len(x), len(y)) > 4 else DIFFER["name"]
+    for shown, known in ((a, b), (b, a)):
+        if east_asian_name(known) and known.replace(" ", "") in shown.replace(" ", ""):
+            return AGREE["name"]                                        # 'Son HeungMin 손흥민' shows both
+    across = same_across(a, b)
+    if across:
+        # the Latin name a handle was made from is shown by anyone of that name; the other alphabet has fewer of them
+        plain = re.sub(r"[^a-z]", "", a if a.isascii() else b)
+        found = any(len(h) > 4 and sorted(h) == sorted(plain) for h in made)
+        return 0.6 if found else AGREE["name"] - 0.5
+    if across is None and may_be_the_same(a, b):
+        return 0.0                                                      # 'Yuna Kim' and '김연아': the spelling can't decide it
+    foreign = [not re.search(r"[a-z]", v) for v in (a, b)]
+    if foreign[0] != foreign[1]:
+        return DIFFER["name"] if across is False else ALIAS if len((b if foreign[0] else a).split()) > 1 else 0.0
+    return None
+
+
 def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozenset()) -> float:
     """Two folded names: the same person's, or not?
 
@@ -225,6 +266,10 @@ def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozense
     'Jake Doe' or 'Jane Dove' no: sharing one part of a name is what strangers do). Middle names may be missing on one
     side but must not differ when both show them. A name the handle spells out says much less: every page found by
     searching for 'janedoe' shows a Jane Doe, whoever she is, so it can't tie two such pages together on its own."""
+    if not (a.isascii() and b.isascii()):
+        other = _across(a, b, made, handles)
+        if other is not None:
+            return other
     x, y = a.split(), b.split()
     if len(x) >= 2 and len(y) >= 2 and nickname_of(x[0], y[0]):
         # 'Bill Smith' and 'William Smith': the same name, a little less surely the same person
@@ -236,7 +281,7 @@ def name_evidence(a: str, b: str, handles: list[str], made: frozenset = frozense
     last = x[-1] == y[-1]
     if not (first and last):
         # 'Jane Doe' and 'Doe Jane'; a surname written first
-        if set(x) == set(y):
+        if set(x) == set(y) or _put_together(a) & _put_together(b):
             return AGREE["name"] - 1.0
         # 'Jane Doe Smith' and 'Jane Smith': first name and surname both there, one side has an extra surname
         if first and (y[-1] in x or x[-1] in y):
@@ -363,10 +408,12 @@ def compare(a: dict, b: dict, handles: list[str], made: frozenset = frozenset())
         total += score
         if score:
             why.append(("same " if score > 0 else "different ") + WORDS[kind] + (f" ({what})" if what else ""))
-    for kind in ("email", "phone", "avatar", "link"):
+    for kind in ("email", "phone", "avatar", "link", "record"):
         hit = set(a.get(kind, ())) & set(b.get(kind, ()))
         if hit:
-            step(kind, AGREE[kind], "" if kind in ("avatar", "link") else sorted(hit)[0])
+            step(kind, AGREE[kind], "" if kind in ("avatar", "link", "record") else sorted(hit)[0])
+        elif kind == "record" and a.get(kind) and b.get(kind):
+            step(kind, DIFFER[kind], "")                                # two entries are two people
     if a.get("name") and b.get("name"):
         pairs = [(name_evidence(x, y, handles, made), x, y) for x in a["name"] for y in b["name"]]
         s, x, y = max(pairs)
@@ -473,6 +520,10 @@ def _pages(report: Report) -> dict[str, Page]:
                 address = f.data.get("address")
                 if isinstance(address, str) and split_building(fold(address))[0]:
                     p.add("place", address)
+                if f.data.get("wikidata"):           # one entry names the person and lists these accounts as theirs
+                    p.add("record", f.data["wikidata"])
+                    if f.target.kind == "name":
+                        p.add("name", f.target.value)
                 for dk in NAME_KEYS:
                     if isinstance(f.data.get(dk), str) and looks_like_name(f.data[dk]):
                         p.add("name", f.data[dk])
@@ -627,7 +678,7 @@ def resolve(report: Report) -> Resolution:
     words = frozenset(w for e, _, _ in list(report.entities.values()) if e.kind == "name"
                       for w in fold(e.value).split() if len(w) > 2)
     made = frozenset(re.sub(r"[^a-z0-9]", "", fold(e.value)) for e, d, via in list(report.entities.values())
-                     if e.kind == "username" and d > 0 and str(via or "").startswith("name:"))
+                     if e.kind == "username" and d > 0 and str(via or "").startswith("name:") and "(Wikidata)" not in str(via))
     # pages that say something besides a name and a picture first: they show how many people of that name there are
     told = sorted((p for p in pages.values() if p.facts), key=lambda p: (
         not set(p.facts) - {"name", "avatar", "link"}, -sum(map(len, p.facts.values())), p.key))

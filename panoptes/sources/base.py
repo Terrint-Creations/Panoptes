@@ -392,6 +392,11 @@ IGNORED_EMAIL_PARTS = ("example.", "@sentry", "noreply", "no-reply", "@email.com
                        ".png", ".jpg", ".gif", ".svg", ".webp", "@2x", "u003e", "users.noreply.github.com")
 
 
+# what a form shows as an example: 'example@website.com', 'your.name@company.com'
+FILLER = re.compile(r"^(example|sample|your[._-]?(name|email|mail|address)?|you|name|email|user(name)?|someone|somebody|first[._-]?(name)?[._-]?last[._-]?(name)?|"
+                    r"john[._-]?doe|jane[._-]?doe|abc|xyz|test)@(website|domain|yourdomain|your-?domain|company|yourcompany|your-?company|example|site|mysite|"
+                    r"yoursite|mail|email|address|business|host|server|abc|xyz|test)\.[a-z.]{2,6}$")
+
 # an error-reporting key in a page's scripts ('9f05...6e@o418887.ingest.sentry.io'), not anybody's address
 TRACKER = re.compile(r"^[0-9a-f]{24,}@|@(?:[\w-]+\.)*(?:ingest|error-tracking)\.")
 
@@ -415,6 +420,6 @@ def extract_emails(text: str, plain: bool = False) -> set[str]:
         text = LICENCE_NOTE.sub(" ", STYLES.sub(" ", text))
     for m in EMAIL_IN_TEXT.findall(text):
         low = m.lower().strip(".")
-        if not any(bad in low for bad in IGNORED_EMAIL_PARTS) and not TRACKER.search(low):
+        if not any(bad in low for bad in IGNORED_EMAIL_PARTS) and not TRACKER.search(low) and not FILLER.match(low):
             out.add(low)
     return out

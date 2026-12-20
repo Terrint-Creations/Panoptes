@@ -18,13 +18,25 @@ History menu. Searches now reach registers and sites on every continent.
 - **35 more US tables.** Payrolls, pensions, business owners and officers, notaries, estate agents, doctors, donors, landlords, jail
   bookings, births, marriages, deaths and naturalisations.
 - **Registers worldwide.** Israel (accountants, notaries, vets, estate agents, companies), Australia (financial advisers, auditors, banned
-  persons, companies), New Zealand (charity officers), Singapore (estate agents), Taiwan (company directors), India (election candidates and
+  persons, companies), New Zealand (charity officers), Singapore (estate agents), Taiwan (company directors), Hong Kong (companies), India (election candidates and
   their declared cases), Japan and Brazil (parliament), Colombia (state suppliers with phone and email, contracts, sanctions), Ireland, Canada (public pay in Ontario and
   British Columbia among others) and Queensland (building licences, also suspended ones, and the state archive's indexes).
 - **25 more profile sites,** read in detail: Qiita, note, Zenn, Hatena, Ameba, Velog, Naver Blog, Tistory, V2EX, Bangumi, Plurk, CodeChef,
   GeeksforGeeks, Habr, Pikabu, DOU, WakaTime and others.
 - **One record counts once.** An address found under several spellings of a name, or repeated inside the record it came from, no longer
   looks like several sources agreeing. A former home or employer ranks below the present one, with the years where they are known.
+- **Timed searches stay thorough.** Panoptes learns which sources are worth their time. It counted every guessed name like the person
+  searched for, so after a few dozen searches it left out news, phone directories and others that do find things. It now judges them by
+  the person, asks every source about them unless the search is under three minutes, and starts learning afresh.
+- **One person in two alphabets.** Accounts under "Fumio Kishida" and under 岸田文雄, or "Heung Min Son" and 손흥민, are now put together, and no
+  longer reported as different people. All accounts in one Wikidata entry count as the same person's.
+- **Titles are not names.** "Sen. Jane Doe", "Jane Doe, PhD" and "Jane Doe GIFs" counted as other people than Jane Doe, which pulled down
+  the confidence of all her accounts. Titles in front, degrees behind and what a site adds are now left aside.
+- **Links that aren't a person's own.** A WhatsApp group, a short link or a Wikipedia page is no longer followed as their website, an article
+  about somebody is no longer taken for their account, and example addresses and DMARC report mailboxes are no longer their email.
+- **Nothing dropped from Wikidata.** Relatives, schools and employers whose name Wikidata keeps once for all languages were left out
+  silently, and so was everything after the sixth award or child. Both are fixed.
+- **"Everywhere" is not a place.** Locations such as "Planet Earth" or "Везде" are shown as written and no longer taken for where somebody lives.
 - **Whose email it is.** The address in the licence note of a font or script on a website was shown as the site owner's. It is now
   listed as what it is.
 - **Large results are quicker.** A search with 13,000 findings takes a quarter of the time to put together, and the summary of where

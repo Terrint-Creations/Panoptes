@@ -76,7 +76,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     for e, depth, _ in report.entities.values():
         if e.kind == "name" and depth == 0:
             vote(names, e.value, "user", True)
-    from panoptes.knowledge import ambiguous_handles, doubtful_entities, employers, owned
+    from panoptes.knowledge import ambiguous_handles, doubtful_entities, employers, no_place, owned
     doubtful = doubtful_entities(report)
     # guessed handles nothing has tied to the subject don't vote on who the subject is
     from panoptes.profile import unconfirmed_guesses
@@ -95,7 +95,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
             if p.kind == "name" and f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
                 vote(names, p.value, re.sub(r"\s*(real |display |full )?name$", "", f.title, flags=re.I) or f.source, True)
         if f.category == "location" or (f.category == "profile" and LOCATION_TITLE.search(f.title)):
-            if f.category == "location" and ("GPS" in f.title or re.search(r"time ?zone", f.title, re.I)):      # 'UTC-5' isn't a place
+            if no_place(f.value) or f.category == "location" and ("GPS" in f.title or re.search(r"time ?zone", f.title, re.I)):      # 'UTC-5' isn't a place
                 continue
             for s in families(f.sources):        # readers of one page have one vote between them
                 vote(locations, f.value, s)
@@ -398,7 +398,6 @@ def _service_key(text: str) -> str | None:
 
 def _service_joins(report: Report, findings: list[Finding], doubtful: set[str], ambiguous: set[str],
                    mutate: bool = True) -> list[Finding]:
-    from panoptes.knowledge import owned
     handles = [e.value for e, d, _ in report.entities.values() if e.kind == "username" and str(e) not in doubtful]
     if not handles:
         return []
