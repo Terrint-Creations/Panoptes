@@ -254,6 +254,8 @@ class Context:
         if self.cache is not None and host in self.cache.dead and host not in COMES_BACK:
             raise httpx.ConnectError(f"{host} was unreachable in the last hours (skipped)")
         async with self._pool(), bulk, self._host_sem(url):
+            if getattr(self.client, "is_closed", False):
+                raise asyncio.CancelledError       # the search is over: a question still waiting in line ends quietly
             try:
                 self.requests += 1
                 try:
@@ -276,6 +278,10 @@ class Context:
                     if self.recent is not None:          # like the cache: never a page fetched with a login or a key
                         self.recent.add(url, r)
                 return r
+            except RuntimeError:
+                if getattr(self.client, "is_closed", False):
+                    raise asyncio.CancelledError from None       # the search ended while this was being asked again
+                raise
             except asyncio.TimeoutError:
                 raise httpx.ReadTimeout(f"hard deadline of {limit:.0f}s exceeded for {url}") from None
             except (httpx.ConnectError, httpx.ConnectTimeout) as exc:

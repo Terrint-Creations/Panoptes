@@ -207,7 +207,8 @@ PERSON_FIELDS = {"Author", "Creator", "Artist", "creator", "lastModifiedBy", "Ow
                  "CameraOwnerName", "Company", "Manager"}
 SOFTWARE_FIELDS = {"Producer", "Software", "Application", "CreatorTool", "Creator Tool"}
 NOT_PEOPLE = re.compile(r"microsoft|adobe|word|acrobat|pdf|office|writer|latex|tex|libreoffice|openoffice|google|"
-                        r"canon|nikon|apple|samsung|sony|unknown|user|admin|owner|windows", re.I)
+                        r"canon|nikon|apple|samsung|sony|unknown|user|admin|owner|windows|coreldraw|indesign|illustrator|photoshop|"
+                        r"quark|canva|inkscape|scribus|ghostscript|wkhtml|chromium|mozilla|safari|xerox|ricoh|scanner|crystal reports", re.I)
 
 
 def metadata_findings(info: dict, entity: Entity, source: str, url: str | None, doc_label: str = "") -> list[Finding]:
@@ -220,7 +221,9 @@ def metadata_findings(info: dict, entity: Entity, source: str, url: str | None, 
             continue
         pivots: list[Entity] = []
         category = "metadata"
-        if key in PERSON_FIELDS and not NOT_PEOPLE.search(val):
+        if key in ("Creator", "creator") and (NOT_PEOPLE.search(val) or re.search(r"\d", val)):
+            category = "software"                 # a PDF's "Creator" is the program that made it; a person has no version number
+        elif key in PERSON_FIELDS and not NOT_PEOPLE.search(val):
             category = "person"
             if " " in val.strip():
                 pivots = [Entity("name", val.strip())]

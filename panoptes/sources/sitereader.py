@@ -46,6 +46,7 @@ PHONE_LABEL = re.compile(r"(?:phone|tel(?:ephone)?|mobile|mob|cell|gsm|sími|sim
 ADDRESS = [re.compile(r"^([A-ZÀ-Þ][\w'’.\- ]{2,40}?\s\d{1,4}[a-zA-Z]?)\s*[·,|–-]\s*(\d{3,6}\s+)?([A-ZÀ-Þ][\w'’\- ]{2,30})$"),
            re.compile(r"^(\d{1,5}\s+[A-Z][\w.\- ]{2,40}?\b(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Lane|Ln|Dr|Drive|Way|"
                       r"Court|Ct|Place|Pl|Square|Sq)\.?)\s*,\s*([A-Z][\w .\-]{2,40})$")]
+HEADLINE = re.compile(r"\b(on|at|with|the|and|vs|part|episode|chapter|radio|channel|season|volume|top|day|week|must|how|why)\b", re.I)
 COPYRIGHT = re.compile(r"(?:©|&copy;|\(c\)|copyright)\s*(?:\d{4}\s*[-–]?\s*\d{0,4})?\s*([A-Z][\w'’\-]+(?:\s+[A-Z][\w'’\-]+){0,3})")
 BOILERPLATE = re.compile(r"outdated browser|upgrade your browser|enable javascript|javascript is (disabled|required)|"
                          r"\bcookies?\b|privacy policy|all rights reserved|skip to (main )?content", re.I)
@@ -164,6 +165,8 @@ class SiteReaderSource(Source):
                 if 8 <= len(line) <= 70:
                     for rx in ADDRESS:
                         m = rx.match(line)
+                        if m and not m.group(2) and HEADLINE.search(line) and rx is ADDRESS[0]:
+                            continue                     # 'Jane on Radio 4 - Start The Week': a headline with a number in it
                         if m and ("address", line.lower()) not in seen:
                             seen.add(("address", line.lower()))
                             yield Finding(category="location", title="Address on website", value=line,

@@ -211,3 +211,34 @@ def test_a_sure_page_that_names_somebody_else_says_so():
     kb.add_entity(Entity("name", "Jane Testman"), user_supplied=True, confidence=0.99)
     crosscheck(r, kb)
     assert "differs from known name" in next(iter(r.findings.values())).data.get("conflicts_with", "")
+
+
+def test_a_program_is_not_an_author_and_a_headline_is_not_an_address():
+    from panoptes.sources.files import metadata_findings
+    from panoptes.sources.sitereader import ADDRESS, HEADLINE
+    got = metadata_findings({"meta": {"Author": "Jane Testman", "Creator": "CorelDRAW X6"}}, Entity("domain", "example.org"), "harvester", None)
+    assert {f.title: f.category for f in got} == {"Author": "person", "Creator": "software"}
+    assert HEADLINE.search("Jane on Radio 4 - Start The Week") and ADDRESS[0].match("Testgata 12 - Reykjavík") and not HEADLINE.search("Testgata 12 - Reykjavík")
+
+
+def test_quoted_code_is_not_a_link_page():
+    from panoptes.sources.social import is_link_page
+    assert not is_link_page("// arguments in regs[0..7]. https://example.org/x") and is_link_page("https://linktr.ee/testhandle")
+
+
+def test_a_link_page_with_one_broken_link_still_gives_the_others(monkeypatch):
+    from panoptes.sources import social
+    page = type("R", (), {"status_code": 200, "text": '<a href="http://[0..7]/x"></a><a href="https://example.org/jane">x</a>'})()
+
+    class Ctx:
+        shared = {}
+
+        async def get(self, url, **kw):
+            return page
+    link = Finding("account", "Linktree", "https://linktr.ee/testhandle", "accounts", Entity("username", "testhandle"), 0.9, "https://linktr.ee/testhandle")
+    monkeypatch.setattr(social, "findings_for", lambda ctx, e, *a: [link])
+    cls = next(c for c in vars(social).values() if getattr(c, "name", "") == "link-pages")
+
+    async def go():
+        return [f async for f in cls().search(Entity("username", "testhandle"), Ctx())]
+    assert [f.value for f in asyncio.run(go())] == ["https://example.org/jane"]

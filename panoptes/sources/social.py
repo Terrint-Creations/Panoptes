@@ -470,7 +470,10 @@ SKIP_LINK_HOSTS = ("linktr.ee", "linktree", "beacons.ai", "cloudflare", "googlet
 
 
 def is_link_page(url: str) -> bool:
-    host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    try:
+        host = (urlparse(url).hostname or "").lower().removeprefix("www.")
+    except ValueError:                  # quoted program code: '// regs[0..7]' reads like a broken address
+        return False
     return host in LINK_PAGE_HOSTS or host.endswith(".carrd.co")
 
 
@@ -498,8 +501,11 @@ class LinkPagesSource(Source):
             page_host = urlparse(page_url).hostname
             links = set()
             for href in re.findall(r'href="([^"]+)"', r.text):
-                full = urljoin(page_url, htmlmod.unescape(href))
-                host = (urlparse(full).hostname or "").lower()
+                try:
+                    full = urljoin(page_url, htmlmod.unescape(href))
+                    host = (urlparse(full).hostname or "").lower()
+                except ValueError:                        # 'http://[0..7]' out of a script: one bad link doesn't cost the others
+                    continue
                 if full.startswith("mailto:"):
                     links.add(full)
                 elif full.startswith("http") and host and host != page_host and not any(s in full for s in SKIP_LINK_HOSTS):
