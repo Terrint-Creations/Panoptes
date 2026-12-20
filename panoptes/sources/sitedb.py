@@ -223,11 +223,21 @@ def site_key(url: str) -> str:
     return u
 
 
-@functools.lru_cache(maxsize=1)
+# known before the site databases have been downloaded
+HOSTING = {"facebook.com", "fb.com", "linkedin.com", "blogspot.com", "wordpress.com", "tumblr.com", "medium.com", "substack.com",
+           "wixsite.com", "weebly.com", "github.io", "sites.google.com", "linktr.ee", "discord.gg", "discord.com", "pinterest.com"}
+
+
 def platform_hosts() -> frozenset[str]:
+    """The hosts below, read again once a database has been downloaded."""
+    return _platform_hosts(tuple(cache_age(db) is not None for db in DATABASES))
+
+
+@functools.lru_cache(maxsize=4)
+def _platform_hosts(_have: tuple) -> frozenset[str]:
     """Hosts where anybody can have an account: 'twitter.com' on a profile is a link to an account, not the person's own
     website. 'anna.blogspot.com' is hers, 'blogspot.com' isn't."""
-    out = set(SOCIAL_PROFILE_PATTERNS)
+    out = set(SOCIAL_PROFILE_PATTERNS) | HOSTING
     for site in build_catalog("full", nsfw=True):
         if site.dbs != {"discovered"}:
             out.add(re.sub(r"^https?://|^www\.", "", site.profile_url.lower()).split("/")[0].removeprefix("www.").removeprefix(U.lower() + "."))

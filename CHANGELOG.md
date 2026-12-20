@@ -20,10 +20,10 @@ History menu.
   person tied to two countries, such as an Icelander in Copenhagen, is looked up in both.
 - **Addresses without a prefix.** `Laugavegur 40, 101 Reykjavík` typed on its own is searched as an address.
 - **Faster searches.** The person you asked about gets the browser first, then relatives, then organisations, and computers
-  with memory to spare open twice as many pages at once. One long search went from 18 to 11 minutes.
+  with memory to spare open twice as many pages at once. A long search that took 18 minutes now takes 11 to 13.
 - **What belongs to whom.** A link to a Twitter or Facebook account no longer makes the whole platform the person's own
   website. An employer's or school's address, phone and accounts are listed under Work with its name, not as the person's.
-- **Steam.** Profiles are no longer missed when Steam is busy: Panoptes asks again at the end.
+- **Steam.** Steam is asked one question at a time. When it refuses, Panoptes says so and asks again at the end.
 - **Unknown country.** When nothing says where a person lives, the Nordic and Swiss directories are all asked, as weaker leads.
 - **Icelandic street names.** Addresses in the dative, as directories write them (`Laugavegi 40`), are found in the land register.
 - **Directory checks.** `panoptes sources --check` tests each country's directory on its own.

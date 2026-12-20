@@ -20,13 +20,17 @@ def _report(*findings, entities=()):
     return r
 
 
-def test_a_platform_is_not_somebodys_own_website():
+def test_a_platform_is_not_somebodys_own_website(monkeypatch):
+    from panoptes.sources import sitedb
+    monkeypatch.setattr(sitedb, "load_raw", lambda db: None)            # a fresh install: nothing downloaded yet
+    sitedb._platform_hosts.cache_clear()
     def site(host, target=ME):
         return Finding(category="profile", title="Website (Facebook Page)", value=host, source="social-pages", target=target,
                        confidence=0.92, url="https://example.org/" + host, pivots=[Entity("domain", host)])
     r = _report(site("twitter.com"), site("blogspot.com"), site("jana-testova.example"), site("janatestova.blogspot.com"))
     got = {e.value for e, _ in Engine(Config({}), SearchOptions(), Events())._next_level(r, 0)}
     assert got == {"jana-testova.example", "janatestova.blogspot.com"}
+    sitedb._platform_hosts.cache_clear()
 
 
 def test_an_employers_address_is_not_the_persons():
@@ -63,7 +67,7 @@ def test_no_answer_from_steam_is_asked_again(monkeypatch):
     async def lock(_):
         yield
     monkeypatch.setattr(social_direct.asyncio, "sleep", nap)
-    ctx = SimpleNamespace(get=get, shared={}, partial=set(), lock=lock)
+    ctx = SimpleNamespace(get=get, shared={}, partial=set(), lock=lock, touch=lambda: None, log=lambda *a: None)
 
     async def go():
         return [f async for f in social_direct.SteamSource().search(ME, ctx)]

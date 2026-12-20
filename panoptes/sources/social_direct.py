@@ -21,6 +21,7 @@ import datetime as dt
 import html as htmlmod
 import json
 import re
+import time
 import unicodedata
 from urllib.parse import quote, urlparse
 
@@ -375,6 +376,7 @@ class LinkedInSource(Source):
 
 class SteamSource(Source):
     name = "steam"
+    slow = True
     kinds = ("username", "name")
     description = "Steam community search: profiles by persona name or real name, with real name, location and avatar"
 
@@ -427,21 +429,28 @@ class SteamSource(Source):
         rows = []
         for page in (1, 2):
             d = None
-            for attempt in range(2):
-                try:
-                    async with ctx.lock("steam-search"):       # a dozen handles asked about at once were all refused
+            async with ctx.lock("steam-search"):           # one question at a time, a few seconds apart
+                for wait in (12, 120):
+                    if ctx.shared.get("steam-next", 0) - time.monotonic() > 15:
+                        break                              # it asked for a longer pause: the engine comes back later
+                    await asyncio.sleep(max(0.0, ctx.shared.get("steam-next", 0) - time.monotonic()))
+                    try:
                         r = await ctx.get("https://steamcommunity.com/search/SearchCommunityAjax",
                                           params={"text": text, "filter": "users", "sessionid": sid, "steamid_user": "false",
                                                   "page": page}, headers={"Cookie": f"sessionid={sid}", **API_HEADERS}, timeout=20)
-                    d = r.json()
-                except (httpx.HTTPError, ValueError):
-                    d = None
-                if isinstance(d, dict):
-                    break
-                await asyncio.sleep(4)          # Steam answers "null" when asked too often: once more, a little later
+                        d = r.json()
+                    except (httpx.HTTPError, ValueError):
+                        d = None
+                    ctx.touch()
+                    ctx.shared["steam-next"] = time.monotonic() + (3 if isinstance(d, dict) else wait)
+                    if isinstance(d, dict):
+                        break                              # "null" (429) is Steam asking for a pause
             if not isinstance(d, dict):
                 from panoptes.sources.archives import unfinished
                 unfinished(ctx, self.name, entity)         # no answer isn't "nobody": the engine comes back to it
+                if not ctx.shared.get("steam-told"):
+                    ctx.shared["steam-told"] = True
+                    ctx.log("steam: Steam is answering 'too many requests' - asking again at the end of the search", "warning")
                 break
             h = d.get("html") or ""
             for row in re.findall(r'<div class="search_row".*?(?=<div class="search_row"|\Z)', h, re.S):
