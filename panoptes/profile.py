@@ -524,13 +524,14 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         if depth != 0 or ent.kind in ("file",):
             continue
         sec = {"email": "contact", "phone": "contact", "location": "places", "company": "work", "crypto": "finance",
-               "parcel": "places", "licence": "work",
+               "parcel": "places", "licence": "work", "tracker": "infra", "iban": "finance",
                "domain": "contact", "ip": "infra", "onion": "exposure", "cve": "exposure", "hash": "files", "asn": "infra",
                "vin": "vehicles", "plate": "vehicles", "aircraft": "vehicles", "flight": "vehicles", "ship": "vehicles", "bssid": "infra"}.get(ent.kind, "identity")
         label = {"name": "Name", "username": "Username", "email": "Email", "phone": "Phone", "domain": "Website / domain",
                  "location": "Place", "company": "Company", "cve": "Vulnerability", "asn": "Network (AS)", "vin": "Vehicle (VIN)",
                  "plate": "Number plate", "aircraft": "Aircraft", "flight": "Flight", "ship": "Ship",
-                 "parcel": "Land number", "licence": "Licence number",
+                 "parcel": "Land number", "licence": "Licence number", "link": "Link", "tracker": "Tracking ID", "iban": "IBAN",
+                 "id-number": "ID number",
                  "hash": "File hash"}.get(ent.kind, ent.kind.capitalize())
         key = {"email": f"email:{ent.value.lower()}", "phone": f"phone:{_phone_key(ent.value)}",
                "name": f"name:{_fold(ent.value)}", "location": f"place:Place:{_fold(ent.value)}"}.get(
@@ -664,6 +665,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
 
 
 VEHICLE_KINDS = ("plate", "vin", "aircraft", "flight", "ship")
+THINGS = VEHICLE_KINDS + ("link", "tracker", "iban", "id-number")
 
 
 def _registry_title(report: Report) -> str | None:
@@ -677,12 +679,13 @@ def _registry_title(report: Report) -> str | None:
 
 
 def _thing(report: Report) -> str | None:
-    """A vehicle search has its own headline."""
+    """A search for a vehicle, a link or a number has its own headline."""
     asked = [e for e, d, _ in list(report.entities.values()) if d == 0]
-    if not asked or any(e.kind not in VEHICLE_KINDS for e in asked):
+    if not asked or any(e.kind not in THINGS for e in asked):
         return None
     mine = {e.key() for e in asked}
-    best = next((f for title in ("Vehicle (", "Aircraft", "Route", "Written about", "Vehicle make")
+    best = next((f for title in ("Vehicle (", "Aircraft", "Route", "Written about", "Vehicle make", "Page title", "Title", "Text of the post",
+                               "Discord server", "Posted by", "Paid for the site's ads", "Bank account", "ID number")
                  for f in list(report.findings.values()) if f.title.startswith(title) and f.target.key() in mine), None)
     names = ", ".join(e.value for e in asked[:3])
     what = best.value.removeprefix(names).strip(" ·:") if best else ""

@@ -157,6 +157,8 @@ class Context:
         self.modules: dict[str, str] = {}   # source name -> the module it is in
         self.requests = 0               # really sent
         self.clock = None               # planner.Clock, when the search has a time limit
+        self._warned: set[str] = set()
+        self.turned_away: dict[tuple, set[str]] = {}    # run -> sites that answered "too many requests" last
         self.partial: set[tuple] = set()    # (source, entity) that stopped early to let others have a turn
         self.heavy: set[str] = set()     # source names that get the big pool
         self._pools: dict[tuple, asyncio.Semaphore] = {}
@@ -190,6 +192,10 @@ class Context:
         self.events.on_progress(source, entity, done, total)
 
     def log(self, message: str, level: str = "info") -> None:
+        if level == "warning":                        # the same warning about every handle tried says nothing new
+            if message in self._warned:
+                return
+            self._warned.add(message)
         self.events.on_log(level, message)
 
     def _host_sem(self, url: str) -> asyncio.Semaphore:
@@ -258,6 +264,11 @@ class Context:
                     # the server hung up without an answer, usually on a connection kept open: ask once more
                     r = await asyncio.wait_for(self.client.request(method, url, **kw), limit)
                 self._down.pop(host, None)
+                if run is not None:
+                    if r.status_code == 429:
+                        self.turned_away.setdefault(run, set()).add(host)
+                    elif run in self.turned_away:
+                        self.turned_away[run].discard(host)
                 if self.cache is not None:
                     self.cache.answered.add(host)
                 if ckey:

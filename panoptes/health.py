@@ -19,6 +19,8 @@ PROBES = {
     "crypto": "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa", "cve": "CVE-2021-44228", "asn": "AS13335",
     "vin": "1HGCM82633A004352", "hash": "44d88612fea8a8f36de82e1278abb02f",
     "plate": "DK:AB12345", "aircraft": "TF-FIR", "flight": "US Airways Flight 1549", "ship": "IS:2881",
+    "link": "https://x.com/jack/status/20", "tracker": "ca-pub-6605123123518520", "iban": "GB29NWBK60161331926819",
+    "id-number": "010130-3019",
     "clues": "Linus, Linux kernel developer, from Helsinki, Finland, born 1969",
 }
 # Sources that only cover one country or one kind of member need a target they know.
@@ -28,6 +30,12 @@ OWN_PROBES = {
     "is-land": ("location", "Austurstræti 16, 101 Reykjavík"),
     "reykjavik-records": ("location", "Austurvöllur"),
     "is-tourism": ("company", "Blue Lagoon"),
+    "gravatar": ("email", "beau@dentedreality.com.au"), "linkedin": ("username", "williamhgates"), "gaming": ("username", "s1mple"),
+    "code-search": ("email", "torvalds@linux-foundation.org"), "github-email": ("email", "torvalds@linux-foundation.org"),
+    "offshore-leaks": ("name", "Ian Cameron"), "sec-edgar": ("company", "Apple Inc."), "usaspending": ("company", "Boeing"),
+    "organisation-records": ("company", "Mozilla Foundation"), "site-breaches": ("domain", "adobe.com"),
+    "harvester": ("domain", "mozilla.org"), "europe-people": ("name", "Manfred Weber"), "web3-identity": ("crypto", "vitalik.eth"),
+    "is-races": ("name", "Arnar Pétursson"), "is-intellectual-property": ("company", "Bónus"),
     "is-transport": ("company", "Icelandair ehf."),
     "reykjavik-races": ("name", "Willy Fink"),
     "address-registers": ("location", "Dam 1, Amsterdam, Netherlands"),
@@ -45,7 +53,7 @@ OWN_PROBES = {
     "science-olympiads": ("name", "Sigurður Örn Stefánsson"), "comb-names": ("name", "John Smith"), "email-traces": ("email", "lamby@debian.org"),
 }
 # sources that check thousands of sites: too heavy for a quick health check, run with --all
-HEAVY = {"accounts", "walled-accounts", "registrations", "site-discovery", "alt-accounts", "darkweb-search",
+HEAVY = {"accounts", "profile-scan", "email-scan", "walled-accounts", "registrations", "site-discovery", "alt-accounts", "darkweb-search",
          "darkweb-index", "social-analyzer"}
 
 
@@ -81,7 +89,7 @@ async def directories(ctx, limit: float, gate) -> list["Health"]:
 class Health:
     source: str
     kind: str
-    status: str            # working | empty | failed | slow | not set up | skipped
+    status: str            # working | empty | busy | failed | slow | not set up | skipped
     findings: int = 0
     seconds: float = 0.0
     note: str = ""
@@ -92,7 +100,7 @@ async def check(names: set[str] | None = None, everything: bool = False, limit: 
     from panoptes.config import Config
     from panoptes.engine import Events, make_client
     from panoptes.sources import SOURCES
-    from panoptes.sources.base import Context, SearchOptions
+    from panoptes.sources.base import Context, SearchOptions, current_run
     cfg = Config.load()
     opts = SearchOptions(depth=0, scope="quick", verify=False)
     out: list[Health] = []
@@ -114,10 +122,14 @@ async def check(names: set[str] | None = None, everything: bool = False, limit: 
                     nonlocal n
                     async for _ in s.search(Entity(kind, target), ctx):
                         n += 1
+                token = current_run.set((s.name, target))
                 await asyncio.wait_for(run(), limit)
+                current_run.reset(token)
                 h = Health(s.name, kind, "working" if n else "empty", n,
                            note="" if n or s.stage == "primary" else
                            "works on what other sources found, so a test on its own may find nothing")
+                if not n and (refused := ctx.turned_away.get((s.name, target))):
+                    h.status, h.note = "busy", f"{', '.join(sorted(refused))} answered 'too many requests': try later"
             except asyncio.TimeoutError:
                 h = Health(s.name, kind, "slow" if n else "failed", n, note=f"no answer within {int(limit)}s")
             except Exception as exc:          # a broken source is exactly what this reports
@@ -136,5 +148,5 @@ async def check(names: set[str] | None = None, everything: bool = False, limit: 
         out = list(await asyncio.gather(*(one(s, ctx) for s in chosen)))
         if any(s.name == "white-pages" for s in chosen):
             out += await directories(ctx, limit, gate)
-    order = {"failed": 0, "slow": 1, "empty": 2, "not set up": 3, "working": 4, "skipped": 5}
+    order = {"failed": 0, "slow": 1, "empty": 2, "busy": 3, "not set up": 4, "working": 5, "skipped": 6}
     return sorted(out, key=lambda h: (order.get(h.status, 9), h.source))

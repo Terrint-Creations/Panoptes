@@ -6,6 +6,28 @@ Number plates, aircraft, flights, boats and ships are new kinds of target, and a
 and where they live. Reddit is found every time and says far more, Fiverr sellers are found, and earlier searches have a
 History menu.
 
+- **One more tool: user-scanner.** About 60 more sites are asked whether an email address has an account, and some 2,300 checks read
+  the profile behind a username: name, place, age, links and join date. Every hit is checked again with a made-up name, and
+  sites that say yes to anything are dropped. Checks that would send the owner a message, try a password or start a sign-up are left out.
+- **Links are a target.** Paste a link to a post, video, invite or article. Panoptes reads the time from the ID inside it (X, Instagram,
+  TikTok, LinkedIn, Discord, Bluesky, Mastodon), also for deleted posts, says who posted it, follows short links, names who made a
+  Discord invite, shows what the link carries about its sharer, and gives a page's author, dates, contacts and first archived copy.
+- **Who is paid for a website's ads.** Google publishes the legal name behind 279,000 ad accounts. Search it by website, by account
+  number (`ca-pub-…`), or by a person's or company's name to find the websites they run.
+- **Tracking IDs are a target.** `UA-…`, `G-…`, `GTM-…` and `ca-pub-…` lead to other websites using the same one, and every website
+  found in a search is followed this way.
+- **Icelandic race results.** Most running, cycling and skiing races since 2013 by name (264,000 results): birth year, club, where and when.
+  The results are read onto the computer during the first such search, which takes a few minutes.
+- **Icelandic trademarks, patents and designs,** by owner or inventor, with the owner's birth date where the register has it.
+- **ID numbers and bank accounts.** A kennitala, Swedish, Norwegian, Danish, Finnish, Baltic or Polish ID number gives birth date and sex;
+  an IBAN gives country and bank. They are read on the computer and never sent anywhere. A company's kennitala gives the company.
+- **X answers again.** X had been turning the timeline request away, which looked the same as "no such account". A second way in is used.
+- **Say what it is.** `name: Jane Doe`, `username: jdoe`, `email: …`, `phone: …` and `website: …` are understood; before, the prefix became part
+  of the name.
+- **Checking the sources.** `panoptes sources --check` says "busy" when a site turns it away, and asks more sources about something they know.
+- **"Too many requests" is no longer silence.** When a site turns Panoptes away for asking too often, the log says which one, and it
+  is asked again at the end. The same warning is given once.
+
 - **Directories that answer again, with far more in them.** The directories of Sweden, Norway, Denmark and Finland had changed
   their pages and returned nothing. They are read in a new way, and Switzerland is added. A Swedish listing now also gives
   the birth date, marital status and the people in the household. Namesakes are all listed, one line each, and a birth

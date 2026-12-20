@@ -65,8 +65,12 @@ from panoptes.sources.peoplesearch import USPeopleSource
 from panoptes.sources.olympiads import OlympiadSource
 from panoptes.sources.at_address import AtAddressSource
 from panoptes.sources.address_registers import AddressRegistersSource, IcelandLandSource
-from panoptes.sources.iceland_open import ReykjavikRaceSource, ReykjavikSource, TourismSource, TransportSource
+from panoptes.sources.iceland_open import (IntellectualPropertySource, RaceResultsSource, ReykjavikRaceSource, ReykjavikSource, TourismSource,
+                                           TransportSource)
+from panoptes.sources.idnumbers import IdNumberSource
+from panoptes.sources.links import AdAccountSource, LinkSource
 from panoptes.sources.uk_fleet import UKFleetSource
+from panoptes.sources.userscan import EmailScanSource, ProfileScanSource
 from panoptes.sources.leakdb import (CombUsernameSource, DeHashedSource, IntelXSource, LeakCheckProSource,
                                      SnusbaseSource)
 from panoptes.sources.social_login import FacebookSearchSource, InstagramSearchSource, LinkedInSearchSource
@@ -74,7 +78,7 @@ from panoptes.sources.websearch import CorrelatedSearchSource, NewsSource, Publi
 
 SOURCES: list[Source] = [
     # username
-    AccountsSource(), WalledAccountsSource(), FediverseSource(), GitHubProfileSource(), PlatformProfilesSource(), XSource(), InstagramSource(), TikTokSource(),
+    AccountsSource(), WalledAccountsSource(), ProfileScanSource(), FediverseSource(), GitHubProfileSource(), PlatformProfilesSource(), XSource(), InstagramSource(), TikTokSource(),
     TelegramSource(), RedditSource(), RedditHistorySource(), ArchivedAccountsSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(), OlympiadSource(), LeakLookupSource(), BreachDirectorySource(), CombNameSource(),
     InfostealerSource(), ProfileMetadataSource(), LinkPagesSource(), SiteDiscoverySource(), AltAccountSource(),
     EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
@@ -84,7 +88,7 @@ SOURCES: list[Source] = [
     # search engines, news, public records
     WebSearchSource(), CorrelatedSearchSource(), NewsSource(), PublicRecordsSource(),
     # email
-    EmailBasicsSource(), EmailIdentitySource(), RegistrationSource(), EmailSitesSource(), GravatarSource(), GoogleAccountSource(),
+    EmailBasicsSource(), EmailIdentitySource(), RegistrationSource(), EmailScanSource(), EmailSitesSource(), GravatarSource(), GoogleAccountSource(),
     GitHubEmailSource(), PGPKeySource(), XposedOrNotSource(), HIBPSource(), CombSource(), CombUsernameSource(), ProtonSource(),
     DeHashedSource(), SnusbaseSource(), LeakCheckProSource(), IntelXSource(), EmailFootprintSource(), ExposureInferenceSource(),
     # phone / name
@@ -107,6 +111,9 @@ SOURCES: list[Source] = [
     VehicleRegisterSource(), AircraftSource(), FlightSource(), OwnedVehiclesSource(),
     ShipRegisterSource(), UKFleetSource(), OwnedBoatsSource(), HomesSource(), AtAddressSource(),
     IcelandLandSource(), ReykjavikSource(), ReykjavikRaceSource(), TourismSource(), TransportSource(), AddressRegistersSource(),
+    RaceResultsSource(), IntellectualPropertySource(),
+    # links, tracking IDs, ID and account numbers
+    LinkSource(), AdAccountSource(), IdNumberSource(),
     # geo / wifi
     LocationSource(), WigleSource(), MacVendorSource(),
     # dark web

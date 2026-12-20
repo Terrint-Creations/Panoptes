@@ -886,16 +886,18 @@ class Engine:
         self._used[source.name] = source
         self.events.on_source_start(source.name, entity)
         key = (source.name, str(entity))
-        count, error = 0, None
+        count, said, error = 0, 0, None
         start = time.monotonic()
         ctx.activity[key] = start
+        ctx.turned_away.pop(key, None)
 
         from panoptes.sources.base import elsewhere
         foreign = bool(source.country) and entity.kind in ("name", "company") and elsewhere(ctx, source.country)
 
         async def consume():
-            nonlocal count
+            nonlocal count, said
             async for finding in source.search(entity, ctx):
+                said += 1
                 ctx.activity[key] = time.monotonic()
                 if entity.kind == "company" and finding.category in ("news", "web", "record") and \
                         finding.title != "Company + place" and not _local(ctx, finding):
@@ -949,6 +951,14 @@ class Engine:
             if error and error != "cancelled":
                 self._failed[source.name] = error
             elif not error:
+                refused = ctx.turned_away.pop(key, None)
+                if refused and not said and not source.heavy:
+                    # "too many requests" isn't "nobody by that name": say so, and ask again once the rest is done
+                    from panoptes.sources.archives import unfinished
+                    unfinished(ctx, source.name, entity)
+                    who = ", ".join(sorted(refused))
+                    ctx.log(f"{source.name}: {who} answered 'too many requests', so nothing found there means little"
+                            + (" - asking again at the end" if key in ctx.partial else ""), "warning")
                 self._unfinished.discard(key)
                 if key not in self._early and key not in ctx.partial:
                     self._done.add(key)

@@ -39,11 +39,12 @@ dependencies = [
 [project.optional-dependencies]
 gui = ["PySide6-Essentials>=6.6"]
 email = ["holehe>=1.61"]
+scan = ["user-scanner>=1.5.2,<2"]
 phone = ["ignorant>=1.2"]
 faces = ["opencv-python-headless>=4.8", "numpy"]
 ocr = ["rapidocr-onnxruntime>=1.3"]
 ai = ["anthropic>=1.0"]
-all = ["PySide6-Essentials>=6.6", "holehe>=1.61", "ignorant>=1.2", "opencv-python-headless>=4.8", "numpy",
+all = ["PySide6-Essentials>=6.6", "holehe>=1.61", "user-scanner>=1.5.2,<2", "ignorant>=1.2", "opencv-python-headless>=4.8", "numpy",
        "rapidocr-onnxruntime>=1.3", "anthropic>=1.0"]
 
 [project.urls]

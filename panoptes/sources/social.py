@@ -78,12 +78,15 @@ class XSource(Source):
             m = NEXT_DATA.search(r.text)
             entries = json.loads(m.group(1))["props"]["pageProps"]["timeline"]["entries"] if m else []
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
-            return
+            entries = []
         tweets = [e["content"]["tweet"] for e in entries if e.get("type") == "tweet" and e.get("content", {}).get("tweet")]
         own = [t for t in tweets if t.get("user", {}).get("screen_name", "").lower() == user.lower()]
-        if not own:
-            return
-        u = own[0]["user"]
+        if not own:              # X allows a few of these an hour, and shows nothing for an account without recent posts
+            u = await self._profile(user, ctx)
+            if not u:
+                return
+        else:
+            u = own[0]["user"]
         url = f"https://x.com/{u['screen_name']}"
         S, e = self.name, entity
         yield _f(S, e, "account", "X (Twitter)", url, url, 0.97, followers=u.get("followers_count"),
@@ -131,6 +134,19 @@ class XSource(Source):
         if tz:
             yield _f(S, e, "activity", "X posting hours", tz[0], url, 0.6)
             yield _f(S, e, "location", "Timezone (from X activity)", tz[1], url, 0.5)
+
+
+    async def _profile(self, user: str, ctx: Context) -> dict | None:
+        """The profile alone, from the open vxTwitter API, in the shape X uses."""
+        try:
+            r = await ctx.get(f"https://api.vxtwitter.com/{user}", headers=API_HEADERS)
+            d = r.json() if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError):
+            return None
+        if not isinstance(d, dict) or str(d.get("screen_name", "")).lower() != user.lower():
+            return None
+        return {**d, "friends_count": d.get("following_count"), "statuses_count": d.get("tweet_count"),
+                "profile_image_url_https": d.get("profile_image_url")}
 
 
 # ----------------------------------------------------------------------------- Instagram

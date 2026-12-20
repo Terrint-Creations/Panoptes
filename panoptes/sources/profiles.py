@@ -65,7 +65,7 @@ class _Out:
             self.field("location", value, cat="location", conf=conf, pivots=[Entity("location", str(value).strip())])
 
     def avatar(self, url):
-        if url and str(url).startswith("http") and not re.search(r"default|no-?title|no-?avatar|placeholder|blank", url, re.I):
+        if url and str(url).startswith("http") and not re.search(r"default|no-?title|no-?avatar|placeholder|blank|letter_avatar|missing\.png", url, re.I):
             self.items.append(Finding(category="image", title=f"{self.p} avatar", value=url, url=url, source=self.s,
                                       target=self.e, confidence=0.9, data={"profile": self.url}))
 

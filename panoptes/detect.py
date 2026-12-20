@@ -19,6 +19,9 @@ CRYPTO: list[tuple[str, re.Pattern]] = [
     ("Litecoin", re.compile(rf"^(?:ltc1[a-z0-9]{{25,62}}|[LM][{B58}]{{33}})$")),
     ("Dogecoin", re.compile(rf"^D[5-9A-HJ-NP-U][{B58}]{{32}}$")),
     ("Monero", re.compile(rf"^[48][0-9AB][{B58}]{{93}}$")), ("Solana", re.compile(rf"^[{B58}]{{43,44}}$"))]
+TRACKER_RE = re.compile(r"^(?:UA-\d{4,10}(?:-\d{1,4})?|G-[A-Z0-9]{10}|GTM-[A-Z0-9]{5,8}|(?:ca-)?pub-\d{10,20})$")
+# 'x.com/jdoe/status/1', as people copy it without the https://
+URL_PATH_RE = re.compile(r"^(?:[A-Za-z0-9\-]+\.)+[A-Za-z]{2,24}/[^\s/]\S*$")
 HASH_RE = re.compile(r"^(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$")
 CVE_RE = re.compile(r"^CVE-\d{4}-\d{4,7}$", re.I)
 ASN_RE = re.compile(r"^ASN?\s?(\d{1,10})$", re.I)
@@ -126,10 +129,16 @@ def is_street_address(value: str) -> bool:
 
 def detect_kind(value: str) -> str:
     v = value.strip().strip('"')
+    if plain := said_plainly(v):
+        return plain.kind
     if said := SAID.match(v):
         return SAID_KIND.get(said[1].lower(), "plate")
     if is_street_address(v):
         return "location"
+    if TRACKER_RE.match(v):
+        return "tracker"
+    if number_kind(v):
+        return number_kind(v)
     from panoptes.morsel import is_morsel
     if is_morsel(v) and not os.path.isfile(v):
         return "clues"
@@ -167,11 +176,24 @@ def detect_kind(value: str) -> str:
         if urlparse(v).path.lower().endswith(FILE_EXTS):
             return "file"
         return "url"
+    if URL_PATH_RE.match(v) and not v.lower().endswith(FILE_EXTS):
+        return "url"
     if DOMAIN_RE.match(v):
         return "domain"
     if " " in v:
         return "company" if COMPANY_RE.search(v) else "name"
     return "username"
+
+
+def number_kind(v: str) -> str | None:
+    """A bank account number or a national ID number, when its check digits say so."""
+    from panoptes.sources.idnumbers import readings, valid_iban
+    if valid_iban(v):
+        return "iban"
+    # only with its dash: without one it could as well be a phone number
+    if re.fullmatch(r"\d{6,8}[-+A-FU-Y]\w{4,5}", v) and any(x["checked"] for x in readings(v)):
+        return "id-number"
+    return None
 
 
 class InputError(ValueError):
@@ -223,13 +245,30 @@ def clean_flight(v: str) -> str:
 
 # 'plate: AB 12 345' says outright what it is
 SAID = re.compile(r"^\s*(plate|car|licen[cs]e plate|number plate|vin|aircraft|plane|tail|flight|ship|boat|yacht|vessel|"
-                  r"address|location|place|company|parcel|landnr|licen[cs]e)\s*:\s*(\S.*)$", re.I)
+                  r"address|location|place|company|parcel|landnr|licen[cs]e|link|url|tracker|tracking id|iban|"
+                  r"kennitala|kt|id number|id-number|personnummer|cpr|ssn)\s*:\s*(\S.*)$", re.I)
 SAID_KIND = {"vin": "vin", "aircraft": "aircraft", "plane": "aircraft", "tail": "aircraft", "flight": "flight",
              "address": "location", "location": "location", "place": "location", "company": "company",
+             "link": "link", "url": "link", "tracker": "tracker", "tracking id": "tracker", "iban": "iban",
+             **dict.fromkeys(("kennitala", "kt", "id number", "id-number", "personnummer", "cpr", "ssn"), "id-number"),
              "parcel": "parcel", "landnr": "parcel", "licence": "licence", "license": "licence",
              **dict.fromkeys(("ship", "boat", "yacht", "vessel"), "ship")}
 
-CLEAN = {"plate": clean_plate, "aircraft": lambda v: v.upper().replace(" ", ""), "flight": clean_flight, "cve": str.upper, "vin": str.upper, "hash": str.lower,
+# 'name: Jane Doe'. Only for one short answer: 'name: Anna, town: Bergen' is a description
+SAID_PLAIN = re.compile(r"^\s*(name|full name|person|username|user|handle|e-?mail|phone|tel|mobile|domain|website)\s*:\s*(https?://\S+|[^,;:\n]+?)\s*$",
+                        re.I)
+PLAIN_KIND = {"name": "name", "full name": "name", "person": "name", "username": "username", "user": "username", "handle": "username",
+              "email": "email", "e-mail": "email", "phone": "phone", "tel": "phone", "mobile": "phone", "domain": "domain",
+              "website": "domain"}
+
+
+def said_plainly(value: str) -> Entity | None:
+    m = SAID_PLAIN.match(value)
+    return parse_target(m[2], PLAIN_KIND[m[1].lower()]) if m else None
+
+
+CLEAN = {"iban": lambda v: re.sub(r"[\s\-]", "", v).upper(),
+         "plate": clean_plate, "aircraft": lambda v: v.upper().replace(" ", ""), "flight": clean_flight, "cve": str.upper, "vin": str.upper, "hash": str.lower,
          "asn": lambda v: "AS" + re.sub(r"\D", "", v)}
 
 
@@ -237,10 +276,14 @@ def parse_target(value: str, kind: str | None = None) -> Entity:
     """Turn raw user input into an Entity, auto-detecting the kind if not given."""
     from panoptes.morsel import is_morsel
     said = SAID.match(value) if kind in (None, "auto") else None
+    if kind in (None, "auto") and (plain := said_plainly(value)):
+        return plain
     if said:
         return parse_target(said.group(2), SAID_KIND.get(said.group(1).lower(), "plate"))
     if kind in (None, "auto") and is_street_address(value):
         return Entity("location", " ".join(value.split()))
+    if kind in (None, "auto") and (number := number_kind(value.strip())):
+        return Entity(number, CLEAN.get(number, str)(value.strip()))
     if kind == "clues" or (kind in (None, "auto") and is_morsel(value)):
         return Entity("clues", " ".join(value.split()))       # a description: read as clues, not cleaned as an ID
     v = clean_input(value)
@@ -267,6 +310,9 @@ def parse_target(value: str, kind: str | None = None) -> Entity:
         handle = social_handle(v)
         if handle:
             return Entity("username", handle)
+        v = v if "://" in v else "https://" + v
+        if urlparse(v).path.strip("/") or urlparse(v).query:
+            return Entity("link", v)                          # a post or a page, not the whole site
         return Entity("domain", normalize_domain(v))
     if detected == "domain":
         return Entity("domain", normalize_domain(v))
@@ -286,7 +332,7 @@ def normalize_domain(value: str) -> str:
 def parse_all(value: str) -> list[Entity]:
     """Target type 'all': every plausible reading of the input (a handle, a person's name, the detected type…)."""
     from panoptes.morsel import expand, is_morsel
-    if SAID.match(value) or is_street_address(value):
+    if SAID.match(value) or said_plainly(value) or is_street_address(value) or number_kind(value.strip()):
         return [parse_target(value)]
     if is_morsel(value):
         return expand([Entity("clues", " ".join(value.split()))])

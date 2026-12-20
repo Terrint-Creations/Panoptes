@@ -29,11 +29,13 @@ COLORS = {"username": "#3fb950", "email": "#d2a8ff", "domain": "#79c0ff", "ip": 
           "record": "#d2a8ff", "threat": "#f85149", "darkweb": "#bc8cff", "subdomain": "#6e7681", "summary": ACCENT,
           "insight": "#f85149", "lookalike": "#f0883e", "related-domain": "#79c0ff", "wallet": "#f778ba", "geo": "#e3b341",
           "hash": "#a5d6ff", "cve": "#f85149", "asn": "#e3b341", "vin": "#7ee787", "plate": "#7ee787",
-          "aircraft": "#7ee787", "flight": "#7ee787", "ship": "#7ee787", "vehicle": "#7ee787"}
+          "aircraft": "#7ee787", "flight": "#7ee787", "ship": "#7ee787", "vehicle": "#7ee787",
+          "link": "#79c0ff", "tracker": "#e3b341", "iban": "#f778ba", "id-number": "#ffa657"}
 DEFAULT_CATS = {"account", "alt-account", "email", "alias", "profile", "location", "breach", "relationship", "associate",
                 "image-link", "face-match", "threat", "darkweb", "related-domain", "wallet", "phone", "record", "news", "vehicle"}
 ALL_CATS = sorted(set(COLORS) - {"username", "domain", "ip", "name", "crypto", "file", "company", "onion", "bssid",
-                              "hash", "cve", "asn", "vin", "plate", "aircraft", "flight", "ship"}
+                              "hash", "cve", "asn", "vin", "plate", "aircraft", "flight", "ship",
+                              "link", "tracker", "iban", "id-number"}
                   | {"web", "subdomain", "lookalike", "image-match", "geo"})
 
 

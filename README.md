@@ -20,7 +20,7 @@ everything. His name means all-seeing. This tool is built the same way: many eye
 OSINT technique, all looking at the same subject at once.
 
 Panoptes combines original code with the ideas and data behind well known open source OSINT tools
-(Sherlock, WhatsMyName, Maigret, Holehe, PhoneInfoga, theHarvester, SpiderFoot and many more). It
+(Sherlock, WhatsMyName, Maigret, Holehe, user-scanner, PhoneInfoga, theHarvester, SpiderFoot and many more). It
 doesn't just run them side by side. It re-implements and merges what they do so they cover each
 other's blind spots: one search fans out to every relevant capability, duplicate results are merged,
 findings are cross-checked, each one gets a confidence score, and new leads are followed
@@ -74,7 +74,7 @@ python -m pip install ".[all]"      # or ".[gui]" for just the desktop app, or "
 panoptes update                     # download and merge the site databases (refreshed weekly)
 ```
 
-Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `ai`, `all`.
+Optional extras: `gui`, `email` (Holehe), `scan` (user-scanner), `phone` (Ignorant), `faces`, `ocr`, `ai`, `all`.
 
 ## Capabilities
 
@@ -85,9 +85,13 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **Alt-account finder** | Variations of the handle (and name-based handles) on the same platforms. Reported only with evidence: same picture, an explicit @mention, the same bio link |
 | **Profile deep-parse** | Blackbird/Maigret-style page metadata; Keybase proofs, Mastodon, HN, GitLab, Dev.to, Chess.com APIs; Linktree-style link pages |
 | **X / Twitter** | twint forks / birdwatcher: profile, recent tweets, who they mention, shared links, posting-hour timezone (no login; cookies optional) |
+| **Profiles behind a username** | user-scanner: some 2,300 checks that read name, place, age, links and join date, each hit re-checked with a made-up name |
+| **Links** | Unfurl-style: when a post was made, read from its ID (also when deleted), who posted it, where short links lead, Discord inviters, page authors and dates |
+| **Tracking IDs & ad accounts** | Other sites with the same Analytics, Tag Manager or AdSense ID, and the legal name Google pays for a site's ads |
+| **ID numbers & IBANs** | Nordic, Baltic and Polish ID numbers and bank accounts, read on this computer only |
 | **Instagram** | Toutatis + Instaloader: profile, business contacts, post locations/mentions/tags; with a session, hidden contact fields + obfuscated recovery email/phone |
 | **TikTok, Telegram, Reddit** | Public profile parsing; Reddit (app keys) adds top communities and an activity-hour timezone |
-| **Email → accounts** | Holehe (121 modules) + Blackbird email checks; Gravatar, GitHub, PGP keyservers, public Google Calendar (GHunt-style) |
+| **Email → accounts** | Holehe (121 modules) + user-scanner (about 60 more sites) + Blackbird email checks; Gravatar, GitHub, PGP keyservers, public Google Calendar (GHunt-style) |
 | **Descriptions** | Type what you know in your own words; exact identifiers are searched, loose clues (first name, town, school, hobby, age, partial email) are searched together and every candidate is ranked against them |
 | **Competitions & hobbies** | Chess (FIDE, US Chess), Go, World Cube Association, trail running (UTMB), powerlifting, speed skating, Olympians, professional athletes (TheSportsDB), iNaturalist, plus searches by field: sport, competitions, school and research, hobbies, work |
 | **Phone** | PhoneInfoga + Moriarty: numbering-plan analysis, **Ignorant** (Instagram / Snapchat / Amazon registration), numverify, search leads |
@@ -101,6 +105,7 @@ Optional extras: `gui`, `email` (Holehe), `phone` (Ignorant), `faces`, `ocr`, `a
 | **National company registers** (original) | Iceland, Norway, Denmark, Finland, France, Czech Republic, Slovakia, Estonia and Latvia, free: address, founding date, website, board, managers and beneficial owners (birth month, share). The subject's own roles are picked out; France and Latvia also list every company a person runs |
 | **Icelandic licences** | Current and cancelled travel agency and day tour licences, trade names, air operator certificates, flight training organisations and driving schools |
 | **Icelandic land and city records** | HMS addresses, land numbers and parcel areas. Reykjavík building districts, conservation records, institutions, sports facilities, parks, named buildings, heritage sites and public art |
+| **Icelandic races, trademarks and patents** | Race results since 2013 by name, with birth year and club; marks, patents and designs by owner or inventor |
 | **Address registers abroad** | Norwegian and Dutch parcel references, French address identifiers, UK postcode districts and US Census street ranges |
 | **UK fishing fleet** | Both monthly vessel lists, searchable by exact vessel name, port number or registry number |
 | **Reykjavík Marathon** | Provisional marathon, half marathon and 10 km result listings. A name match remains a lead |

@@ -111,15 +111,16 @@ def build_brief(profile) -> Brief:
 
 
 def _about_a_thing(profile, b: Brief) -> Brief:
-    """A car, an aircraft or a flight: what it is and where it was, not which person facts are missing."""
+    """A car, a flight, a link or an ID number: what it is and where it was, not which person facts are missing."""
     b.who, b.sure, b.words = profile.headline["thing"], 1.0, "given"
     seen = set()
-    for key in ("vehicles", "places", "work", "associates"):
+    for key in ("vehicles", "places", "work", "associates", "identity", "accounts", "activity", "infra", "finance", "web"):
         sec = profile.section(key)
         for it in sec.items if sec else []:
             if it.status in ("given", "rejected") or it.label in seen or len(b.facts) >= 9 or (key != "vehicles" and not any(
                     f.source in ("aircraft", "flight", "vehicle-registers", "ship-registers", "is-land",
-                                 "is-tourism", "is-transport", "reykjavik-records", "address-registers", "at-address") for f in it.findings)):
+                                 "is-tourism", "is-transport", "reykjavik-records", "address-registers", "at-address",
+                                 "link-reader", "ad-accounts", "id-numbers") for f in it.findings)):
                 continue
             seen.add(it.label)
             b.facts.append((it.label, it.value[:160], it.confidence_label))

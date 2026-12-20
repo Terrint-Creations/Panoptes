@@ -355,6 +355,10 @@ def investigate(
     ship: List[str] = typer.Option([], "--ship", help="Boat or ship by name, number or call sign (repeatable)"),
     aircraft: List[str] = typer.Option([], "--aircraft", help="Aircraft registration or Mode S code (repeatable)"),
     flight: List[str] = typer.Option([], "--flight", help="Flight number (repeatable)"),
+    link: List[str] = typer.Option([], "--link", help="Link to a post, page or invite (repeatable)"),
+    tracker: List[str] = typer.Option([], "--tracker", help="Tracking or ad ID from a website: ca-pub-…, G-…, UA-… (repeatable)"),
+    iban: List[str] = typer.Option([], "--iban", help="Bank account number (repeatable)"),
+    id_number: List[str] = typer.Option([], "--id-number", help="National ID number, read on this computer only (repeatable)"),
     case: Optional[str] = typer.Option(None, "--case", help="Case name"),
     notes: str = typer.Option("", "--notes", help="Case notes / context"),
     depth: int = typer.Option(2, "--depth", "-d", min=0, max=4, help="Pivot hops (default 2 for investigations)"),
@@ -376,7 +380,8 @@ def investigate(
     fields = {"name": [name] if name else [], "username": username, "email": email, "phone": phone,
               "domain": domain, "ip": ip, "crypto": wallet, "file": file, "company": company, "location": location,
               "onion": onion, "vin": vin, "plate": plate, "aircraft": aircraft, "flight": flight, "ship": ship,
-              "parcel": parcel, "licence": licence}
+              "parcel": parcel, "licence": licence, "link": link, "tracker": tracker, "iban": iban,
+              "id-number": id_number}
     if not any(fields.values()):
         console.print(Panel("[bold yellow]◉ Full investigation[/]\nFill in whatever you know - leave blank to skip. "
                             "Separate multiple values with commas.", border_style="yellow"))
@@ -387,6 +392,8 @@ def investigate(
                            ("location", "Places or coordinates (separate with ;)"), ("onion", ".onion addresses"),
                            ("parcel", "Land numbers (Iceland)"), ("licence", "Tourism or aviation licences (Iceland)"),
                            ("plate", "Number plates"), ("aircraft", "Aircraft registrations"), ("flight", "Flight numbers"), ("ship", "Boats and ships"),
+                           ("link", "Links to posts or pages"), ("tracker", "Tracking IDs (ca-pub-, G-, UA-)"),
+                           ("iban", "Bank accounts (IBAN)"), ("id-number", "National ID numbers"),
                            ("clues", "Anything else you know, in your own words (town, school, hobbies, age...)")):
             raw = Prompt.ask(label, default="")
             if key in ("name", "clues"):
@@ -652,7 +659,7 @@ def list_sources(check: bool = typer.Option(False, "--check", help="Ask every so
     if check:
         import asyncio
         from panoptes.health import check as run_check
-        colours = {"working": "green", "empty": "yellow", "failed": "red", "slow": "dark_orange",
+        colours = {"working": "green", "empty": "yellow", "busy": "yellow", "failed": "red", "slow": "dark_orange",
                    "not set up": "grey50", "skipped": "grey50"}
         with console.status("Asking every source about a public test target…"):
             results = asyncio.run(run_check(_split(only), everything))

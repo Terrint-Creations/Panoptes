@@ -267,7 +267,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
         if cat == "url" and title in ("Sensitive file", "Secret in URL"):
             out.append(_insight(target, f"Archived {title.lower()}s", f"{len(fs)} archived URLs look like {title.lower()}s",
                                 "medium"))
-        if cat == "person":
+        if cat == "person" and not any(f.source in ("link-reader", "ad-accounts") for f in fs):
             where = "this file's metadata" if target.kind == "file" else "published documents"
             out.append(_insight(target, "People in metadata",
                                 f"{len({_norm(f.value) for f in fs})} names/usernames leak from {where}", "low"))

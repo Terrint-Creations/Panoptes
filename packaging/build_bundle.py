@@ -77,7 +77,7 @@ def fetch(url: str, tries: int = 4) -> bytes:
     raise RuntimeError("unreachable")
 
 
-OPTIONAL = ("faces", "ocr")     # extras whose packages don't publish wheels for every platform (e.g. Windows on ARM)
+OPTIONAL = ("faces", "ocr", "scan")     # extras whose packages don't publish wheels for every platform (e.g. Windows on ARM)
 
 
 def pip_install(python: list[str], extra: list[str], site_of) -> None:

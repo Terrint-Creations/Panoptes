@@ -338,11 +338,9 @@ class WebsiteSource(Source):
             techs.add(gen.group(1))
         if techs:
             yield Finding(category="web", title="Technologies", value=", ".join(sorted(techs)), confidence=0.7, **base)
-        from panoptes.sources.darkweb import find_trackers
-        for label, ids in find_trackers(html).items():
-            for tid in sorted(ids):
-                yield Finding(category="web", title=f"Tracking ID: {label}", value=tid, confidence=0.95,
-                              data={"note": "the same ID on another site usually means the same owner"}, **base)
+        from panoptes.sources.links import tracker_findings
+        for f in tracker_findings(html, entity, self.name, url):
+            yield f
         icon = re.search(r'<link[^>]+rel=["\'][^"\']*icon[^"\']*["\'][^>]+href=["\']([^"\']+)', html, re.I)
         icon_url = str(r.url.join(icon.group(1))) if icon else f"{r.url.scheme}://{r.url.host}/favicon.ico"
         try:
