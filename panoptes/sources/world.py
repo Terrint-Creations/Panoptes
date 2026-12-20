@@ -24,8 +24,9 @@ COUNTRIES = {"IL": "Israel", "AU": "Australia", "NZ": "New Zealand", "SG": "Sing
 CKAN = {"IL": "https://data.gov.il/api/3/action/datastore_search", "AU": "https://data.gov.au/data/api/3/action/datastore_search",
         "SG": "https://data.gov.sg/api/action/datastore_search", "CA": "https://catalogue.data.gov.bc.ca/api/3/action/datastore_search",
         "IE": "https://data.gov.ie/api/3/action/datastore_search", "AU-QLD": "https://www.data.qld.gov.au/api/3/action/datastore_search",
-        "CA-ON": "https://data.ontario.ca/api/3/action/datastore_search"}
-PAGE = {"IL": "https://data.gov.il/dataset?q=", "AU": "https://data.gov.au/search?q=", "SG": "https://data.gov.sg/datasets/", "IE": "https://data.gov.ie/dataset?q=",
+        "CA-ON": "https://data.ontario.ca/api/3/action/datastore_search",
+        "AU-NSW": "https://data.nsw.gov.au/data/api/3/action/datastore_search"}
+PAGE = {"AU-NSW": "https://data.nsw.gov.au/data/dataset?q=", "IL": "https://data.gov.il/dataset?q=", "AU": "https://data.gov.au/search?q=", "SG": "https://data.gov.sg/datasets/", "IE": "https://data.gov.ie/dataset?q=",
         "CA": "https://catalogue.data.gov.bc.ca/dataset?q=", "AU-QLD": "https://www.data.qld.gov.au/dataset?q=", "CA-ON": "https://data.ontario.ca/dataset?q="}
 
 
@@ -94,6 +95,25 @@ REGISTERS = (
              (("age", "Age"),), old=True),
     Register("AU-QLD", "f79328f8-faa0-4465-8e9d-b9a65f3ab386", "Convict transported to Moreton Bay, Queensland archives", ("Given Names", "LAST Name"), ("Ship", "Notes"),
              ("Native place",), "Date of Conviction", (("age", "Age"),), old=True),
+    Register("AU-QLD", "1a61e5ab-ddb7-4c04-9175-92732b493cb6", "Prisoner, Brisbane Gaol 1850-1901", ("Given names", "Last name"), ("Notes",), (), "Year", old=True),
+    Register("AU-QLD", "00927ffb-3ff7-4732-b209-744750541d38", "Prisoner, St Helena 1863-1936", ("Given name/s", "Last name"), ("Notes",), (), "Start Year",
+             (("until", "End Year"),), old=True),
+    Register("AU-QLD", "a97205f7-d4a1-4984-80ac-5acc52d0ec89", "Prisoner, Toowoomba 1864-1906", ("Given names", "Last name"), ("Notes",), ("Locality",), "Date", old=True),
+    Register("AU-QLD", "53744cbe-72e0-4d0c-b50d-942076367b5a", "Gold miner's right, Queensland 1874-1880", ("Given names", "Last name"), ("Notes",), (), "Date", old=True),
+    Register("AU-QLD", "21643f9d-14ec-42dd-8629-8ecdf766cc4f", "Leased farmland, Queensland 1885-1908", ("Given Names", "LAST Name"), ("Notes",), ("District",), "Start Year",
+             (("until", "End Year"),), old=True),
+    Register("AU-QLD", "c4f3efcb-5912-4436-a84a-d5734925a533", "Arrived in Queensland, 1909-1932", ("Given Names", "LAST Name"), ("Ship", "Notes"), (), "Date", old=True),
+    Register("AU-QLD", "4ec2d8c1-da1d-496e-b244-ff34973f4834", "Arrived in Queensland, 1922-1940", ("Given names", "Last name"), ("Ship", "Notes"), (), "Date arrived",
+             (("age", "Age"),), old=True),
+    Register("AU-NSW", "3d905957-13aa-4fd8-abda-91860169fb5b", "Liquor licence, New South Wales", ("Licensee",), ("Licence name", "Licence type", "Status"),
+             ("Address", "Suburb"), "", (("licence", "Licence number"), ("premises_licensed_since", "Start date")), note="as listed in June 2024"),
+    Register("CA-ON", "e010f610-c3d6-4f88-849b-6f8c11e98d9c", "Marriage officiant, Ontario", ("First Name", "Last Name"), ("Affiliation",), ("Municipality",)),
+    Register("IE", "2f287e1d-dd51-40ed-b586-c08aae3f28b3", "Fuel trader licence, Ireland", ("Licensee Name",), ("Trading Name",),
+             ("Address 1", "Address 2", "Address 3", "County"), "", (("licence", "Licence Ref"),)),
+    Register("IE", "2b097a5a-6d48-4dd0-9071-d66d6b69f619", "Marked fuel trader licence, Ireland", ("Licensee Name",), ("Trading Name",),
+             ("Address 1", "Address 2", "Address 3", "County"), "", (("licence", "Licence Ref"),)),
+    Register("IE", "f63ac246-8039-40cc-896a-7423991aa9f7", "Bookmaker licence, Ireland", ("Licensee Name",), ("Trading Name", "Place of Business"), ("County",), "",
+             (("licence", "Licence Ref"),)),
 )
 
 
@@ -102,7 +122,7 @@ def when(value) -> str:
     v = str(value or "").strip()
     if m := re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})", v):
         return f"{m[3]}-{int(m[2]):02}-{int(m[1]):02}"
-    return v[:10] if re.match(r"\d{4}-\d\d-\d\d", v) else v if re.fullmatch(r"(19|20)\d\d", v) else ""
+    return v[:10].replace("/", "-") if re.match(r"\d{4}([-/])\d\d\1\d\d", v) else v if re.fullmatch(r"(1[6-9]|20)\d\d", v) else ""
 
 
 def shown_name(reg: Register, row: dict) -> str:
@@ -147,7 +167,7 @@ class WorldRegistersSource(_Named):
     kinds = ("name",)
     description = ("National registers by name: accountants, notaries, vets and estate agents in Israel; financial advisers, auditors and banned persons in Australia; "
                    "charity officers in New Zealand; estate agents in Singapore; company directors in Taiwan; election candidates with their declared cases in India; "
-                   "parliament in Japan and Brazil; public pay in British Columbia and Ontario; building licences and archive indexes in Queensland; liquor licences in Ireland; lobbyists in Washington")
+                   "parliament in Japan and Brazil; public pay in British Columbia and Ontario, and Ontario's marriage officiants; building licences and archive indexes (prisons, ships, gold fields, farms) in Queensland; liquor licences in New South Wales; liquor, fuel and betting licences in Ireland; lobbyists in Washington")
 
     async def search(self, entity: Entity, ctx: Context):
         if len(_fold(entity.value).split()) < 2 and not re.search(r"[\u3040-\u9fff\uac00-\ud7af]{2}", entity.value):
@@ -184,9 +204,12 @@ class WorldRegistersSource(_Named):
             extra = {k: when(row.get(c)) if k == "until" else row.get(c) for k, c in reg.extra}
             country = COUNTRIES[reg.cc[:2]]
             conf = 0.25 if reg.old else 0.45 if len(people) <= 4 else 0.35
+            note = f"name match; {reg.note}" if reg.note else "name match"
+            if reg.old:
+                extra["archive"] = True          # knowledge.py marks it once a birth year rules the record out
             out.append(self._f(e, "record", reg.title, _line(who, *(row.get(c) for c in reg.what), town, date)[:400], url, conf,
                                person=who, location=f"{town}, {country}" if town else None, country=country, date=date,
-                               note=f"name match; {reg.note}" if reg.note else "name match", **extra))
+                               note=note, **extra))
             if re.search(r"\d+\S* +[^\W\d]{3}", town):
                 out.append(self._f(e, "address", f"Address ({reg.title[0].lower()}{reg.title[1:]})", f"{town}, {country}", url, round(conf - 0.04, 3), person=who,
                                    location=f"{town}, {country}", country=country))

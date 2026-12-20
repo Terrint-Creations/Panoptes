@@ -584,8 +584,23 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
     changed += _image_corroboration(report)
     changed += _shows_subject_contact(report, kb)
     changed += _namesake_listings(report, kb)
+    changed += _before_birth(report)
     _same_record(report)
     return changed
+
+
+def _before_birth(report: Report) -> list[Finding]:
+    """An archive's record from before the subject was born is about somebody else of the name. Often the birth year is found later than the record."""
+    old = [f for f in report.findings.values() if f.data.get("archive") and not f.data.get("before_birth") and re.match(r"\d{4}", str(f.data.get("date") or ""))]
+    if not old:
+        return []
+    from panoptes.sources.education import born_year
+    born = born_year(type("Seen", (), {"report": report}))
+    out = [f for f in old if born and int(str(f.data["date"])[:4]) < born]
+    for f in out:
+        f.confidence = min(f.confidence, 0.1)
+        f.data.update(before_birth=True, note=f"from {str(f.data['date'])[:4]}, before the subject was born ({born}): somebody else of the name")
+    return out
 
 
 def _same_record(report: Report) -> None:

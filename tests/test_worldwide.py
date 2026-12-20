@@ -502,3 +502,17 @@ def test_an_article_is_not_the_account_of_whom_it_is_about():
 def test_example_addresses_are_nobodys():
     from panoptes.sources.base import extract_emails
     assert extract_emails("example@website.com your.name@company.com jane@testman.org info@site.is") == {"jane@testman.org", "info@site.is"}
+
+
+def test_an_archive_record_from_before_the_birth_is_marked_once_the_year_is_known():
+    from panoptes.knowledge import Knowledge, crosscheck
+    from panoptes.models import Finding, Report
+    ctx = Ctx({"1a61e5ab": {"result": {"records": [{"Given names": "Jane", "Last name": "TESTMAN", "Year": 1867}]}}})
+    record = {f.title: f for f in run("world-registers", "name", "Jane Testman", ctx)}["Prisoner, Brisbane Gaol 1850-1901"]
+    r, kb = Report(targets=[Entity("name", "Jane Testman")]), Knowledge(0.85)
+    r.add(record)
+    crosscheck(r, kb)
+    assert record.confidence == 0.25 and record.data["date"] == "1867"
+    r.add(Finding("profile", "Born", "1970-02-03", "wikidata", Entity("name", "Jane Testman"), 0.9))
+    crosscheck(r, kb)
+    assert record.confidence == 0.1 and "before the subject was born (1970)" in record.data["note"]

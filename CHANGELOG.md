@@ -20,7 +20,9 @@ History menu. Searches now reach registers and sites on every continent.
 - **Registers worldwide.** Israel (accountants, notaries, vets, estate agents, companies), Australia (financial advisers, auditors, banned
   persons, companies), New Zealand (charity officers), Singapore (estate agents), Taiwan (company directors), Hong Kong (companies), India (election candidates and
   their declared cases), Japan and Brazil (parliament), Colombia (state suppliers with phone and email, contracts, sanctions), Ireland, Canada (public pay in Ontario and
-  British Columbia among others) and Queensland (building licences, also suspended ones, and the state archive's indexes).
+  British Columbia among others) and Queensland (building licences, also suspended ones, and the state archive's indexes of
+  prisoners, ship passengers, gold miners and farmers), liquor licences in New South Wales, marriage officiants in Ontario, and fuel
+  and betting licences in Ireland. Archive records from before somebody was born are marked as being about another person.
 - **Schools, degrees and research.** A section of its own for education: degrees and jobs from ORCID, theses from universities worldwide,
   Polish academics with each degree and year, the medical school and graduation year of US doctors, American research grants, degree and
   subject from Wikidata, and the full text of 70,000 school yearbooks. A yearbook ranks higher when the person was of school age that year.
