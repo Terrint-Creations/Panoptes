@@ -20,6 +20,7 @@ from panoptes.sources.infra import (ASNSource, MailSecuritySource, ThreatFeedsSo
 from panoptes.sources.objects import HashLookupSource, MacVendorSource, VINSource
 from panoptes.sources.works import EmailFootprintSource, OrganisationRecordsSource, PublishedWorksSource
 from panoptes.sources.forums import EmailTracesSource, ForumProfilesSource
+from panoptes.sources.library import LibrarySource
 from panoptes.sources.justice import CourtRecordsSource, LicencesSource, WatchListsSource
 from panoptes.sources.localpress import BritainSource, GermanySource, IcelandLocalSource
 from panoptes.sources.nordic import EuropeSource, IcelandSource, NordicSource
@@ -117,7 +118,7 @@ SOURCES: list[Source] = [
     VehicleRegisterSource(), AircraftSource(), FlightSource(), OwnedVehiclesSource(),
     ShipRegisterSource(), UKFleetSource(), OwnedBoatsSource(), HomesSource(), PropertyOwnersSource(), AtAddressSource(),
     CivicRecordsSource(), WorldRegistersSource(), WorldCompaniesSource(), EducationSource(), CertificatesSource(),
-    LicencesSource(), CourtRecordsSource(), WatchListsSource(),
+    LicencesSource(), CourtRecordsSource(), WatchListsSource(), LibrarySource(),
     IcelandLandSource(), ReykjavikSource(), ReykjavikRaceSource(), TourismSource(), TransportSource(), AddressRegistersSource(),
     RaceResultsSource(), IntellectualPropertySource(),
     # links, tracking IDs, ID and account numbers

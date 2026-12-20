@@ -96,8 +96,8 @@ def test_certificates_with_issuer_and_expiry(monkeypatch):
 
 
 @pytest.mark.parametrize("title, body, stage", [
-    ("Jane Testman Sentenced to Two Years", "", "sentence"), ("Testburg Woman Charged with Fraud", "", "charge, not a conviction"),
-    ("Testburg Woman Arrested", "", "arrest, not a conviction"), ("Jane Testman Pleads Guilty", "", "guilty plea"), ("A new office opens", "", "announcement")])
+    ("Jane Testman Sentenced to Two Years", "", "about a sentence"), ("Testburg Woman Charged with Fraud", "", "about charges, not a conviction"),
+    ("Testburg Woman Arrested", "", "about an arrest, not a conviction"), ("Jane Testman Pleads Guilty", "", "about a guilty plea"), ("A new office opens", "", "names them")])
 def test_how_far_a_case_had_come(title, body, stage):
     assert justice.stage_of(title, body) == stage
 
@@ -149,3 +149,25 @@ def test_icelandic_health_staff_by_name_with_birth_date():
     found = asyncio.run(IcelandLocalSource()._on_health_staff(Entity("name", "Prófa Ýr Prufudóttir"), Ctx()))
     assert [f.data["occupation"] for f in found if f.category == "record"] == ["Hjúkrunarfræðingur", "Ljósmóðir"]
     assert [f.value for f in found if f.title.startswith("Born")] == ["1970-01-02"]
+
+
+def test_a_newspaper_from_before_the_birth_is_about_somebody_else():
+    from panoptes.sources.library import LibrarySource
+    weigh = LibrarySource._weigh
+    assert weigh(1931, 1970, 5, 0.4) == (0.12, {"note": "from 1931, before the subject was born (1970): somebody else of the name"})
+    assert weigh(1995, 1970, 5, 0.4) == (0.5, {"age_then": 25})
+    assert weigh(1931, None, 5, 0.4)[0] == 0.22 and weigh(2015, None, 5, 0.4)[0] == 0.4 and weigh(2015, None, 5000, 0.4)[0] == 0.28
+
+
+def test_one_programme_kept_twice_is_shown_once(monkeypatch):
+    from panoptes.sources import library
+    hit = lambda title, text: {"fields": {"title": title, "date": "2020-01-02T00:00:00Z", "year": 2020, "__href__": "/details/x"}, "highlight": {"text": [text]}}
+    rows = [hit("Test Hour : TESTTV : January 2, 2020 1pm", "then {{{jane testman}}} said"), hit("Test Hour : TESTTV : January 2, 2020 5pm", "then {{{jane testman}}} said")]
+    monkeypatch.setattr(library, "patient_get", lambda ctx, url, **kw: _later(Reply(
+        {"response": {"body": {"hits": {"total": 2, "hits": rows if kw["params"].get("service_backend") == "tvs" else []}}}})))
+    found = ask(monkeypatch, library.LibrarySource(), JANE, {})
+    assert [f.title for f in found] == ["Named on television (subtitles)"] and found[0].data["snippet"] == "then jane testman said"
+
+
+async def _later(x):
+    return x

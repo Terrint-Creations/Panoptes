@@ -174,13 +174,13 @@ class CourtRecordsSource(HomesSource):
             at = body.lower().find(m[0].lower())
             out.append(Finding(category="record", title=f"US Justice Department announcement ({stage_of(title, body)})", value=f"{title} · {when}".strip(" ·"), url=x.get("url"), source=self.name,
                                target=e, confidence=0.42, data={"person": m[0], "date": when, "snippet": body[max(0, at - 80):at + 240] if at >= 0 else "",
-                                                                "note": "the name stands in this announcement: the accused, a lawyer, an official or a victim"}))
+                                                                "note": "the name stands in this announcement, which can be about several people: the accused, a co-defendant, a lawyer, an official or a victim"}))
         return out[:10]
 
 
-STAGES = ((r"\b(sentenced|gets? \d+|years in prison)\b", "sentence"), (r"\b(convicted|found guilty|guilty verdict|conviction)\b", "conviction"),
-          (r"\b(pleads?|pleaded|pled) guilty|guilty plea\b", "guilty plea"), (r"\b(acquitted|not guilty|charges dismissed)\b", "acquittal"),
-          (r"\b(charged|charges|indict\w*|arraigned|complaint)\b", "charge, not a conviction"), (r"\barrest\w*\b", "arrest, not a conviction"))
+STAGES = ((r"\b(sentenced|gets? \d+|years in prison)\b", "about a sentence"), (r"\b(convicted|found guilty|guilty verdict|conviction)\b", "about a conviction"),
+          (r"\b(pleads?|pleaded|pled) guilty|guilty plea\b", "about a guilty plea"), (r"\b(acquitted|not guilty|charges dismissed)\b", "about an acquittal"),
+          (r"\b(charged|charges|indict\w*|arraigned|complaint)\b", "about charges, not a conviction"), (r"\barrest\w*\b", "about an arrest, not a conviction"))
 
 
 def stage_of(title: str, body: str = "") -> str:
@@ -189,7 +189,7 @@ def stage_of(title: str, body: str = "") -> str:
         for rx, word in STAGES:
             if re.search(rx, text, re.I):
                 return word
-    return "announcement"
+    return "names them"
 
 
 # ----------------------------------------------------------------------------- lists that are read whole

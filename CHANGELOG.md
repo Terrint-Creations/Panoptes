@@ -31,6 +31,9 @@ History menu. Searches now reach registers and sites on every continent.
   custody, disciplined doctors and licence holders, Justice Department announcements, the sanctions lists of the US Treasury and the UN,
   people barred from American health programmes, and disqualified British directors. Each says whether it is an arrest, a charge, a
   conviction or a board's decision, and gives the date of birth where the register has one.
+- **Said on air and in print.** Television news subtitles since 2009, radio transcripts, the full text of the Internet Archive's books,
+  magazines and directories, Dutch newspapers from 1618 to 1995, German newspapers, and family trees on WikiTree with parents, spouse
+  and children. What was printed before somebody was born is marked as being about another person.
 - **Iceland's health staff.** The official register of doctors, nurses, midwives, psychologists and some thirty other professions, with
   date of birth and the day the licence was granted.
 - **25 more profile sites,** read in detail: Qiita, note, Zenn, Hatena, Ameba, Velog, Naver Blog, Tistory, V2EX, Bangumi, Plurk, CodeChef,
