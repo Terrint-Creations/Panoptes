@@ -85,6 +85,10 @@ def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
                                  f'OR site:procyclingstats.com OR site:parkrun.com OR site:strava.com)'),
                 ("Competitions", f'{q} (site:chess-results.com OR site:ratings.fide.com OR site:worldcubeassociation.org '
                                  f'OR site:kaggle.com OR site:devpost.com OR site:open.kattis.com OR site:codeforces.com OR olympiad OR hackathon)'),
+                ("Hackathons", f'{q} (hackathon OR site:devpost.com OR site:ethglobal.com OR site:devfolio.co OR site:unstop.com OR '
+                               f'site:lablab.ai OR site:taikai.network OR site:hackster.io OR site:hackerearth.com)'),
+                ("Large competitions", f'{q} (championship OR "world cup" OR "robocup" OR "first robotics" OR "science fair" OR ISEF OR ICPC OR '
+                                       f'"model united nations" OR debating OR eurovision OR medal OR finalist)'),
                 ("School & research", f'{q} (site:researchgate.net OR site:academia.edu OR site:orcid.org OR '
                                       f'site:scholar.google.com OR thesis OR dissertation)'),
                 ("School & study", f'{q} (yearbook OR alumni OR graduated OR graduation OR scholarship OR "dean\'s list" OR valedictorian)'),
@@ -93,6 +97,8 @@ def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
                             f'site:boardgamegeek.com OR site:flickr.com OR site:deviantart.com)'),
                 ("Work", f'{q} (site:linkedin.com/in OR site:xing.com OR site:theorg.com OR site:crunchbase.com OR '
                          f'staff OR employee OR team)'),
+                ("Work before now", f'{q} (former OR formerly OR appointed OR joined OR "previously worked" OR resigned OR retired OR founder OR "managing director")'),
+                ("Organisations", f'{q} ("board member" OR trustee OR treasurer OR chairman OR volunteer OR association OR foundation OR union OR "member of")'),
                 ("Boats & vehicles", f'{q} (boat OR yacht OR skipper OR "race car" OR rally OR pilot OR aircraft OR truck)'),
                 ("People around them", f'{q} (obituary OR wedding OR "son of" OR "daughter of" OR married OR '
                                        f'members OR committee OR board)')]
@@ -374,7 +380,7 @@ class WebSearchSource(Source):
         """An engine that was asked for a name and gives a page often shows other lines of it. A list of contestants, a class or a board
         names somebody far down: the page is opened, and it counts when the name is there."""
         import asyncio
-        from panoptes.sources.sitereader import page_text
+        from panoptes.sources.pagefacts import page_words
         from panoptes.sources.social_direct import social_platform
         words = [w for w in (_ascii(x).lower() for x in entity.value.split()) if len(w) > 2]
 
@@ -391,20 +397,10 @@ class WebSearchSource(Source):
             if social_platform(url):
                 return item, None, "", ""                  # closed to visitors: only what the engine says of it
             async with gate:
-                try:
-                    r = await ctx.get(url, timeout=min(ctx.options.timeout, 12))
-                except (httpx.HTTPError, ValueError):
-                    return item, None, "", ""
+                title, text = await page_words(ctx, url)
                 ctx.touch()
-            kind = r.headers.get("content-type", "html")
-            if r.status_code != 200 or "html" not in kind and "pdf" not in kind:
+            if not text:
                 return item, None, "", ""
-            if "pdf" in kind:
-                page, text = "", await asyncio.to_thread(_pdf_text, r.content)
-            else:
-                page = r.text[:1_500_000]
-                text = page_text(page)
-            title = htmlmod.unescape(re.sub(r"\s+", " ", (re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I) or ["", ""])[1])).strip()
             return item, _names_them(text, entity.value, country), title, _around(text, entity.value, country)
         for fut in asyncio.as_completed([look(x) for x in ranked]):
             (label, query, res), how, title, around = await fut
@@ -459,8 +455,17 @@ def school_beside(text: str, name: str, country: str | None = None) -> str | Non
             continue
         said = re.split(r"\s+(?:og|and|und|et|y|och|who|sem)\s+(?=[A-ZÞÆÖÁÉÍÓÚÝ])|\s[-–]\s", after[1])[0].strip()
         if said[:1].isupper() and len(said.split()) <= 8 and re.search(rf"(?<!\w){SCHOOL_WORD}(?!\w)", said, re.I):
-            return re.sub(r"skólanum\b", "skólinn", re.sub(r"skóla\b", "skóli", said))
+            return school_name(said)
     return None
+
+
+def school_name(said: str) -> str:
+    """'Menntaskólanum í Reykjavík' is 'Menntaskólinn í Reykjavík'."""
+    return re.sub(r"skólanum\b", "skólinn", re.sub(r"skóla\b", "skóli", said.strip()))
+
+
+def page_title(page: str) -> str:
+    return htmlmod.unescape(re.sub(r"\s+", " ", (re.search(r"<title[^>]*>(.*?)</title>", page, re.S | re.I) or ["", ""])[1])).strip()
 
 
 def _names_them(text: str, name: str, country: str | None) -> str | None:

@@ -669,6 +669,33 @@ def _trust(trust: dict, target: Entity, made: frozenset, words: frozenset = froz
     return t
 
 
+def home_countries(report: Report) -> set[str]:
+    """Countries the records found under the full name put the subject in: competitions for a country, registers, schools. Two sources, or one
+    that is fairly sure."""
+    from panoptes.knowledge import COUNTRIES
+    mine = {e.key() for e, d, _ in list(report.entities.values()) if d == 0 and e.kind == "name" and len(e.value.split()) > 1}
+    seen: dict[str, dict[str, float]] = {}
+    for f in list(report.findings.values()):
+        if f.target.key() not in mine or f.category not in ("record", "profile") or f.data.get("namesake") or f.data.get("too_early") or f.confidence < 0.5:
+            continue
+        said = str(f.data.get("for_country") or f.data.get("country") or "").strip()
+        cc = said.upper() if re.fullmatch(r"[A-Za-z]{2}", said) else COUNTRIES.get(said.lower())
+        if cc:
+            seen.setdefault(cc, {})
+            seen[cc][f.source] = max(seen[cc].get(f.source, 0), f.confidence)
+    return {cc for cc, by in seen.items() if len(by) > 1 or max(by.values()) >= 0.7}
+
+
+def owners(report: Report) -> dict[str, float]:
+    """{finding: how likely the page it is from is the subject's own}. A finding's confidence only says that the page shows it."""
+    who = resolve(report)
+    return {f.key(): o for f in list(report.findings.values()) if f.category in ("account", "alt-account", "profile", "location", "image", "email", "phone")
+            and (o := who.of(f)) is not None}
+
+
+ABROAD = -1.0             # an account reached through a lead that names another country: people move, but more often it is someone else's
+
+
 def resolve(report: Report) -> Resolution:
     pages = _pages(report)
     res = Resolution()
@@ -748,6 +775,7 @@ def resolve(report: Report) -> Resolution:
     made -= {re.sub(r"[^a-z0-9]", "", fold(s.split(":", 1)[1])) for s in sure}
     trust = {**trust, **{s: max(0.9, trust.get(s, 0)) for s in sure}}
     logits, priors = [], []
+    home = set() if given.get("place") else home_countries(report)
     for g in res.people:
         lo, why = compare(g.facts, given, handles, made)
         swapped = given_name_clash(g.facts.get("name", ()), given.get("name", ()))
@@ -776,6 +804,10 @@ def resolve(report: Report) -> Resolution:
             t = max(_trust(trust, p.target, made, words) for p in g.pages)      # reached through a lead: as sure as the lead
             lo += math.log(min(0.95, max(0.05, t)) / (1 - min(0.95, max(0.05, t)))) - 0.8
         priors.append(lo - start)
+        there = {c for v in g.written.get("place", {}).values() if (c := _country(v))}
+        if home and there and not there & home and not own_handle and not any(g.facts.get(k) for k in ("record", "email", "phone")):
+            lo += ABROAD
+            why.append(f"the page gives another country ({', '.join(sorted(there))}) than the records found under the name ({', '.join(sorted(home))})")
         votes = [decided[p.key] for p in g.pages if p.key in decided]
         if votes:
             g.answered = votes[0]

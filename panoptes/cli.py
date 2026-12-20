@@ -32,7 +32,7 @@ app = typer.Typer(add_completion=False, no_args_is_help=True, rich_markup_mode="
 config_app = typer.Typer(help="View or change API keys and settings.", no_args_is_help=True)
 app.add_typer(config_app, name="config")
 console = Console(highlight=False)
-TIME_HELP = (f"Minutes the search may take ({MIN_MINUTES}-{MAX_MINUTES}; the app's presets are 2, 5, 10, 20 and 35). The "
+TIME_HELP = (f"Minutes the search may take ({MIN_MINUTES}-{MAX_MINUTES}; the app's presets are 2, 5, 10, 15, 20 and 35). The "
              "sources that find the most per second run first and short searches leave out slow ones that seldom find "
              "anything; it ends with a finished summary. 0 or more than 35: as long as it needs")
 
@@ -159,7 +159,7 @@ def print_overview(report: Report) -> None:
 def print_summary(report: Report, show_all: bool) -> None:
     print_profile(report, limit=1000 if show_all else 8,
                   sections=None if show_all else {"identity", "contact", "places", "social", "gaming", "dev", "accounts",
-                                                  "associates", "work", "education", "legal",
+                                                  "family", "associates", "work", "education", "legal", "travel",
                                                   "exposure", "activity", "timeline"})
     print_overview(report)
     print_breaches(report, 1000 if show_all else 60)

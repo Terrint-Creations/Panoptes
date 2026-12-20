@@ -299,7 +299,12 @@ _NO_PLACE = re.compile(r"""(the\s+)?(everywhere|nowhere|anywhere|somewhere|here|
 
 
 # 'The 27th Prime Minister of Australia': what somebody is, not where
-_AN_OFFICE = re.compile(r"\b(prime minister|president|senator|minister|governor|chancellor|founder|author|singer|actor|actress|official (page|account)|spokes\w+) (of|for|and|at)\b", re.I)
+_AN_OFFICE = re.compile(r"\b(prime minister|president|senator|minister|mayor|governor|ambassador|chancellor|founder|author|singer|actor|actress|official (page|account)|spokes\w+) (of|for|and|at)\b", re.I)
+
+
+def names_office(text: str) -> bool:
+    """'Mayor of Testville' written where a place is asked for."""
+    return bool(_AN_OFFICE.search(text or ""))
 
 
 def no_place(text: str) -> bool:

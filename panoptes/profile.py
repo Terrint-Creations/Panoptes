@@ -16,7 +16,7 @@ import time
 from dataclasses import dataclass, field
 
 from panoptes.evidence import independent
-from panoptes.models import Finding, Report, combine_confidence
+from panoptes.models import Entity, Finding, Report, combine_confidence
 
 SECTIONS: list[tuple[str, str]] = [
     ("identity", "Identity"),
@@ -28,12 +28,14 @@ SECTIONS: list[tuple[str, str]] = [
     ("dev", "Developer & tech accounts"),
     ("accounts", "Other online accounts"),
     ("details", "Profile details"),
+    ("family", "Family & marital status"),
     ("associates", "People & associates"),
     ("education", "Education, licences & certificates"),
     ("work", "Work, companies & records"),
     ("legal", "Court & police records"),
     ("media", "Photos & faces"),
     ("exposure", "Breaches & exposure"),
+    ("travel", "Travel history"),
     ("activity", "Activity & habits"),
     ("timeline", "Timeline"),
     ("web", "Web mentions & news"),
@@ -55,7 +57,7 @@ CATEGORY_SECTION = {
     "image": "media", "face": "media", "face-match": "media", "image-link": "media", "image-match": "media",
     "ai": "media", "text": "media", "sun": "media", "weather": "media",
     "breach": "exposure", "exposure": "exposure", "threat": "exposure", "darkweb": "exposure", "onion": "exposure",
-    "activity": "activity", "code": "web",
+    "activity": "activity", "travel": "travel", "family": "family", "code": "web",
     "web": "web", "news": "web", "history": "details",
     "wallet": "finance", "vehicle": "vehicles",
     "dns": "infra", "subdomain": "infra", "related-domain": "infra", "tls": "infra", "network": "infra",
@@ -111,7 +113,7 @@ def account_kind(f: Finding) -> str:
 NAME_TITLE = re.compile(r"(\bname\b|display name|full name|^person)", re.I)
 IDENTITY_TITLE = re.compile(r"\b(born|birth|age|gender|pronouns?|nationality|citizenship|languages?|description)\b", re.I)
 WORK_TITLE = re.compile(r"\b(occupation|job|employer|employ|works? at|company|organi[sz]ation|position|affiliation|officer|appointment|professorship|"
-                        r"plays for|military)\b", re.I)
+                        r"plays for|military|office|member of|worked at)\b", re.I)
 EDUCATION_TITLE = re.compile(r"\b(education|educated|schools?|university|college|studied|stud(y|ies) at|degree|doctoral|thes[ie]s|yearbook|academic|qualifications?|"
                              r"certificates?|certified|licen[cs]es?|licensed|apprentice\w*|exam)\b", re.I)
 # who was arrested, charged, tried or barred - and the lists of people wanted for it
@@ -313,6 +315,8 @@ def route(f: Finding, doubtful: set[str]) -> str:
             return "legal"
         if cat != "threat" and EDUCATION_TITLE.search(title) and not re.search(r"\b(papers?|dataset)\b", title, re.I):
             return "education"
+    if cat in ("location", "profile") and holds_office(f):
+        return "work"
     if cat in ("profile", "person", "key") or cat not in CATEGORY_SECTION:
         if cat in ("profile", "key") and NAME_TITLE.search(title):
             return "identity"
@@ -325,6 +329,30 @@ def route(f: Finding, doubtful: set[str]) -> str:
         if EMAIL_RE.match(f.value.strip()):
             return "contact"
     return CATEGORY_SECTION.get(cat, "details")
+
+
+OFFICE_ADDRESS = re.compile(r"\b(practice|office|business|work(place)?) address", re.I)
+EMPLOYER = re.compile(r"\b(employer|works? at|worked at)\b", re.I)
+
+
+def holds_office(f: Finding) -> bool:
+    """'The 27th Prime Minister of Testland' where a profile asks for a place: an office, not a home."""
+    from panoptes.knowledge import names_office
+    return bool((f.category == "location" or PLACE_TITLE.search(f.title)) and names_office(f.value))
+
+
+def at_work(f: Finding) -> bool:
+    """An address somebody works at: shown as their office, never as their home."""
+    return bool(OFFICE_ADDRESS.search(f.title) or OFFICE_ADDRESS.search(str(f.data.get("note") or "")))
+
+
+def ended(f: Finding) -> bool:
+    """A job or membership the source gives an end for."""
+    if f.data.get("past"):
+        return True
+    m = re.search(r"(?:19|20)\d\d\s*[-\u2013]\s*((?:19|20)\d\d)", str(f.data.get("years") or ""))
+    last = str(f.data.get("to") or (m[1] if m else ""))[:4]
+    return last.isdigit() and int(last) <= int(time.strftime("%Y")) and not (m and int(last) == int(time.strftime("%Y")))
 
 
 US_STATES = set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
@@ -360,16 +388,27 @@ def _item_key(section: str, f: Finding) -> tuple[str, str, str]:
         if re.search(r"time ?zone", f.title, re.I):
             label = "Time zone"
         from panoptes.knowledge import no_place
+        if label == "Address" and at_work(f):
+            label = "Office address"
         if label == "Place" and no_place(v):
             label = "Location as they put it"
         if re.fullmatch(r"[A-Z]{2}", v) and v not in US_STATES and label == "Place":
             v = country_name(v) or v          # "JP" and "Japan" are one place
         return f"place:{label}:{_fold(v)}", label, v
+    if section == "work" and holds_office(f):
+        return f"work:office|{_fold(v)}", "Office (as their profile puts it)", v
+    if section == "work" and f.category == "profile" and EMPLOYER.search(re.sub(r"\(.*?\)", " ", f.title)):
+        # one employer, whoever names it; a job that ended is told apart from the one they have
+        label = "Past employer" if ended(f) else "Employer"
+        return f"work:{label}|{_fold(str(f.data.get('organisation') or v))}", label, v
     if section == "media" and f.category in ("image", "face"):
         return "img:" + _url_key((f.url or v).split("?")[0]), f.title, v
     if section in ("exposure",) and f.category == "breach":
         from panoptes.breachintel import display
         return f"breach:{_fold(f.title)}:{_fold(v)}", f.title, display(f)
+    if f.title.startswith("Listed at the same address"):          # that they are related is a guess from the name: the address is the fact
+        label = f.title.split("), ")[0] + (")" if "), " in f.title else "")
+        return f"{section}:{_fold(label)}|{_fold(v)}", label, v
     return f"{section}:{_fold(f.title)}|{_fold(v)}", f.title, v
 
 
@@ -429,6 +468,26 @@ def data_facts(f: Finding) -> list[Finding]:
                                confidence=round(f.confidence * 0.95, 3), url=f.url, sources=set(f.sources),
                                data={"from_finding": f.title, "from_category": f.category}))
             break
+    return out
+
+
+def journeys(findings: list[Finding]) -> list[Finding]:
+    """Where the subject has been, read out of what was found: the town a contest they took part in was held in, and dated photos with
+    coordinates. Never a sign of where they live."""
+    out = []
+    for f in findings:
+        place = f.data.get("host")
+        if isinstance(place, str) and place and f.category == "record":
+            year = str(f.data.get("date") or "")[:4]
+            what = f.data.get("contest") or f.data.get("event") or f.title
+            out.append(Finding("travel", "Took part in a contest held there", " \u00b7 ".join(x for x in (place, year, what) if x), f.source, f.target,
+                               round(f.confidence * 0.95, 3), f.url, sources=set(f.sources), data={"date": year, "from_finding": f.title}))
+    taken = {str(f.target): d for f in findings if f.target.kind == "file" and re.search(r"taken|original date|datetime", f.title, re.I) and (d := parse_date(f.value))}
+    for f in findings:
+        if f.category == "location" and f.title.endswith("GPS coordinates") and str(f.target) in taken:
+            when = taken[str(f.target)]
+            out.append(Finding("travel", "Photo taken there", f"{f.value} \u00b7 {when}", f.source, f.target, f.confidence, f.url, sources=set(f.sources),
+                               data={"date": when, "from_finding": f.title}))
     return out
 
 
@@ -519,11 +578,14 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
     from panoptes.correlate import correlate
     from panoptes.knowledge import doubtful_entities, employers
     findings = [f for f in list(report.findings.values()) if f.category not in ("summary", "insight")]
-    findings += [x for f in findings for x in data_facts(f)]
-    doubtful = doubtful_entities(report) | unconfirmed_guesses(report)
-    organisations = employers(report)
+    from panoptes.family import is_claim, settle
     from panoptes.identity import resolve
     who = resolve(report)
+    kin = settle(report, who)                     # family: only what is all but certain; the rest stays in the findings
+    findings = [f for f in findings if not is_claim(f)]
+    findings += [x for f in findings for x in data_facts(f)] + journeys(findings)
+    doubtful = doubtful_entities(report) | unconfirmed_guesses(report)
+    organisations = employers(report)
     try:
         synthesized = correlate(report, mutate=False)
     except Exception:            # a live preview must never break on a half-built report
@@ -627,6 +689,14 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
             sec, key, label = "work", f"org:{f.target}:{key}", f"{f.target.value}: {f.title}"     # the employer's, not the person's
         add(sec, key, label, value, f)
 
+    for f in kin.shown:
+        item = add("family", f"family:{_fold(f.title)}|{_fold(f.value)}", f.title, f.value, f)
+        item.note = str(f.data.get("note") or "")
+    if kin.left_out:
+        note = Finding("insight", "Family statements left out", f"{kin.left_out} statement(s) about family or marriage aren't certain enough for the "
+                       "profile. They are in the list of findings.", "family", report.targets[0] if report.targets else Entity("name", ""), 0.9)
+        add("insights", "ins:family", note.title, note.value, note).severity = "info"
+
     _apply_ownership(buckets, who)
     timeline = _timeline(findings, doubtful)
     _account_cards(buckets, findings)
@@ -646,6 +716,8 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         elif key == "insights":
             sev = {"high": 0, "medium": 1, "low": 2, "info": 3}
             items.sort(key=lambda i: (sev.get(i.severity or "info", 9), -i.confidence, i.label))
+        elif key == "travel":
+            items.sort(key=lambda i: (max((str(f.data.get("date") or "") for f in i.findings), default=""), i.confidence), reverse=True)
         elif key == "vehicles":                                   # what it is, then where it was, newest first
             when = lambda i: max((str(f.data.get("date") or "") for f in i.findings), default="")
             items.sort(key=lambda i: (-i.score, i.label.lower(), i.value.lower()))
@@ -716,7 +788,7 @@ def _thing(report: Report) -> str | None:
 def _apply_ownership(buckets: dict[str, dict[str, ProfileItem]], who) -> None:
     """What a page shows is only as sure as the page being the subject's: existence and ownership multiply."""
     for sec, items in buckets.items():
-        if sec in ("insights", "unverified", "leads"):
+        if sec in ("insights", "unverified", "leads", "family"):
             continue
         for it in items.values():
             real = [f for f in it.findings if f.kind != "conclusion"]

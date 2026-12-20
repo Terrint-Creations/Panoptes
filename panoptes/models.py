@@ -82,6 +82,8 @@ class Finding:
         if self.category == "account" and "/" not in value and "." in value:
             # bare-domain account hits (email registration checks) merge across sources
             value = _base_domain(value)
+        if self.category == "family":
+            value = f"{value} {self.url}"          # each page's statement is weighed by itself (family.py)
         return (self.target.key(), self.category, self.title.strip().lower(), value)
 
     # ---- evidence
@@ -213,6 +215,9 @@ class Report:
                 items.sort(key=lambda f: (-f.confidence, f.title.lower()))
         return out
 
+    def sorted_findings(self) -> list[Finding]:
+        return sorted(self.findings.values(), key=lambda f: (str(f.target), f.category, -f.confidence))
+
     def to_dict(self) -> dict:
         return {
             "tool": "panoptes",
@@ -224,8 +229,7 @@ class Report:
                 {"entity": str(e), "depth": d, "found_via": via}
                 for e, d, via in self.entities.values()
             ],
-            "findings": [f.to_dict() for f in sorted(
-                self.findings.values(), key=lambda f: (str(f.target), f.category, -f.confidence))],
+            "findings": [f.to_dict() for f in self.sorted_findings()],
             "errors": self.errors,
         }
 

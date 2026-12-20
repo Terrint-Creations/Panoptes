@@ -8,7 +8,7 @@ import time
 
 MIN_MINUTES, MAX_MINUTES = 2, 35          # above the maximum: no limit
 # what the app offers: (label, minutes); 0 = no limit
-PRESETS = [("Quick · 2 min", 2), ("Short · 5 min", 5), ("Standard · 10 min", 10), ("Long · 20 min", 20),
+PRESETS = [("Quick · 2 min", 2), ("Short · 5 min", 5), ("Standard · 10 min", 10), ("Extended · 15 min", 15), ("Long · 20 min", 20),
            ("Thorough · 35 min", 35), ("Unlimited", 0)]
 
 

@@ -19,7 +19,13 @@ IMO, IOI, IPHO = "https://www.imo-official.org", "https://stats.ioinformatics.or
 KATTIS = "https://open.kattis.com"
 AWARDS = {"hm": "honourable mention"}
 # a contestant must be younger than this on a day in early summer (each olympiad's regulations)
-UNDER = {"IMO": 20, "IOI": 21, "IPhO": 20}
+UNDER = {"IMO": 20, "IOI": 21, "IPhO": 20, "IChO": 20, "IOL": 20, "EGMO": 20, "EGOI": 20, "BOI": 20}
+# the page each olympiad keeps about where it was held
+HOSTS = {"IMO": f"{IMO}/editions/", "IOI": f"{IOI}/olympiads/", "IPhO": f"{IPHO}/timeline/", "IChO": "https://www.icho-official.org/results/results.php",
+         "IOL": "https://ioling.org/results/by_year/", "EGMO": "https://www.egmo.org/egmos/", "EGOI": "https://stats.egoi.org/editions/",
+         "BOI": "https://boi.cses.fi/contests.php"}
+# held over the internet: the contestants stayed at home
+REMOTE = {("", "2020"), ("", "2021"), ("IPhO", "2022"), ("IChO", "2022")}
 SAME = {"USA": "United States", "United States of America": "United States", "Korea, Republic of": "South Korea",
         "Republic of Korea": "South Korea", "Russian Federation": "Russia", "Czechia": "Czech Republic", "Türkiye": "Turkey",
         "Viet Nam": "Vietnam", "Iran, Islamic Republic of": "Iran", "Islamic Republic of Iran": "Iran",
@@ -78,13 +84,36 @@ class OlympiadSource(_Named):
         r = await patient_get(ctx, url, headers=PAGE_HEADERS, timeout=40)
         return r.text if r.status_code == 200 else ""
 
+    async def _held_in(self, ctx: Context, short: str, hits) -> dict[str, str]:
+        """{year: 'Town, Country'} for the years a contestant took part."""
+        if not hits or short not in HOSTS:
+            return {}
+        try:
+            table = host_towns(await ctx.once(f"olympiad hosts {short}", lambda: self._page(ctx, HOSTS[short])))
+        except Exception:                                    # where it was is an extra: the contest itself is already found
+            return {}
+        return {h[0]: table[h[0]] for h in hits if h[0] in table and ("", h[0]) not in REMOTE and (short, h[0]) not in REMOTE}
+
+    async def _safe(self, job, entity, ctx) -> list[Finding]:
+        out = await super()._safe(job, entity, ctx)
+        for f in out:
+            if f.data.get("contest") and ctx.knowledge and (cc := ctx.knowledge.country_code()):
+                f.data["for_country"] = cc
+        for short in {f.data["contest"] for f in out if f.data.get("contest")}:
+            mine = [f for f in out if f.data.get("contest") == short]
+            towns = await self._held_in(ctx, short, [(str(f.data.get("date")),) for f in mine])
+            for f in mine:
+                if town := towns.get(str(f.data.get("date"))):
+                    f.data["host"] = town
+        return out
+
     def _told(self, e: Entity, short: str, title: str, hits: list[tuple[str, str, str, str]]) -> list[Finding]:
         """`hits`: (year, name as listed, what is said about the result, link)."""
         out = []
         for year, who, said, url in hits:
             whole = len(who.split()) >= 3 and len(e.value.split()) >= 3
             out.append(self._f(e, "record", f"Contestant, {title}", " · ".join(x for x in (who, year, said) if x), url,
-                               0.7 if whole else 0.5, person=who, date=year, studying=f"secondary school in {year}"))
+                               0.7 if whole else 0.5, person=who, date=year, studying=f"secondary school in {year}", contest=short, event=title))
         if hits:
             last = max(hits)                  # the last contest says the most: still young enough then
             born = int(last[0]) - UNDER[short]
@@ -142,6 +171,25 @@ class OlympiadSource(_Named):
     async def finalize(self, ctx: Context, report: Report) -> list[Finding]:
         mark_too_early(report)
         return []
+
+
+def host_towns(page: str) -> dict[str, str]:
+    """{year: 'Town, Country'} from the list of editions of any of the olympiads."""
+    out = {}
+    for y, town in re.findall(r"EGMO (\d{4})</a>\s*</strong>\s*,\s*([^<(]+)", page) + re.findall(r"IChO \d+, (\d{4}), ([^<\n]+)", html.unescape(page)):
+        out.setdefault(y, _plain(town))
+    out = {y: re.sub(r"^(?:The )?([^(,]+?) \(([^)]+)\)$", r"\2, \1", town) for y, town in out.items()}
+    for row in re.findall(r"<tr[^>]*>(.*?)</tr>", page, re.S):
+        cells = [_plain(re.sub(r'<span[^>]*(?:country-iso|display: none)[^>]*>.*?</span>', "", c, flags=re.S)) for c in re.findall(r"<td[^>]*>(.*?)</[th]d>", row, re.S)]
+        at = next((i for i, c in enumerate(cells[:3]) if re.fullmatch(r"(19|20)\d\d", c)), None)
+        if at is None:
+            continue
+        words = [c for c in cells[at + 1:] if re.match(r"[^\W\d_]", c) and not re.search(r"\d|^(See|website|view)\b", c)]
+        if len(words) > 1 and "," not in words[0]:
+            words = [f"{words[1]}, {words[0]}"]              # country first, then the town
+        if words:
+            out.setdefault(cells[at], re.sub(r"^(?:The )?([^(,]+?) \(([^)]+)\)$", r"\2, \1", words[0]))     # 'Sweden (Lund)'
+    return out
 
 
 def mark_too_early(report: Report) -> int:

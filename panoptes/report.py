@@ -15,9 +15,9 @@ from panoptes import __version__
 from panoptes.breachintel import display, listed, rows as breach_rows
 from panoptes.models import Entity, Report
 
-CATEGORY_ORDER = ["summary", "insight", "account", "alt-account", "profile", "person", "face-match", "image-link",
+CATEGORY_ORDER = ["summary", "insight", "account", "alt-account", "profile", "family", "person", "face-match", "image-link",
                   "address", "location", "geo", "sun", "weather", "email", "breach", "threat", "darkweb", "onion", "associate",
-                  "activity", "relationship", "company", "key", "phone", "wallet", "vehicle", "file", "face", "metadata",
+                  "travel", "activity", "relationship", "company", "key", "phone", "wallet", "vehicle", "file", "face", "metadata",
                   "software", "image", "image-match", "registration", "dns", "tls", "subdomain", "related-domain",
                   "lookalike", "web", "url", "network", "geolocation", "exposure", "archive", "lead"]
 SEV_ORDER = {"high": 0, "medium": 1, "low": 2, "info": 3}
@@ -29,7 +29,11 @@ def category_rank(cat: str) -> int:
 
 def to_json(report: Report) -> str:
     from panoptes.profile import build_profile
-    data = report.to_dict()
+    from panoptes.identity import owners
+    data, theirs = report.to_dict(), owners(report)
+    for row, f in zip(data["findings"], report.sorted_findings()):
+        if f.key() in theirs:
+            row["ownership"] = round(theirs[f.key()], 3)
     data["profile"] = build_profile(report, final=True).to_dict()
     return json.dumps(data, indent=2, ensure_ascii=False, default=str)
 
@@ -230,11 +234,13 @@ def to_graphml(report: Report) -> str:
 def to_csv(report: Report) -> str:
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(["target", "category", "title", "value", "url", "confidence", "sources"])
-    for f in report.to_dict()["findings"]:
+    w.writerow(["target", "category", "title", "value", "url", "confidence", "sources", "theirs"])
+    from panoptes.identity import owners
+    theirs = owners(report)
+    for f, real in zip(report.to_dict()["findings"], report.sorted_findings()):
         w.writerow([f["target"], f["category"], f["title"], (f["value"] + (" - " + f["data"]["summary"]
                     if f["category"] == "breach" and f["data"].get("summary") else "")), f["url"] or "", f["confidence"],
-                    "; ".join(f["sources"])])
+                    "; ".join(f["sources"]), round(theirs[real.key()], 3) if real.key() in theirs else ""])
     return buf.getvalue()
 
 
@@ -325,6 +331,8 @@ def to_html(report: Report) -> str:
     insight_rows = "".join(f'<li class="sev-{e(f.data.get("severity", "info"))}"><b>{e(f.title)}</b> - {e(f.value)} '
                            f'<small>{e(str(f.target))}</small></li>' for f in insights)
 
+    from panoptes.identity import owners
+    theirs = owners(report)
     sections = []
     for target, cats in by_entity.items():
         rows = []
@@ -336,11 +344,12 @@ def to_html(report: Report) -> str:
                 if f.url:
                     val = f'<a href="{e(f.url)}" target="_blank" rel="noopener noreferrer">{val}</a>'
                 pct = int(f.confidence * 100)
+                own = f"<br><small>theirs: {theirs[f.key()]:.0%}</small>" if f.key() in theirs else ""
                 rows.append(
                     f'<tr data-cat="{e(cat)}"><td><span class="cat">{e(cat)}</span></td><td>{e(f.title)}</td><td class="val">{val}</td>'
                     f'<td class="src">{e(", ".join(sorted(f.sources)))}</td>'
                     + ('<td>to check</td></tr>' if f.is_check else
-                       f'<td title="{f.independent} independent"><div class="bar"><span style="width:{pct}%"></span></div>{pct}%</td></tr>'))
+                       f'<td title="{f.independent} independent"><div class="bar"><span style="width:{pct}%"></span></div>{pct}%{own}</td></tr>'))
         total = sum(len(v) for k, v in cats.items() if k not in ("summary", "insight"))
         if rows:
             sections.append(f'<section><h2>{e(target)} <small>{total} findings</small></h2>'

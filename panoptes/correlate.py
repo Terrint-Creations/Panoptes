@@ -79,7 +79,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     from panoptes.knowledge import doubtful_entities, employers, no_place
     doubtful = doubtful_entities(report)
     # guessed handles nothing has tied to the subject don't vote on who the subject is
-    from panoptes.profile import unconfirmed_guesses
+    from panoptes.profile import at_work, unconfirmed_guesses
     excluded = doubtful | unconfirmed_guesses(report) | employers(report)
     for f in findings:
         if f.category in ("summary", "insight") or str(f.target) in excluded:
@@ -175,8 +175,8 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
             continue  # an IP's RDAP addresses are the network operator's
         if re.search(r"abuse|noc|routing|dns|technical|billing|registrar|administrative", f.title, re.I):
             continue  # infrastructure contacts, not the subject
-        if f.category == "registration" and _privacy_proxy(f):
-            continue
+        if f.category == "registration" and _privacy_proxy(f) or at_work(f):
+            continue                                # an office is listed as one, not voted on as a home
         val = f.data.get("address") if isinstance(f.data.get("address"), str) else None
         if f.category == "address" or "address" in f.title.lower():
             val = val or f.value
@@ -614,8 +614,11 @@ def _birth_year(primary: Entity, findings: list[Finding], doubtful: set[str]) ->
 def _associates(primary: Entity, findings: list[Finding], doubtful: set[str]) -> list[Finding]:
     """People the subject interacts with on more than one platform are their real circle - one-platform mentions
     are noise. Also the people named next to the subject in company and power-network records."""
+    from panoptes.family import is_claim
     seen: dict[str, dict] = {}
     for f in findings:
+        if is_claim(f):
+            continue                                # family has rules of its own
         if f.category not in ("associate", "relationship") or str(f.target) in doubtful or f.confidence < 0.4:
             continue
         raw = re.sub(r"\s*\(\d+x\)\s*$", "", f.value).strip()

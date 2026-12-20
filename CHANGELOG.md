@@ -6,6 +6,23 @@ Number plates, aircraft, flights, boats and ships are new kinds of target, and a
 and where they live. Reddit is found every time and says far more, Fiverr sellers are found, and earlier searches have a
 History menu. Searches now reach registers and sites on every continent.
 
+- **Family and marital status**, shown only when all but certain: said by the person on their own page, recorded in an entry already tied to
+  them, or stated by separate sites that are clearly about them. Contradictions, shared surnames, shared addresses and data-broker
+  "relatives" never count. Statements that fall short stay in the list of findings, and the profile says how many were left out. Children
+  under 18 are not named.
+- **Work, past and present.** Panoptes now reads the pages it finds for what they say: employers, former employers, offices held, boards,
+  clubs and associations. A job that has ended is listed as past, and one employer named by several sources is one entry.
+- **Second round of searches.** The schools, employers, clubs and contests found with a person are searched together with the name.
+- **Travel history.** Towns where contests were held, journeys named on a page and dated photos with coordinates. None of it is used to
+  say where somebody lives.
+- **Offices.** "Mayor of Testville" in a profile's location field is listed as an office, and a practice or business address as an office
+  address. Neither is treated as a home.
+- **More competitions.** Chemistry, linguistics, Baltic informatics, the European girls' olympiads in mathematics and informatics, WorldSkills
+  and the international science fair (ISEF), with the host town. Hackathon sites and large championships have searches of their own.
+- **School headings.** In award lists and class lists, the school a person is listed under is read from the way the list is laid out.
+- **Whose page it is.** Findings and exports show two numbers: how sure it is that the page shows this, and how likely the page is theirs.
+  An account that gives another country than the records do is rated lower.
+- **15 minutes** is a new preset.
 - **A name in quotation marks is that name only.** `"Jane Doe"` leaves out Jane Ann Doe, Jane A. Doe and everyone else with a name in
   between. The search says how many results it left out. In the terminal, use `--exact`.
 - **Pages that name somebody far down are found.** When a search engine gives a page for a name but its preview doesn't show the name, the

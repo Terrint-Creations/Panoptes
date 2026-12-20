@@ -24,7 +24,8 @@ def _accountish(label: str) -> bool:
 KEY_FACTS = (("identity", lambda x: x in ("Name", "Alias / display name") or x.lower().startswith("born")),
              ("contact", lambda x: x in ("Email", "Phone", "Website / domain")),
              ("places", lambda x: x in ("Place", "Address")),
-             ("work", lambda x: "works at" in x or x.lower().startswith(("job", "title", "employer", "school"))),
+             ("work", lambda x: "works at" in x or x.lower().startswith(("office", "past employer", "job", "title", "employer", "school"))),
+             ("family", lambda x: True),
              ("education", lambda x: x.lower().startswith(("education", "educated at", "academic degree", "certificate", "thesis"))),
              ("legal", lambda x: "name match" not in x.lower()),
              ("social", _accountish), ("dev", _accountish), ("gaming", _accountish))

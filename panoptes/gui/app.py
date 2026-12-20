@@ -45,7 +45,7 @@ CATEGORY_COLORS = {"account": "#3fb950", "profile": "#58a6ff", "email": "#d2a8ff
                    "activity": "#8b949e", "relationship": "#d2a8ff", "company": "#79c0ff", "geo": "#e3b341",
                    "sun": "#e3b341", "weather": "#e3b341", "history": "#d2a8ff", "alias": "#ffa657",
                    "record": "#d2a8ff", "news": "#8b949e", "code": "#79c0ff", "vehicle": "#7ee787"}
-EXPANDED_SECTIONS = {"identity", "insights", "contact", "places", "social", "gaming", "dev", "accounts", "associates", "work", "education", "legal",
+EXPANDED_SECTIONS = {"identity", "insights", "contact", "places", "social", "gaming", "dev", "accounts", "family", "associates", "travel", "work", "education", "legal",
                      "exposure", "finance", "vehicles", "activity"}
 SEV_COLORS = {"high": "#f85149", "medium": "#d29922", "low": "#58a6ff", "info": "#8b949e"}
 NODE_COLORS = {"username": "#3fb950", "email": "#d2a8ff", "domain": "#79c0ff", "ip": "#e3b341", "phone": "#58a6ff",
@@ -2220,6 +2220,9 @@ class MainWindow(QMainWindow):
             self.right_tabs.setCurrentWidget(self.details)
         e = html.escape
         images = self._image_html(self._images_for(f))
+        who = getattr(self.last_profile, "people", None)
+        theirs = who.of(f) if who is not None and f.category in ("account", "alt-account", "profile", "location", "image", "email", "phone") else None
+        own = f" that the page shows this, {theirs:.0%} that the page is theirs" if theirs is not None else ""
         value = f'<a href="{e(f.url)}">{e(f.value)}</a>' if f.url else e(f.value)
         if f.category == "breach" and f.data.get("summary"):
             value += f"<br>{e(f.data['summary'])}"
@@ -2238,7 +2241,7 @@ class MainWindow(QMainWindow):
         {f'<p>{images}</p>' if images else ''}
         <table cellpadding="4">
         <tr><td style="color:#8b949e">Target</td><td>{e(str(f.target))}</td></tr>
-        <tr><td style="color:#8b949e">Confidence</td><td>{f.confidence_label}</td></tr>
+        <tr><td style="color:#8b949e">Confidence</td><td>{f.confidence_label}{own}</td></tr>
         <tr><td style="color:#8b949e">Independent evidence</td><td>{f.independent}</td></tr>
         <tr><td style="color:#8b949e">Confirmed by</td><td>{e(', '.join(sorted(f.sources)))}</td></tr>
         </table>

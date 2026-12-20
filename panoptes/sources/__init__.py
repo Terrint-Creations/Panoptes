@@ -66,6 +66,8 @@ from panoptes.sources.registries import (CodeSearchSource, CzechRegistrySource, 
                                          SlovakiaRegistrySource)
 from panoptes.sources.whitepages import WhitePagesSource
 from panoptes.sources.peoplesearch import USPeopleSource
+from panoptes.sources.contests import ContestSource
+from panoptes.sources.pagefacts import PageFactsSource
 from panoptes.sources.olympiads import OlympiadSource
 from panoptes.sources.at_address import AtAddressSource
 from panoptes.sources.address_registers import AddressRegistersSource, IcelandLandSource
@@ -86,14 +88,14 @@ from panoptes.sources.websearch import CorrelatedSearchSource, NewsSource, Publi
 SOURCES: list[Source] = [
     # username
     AccountsSource(), WalledAccountsSource(), ProfileScanSource(), FediverseSource(), GitHubProfileSource(), PlatformProfilesSource(), XSource(), InstagramSource(), TikTokSource(),
-    TelegramSource(), RedditSource(), RedditHistorySource(), ArchivedAccountsSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(), OlympiadSource(), LeakLookupSource(), BreachDirectorySource(), CombNameSource(),
+    TelegramSource(), RedditSource(), RedditHistorySource(), ArchivedAccountsSource(), PlatformIntelSource(), UsernameDomainsSource(), LeakCheckSource(), OlympiadSource(), ContestSource(), LeakLookupSource(), BreachDirectorySource(), CombNameSource(),
     InfostealerSource(), ProfileMetadataSource(), LinkPagesSource(), SiteDiscoverySource(), AltAccountSource(),
     EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
     LinkedInSource(), SteamSource(), GamingSource(), SocialDiscoverySource(), FacebookSearchSource(),
     LinkedInSearchSource(), InstagramSearchSource(), CommunityProfilesSource(), InterestProfilesSource(),
     PackageAuthorsSource(), Web3IdentitySource(), WorldProfilesSource(),
     # search engines, news, public records
-    WebSearchSource(), CorrelatedSearchSource(), NewsSource(), PublicRecordsSource(),
+    WebSearchSource(), CorrelatedSearchSource(), PageFactsSource(), NewsSource(), PublicRecordsSource(),
     # email
     EmailBasicsSource(), EmailIdentitySource(), RegistrationSource(), EmailScanSource(), EmailSitesSource(), GravatarSource(), GoogleAccountSource(),
     GitHubEmailSource(), PGPKeySource(), XposedOrNotSource(), HIBPSource(), CombSource(), CombUsernameSource(), ProtonSource(),

@@ -592,6 +592,9 @@ def test_a_page_the_engine_gives_is_opened_when_its_preview_does_not_show_the_na
         def touch(self):
             pass
 
+        async def once(self, key, factory):
+            return await factory()
+
         def log(self, *a):
             pass
 
