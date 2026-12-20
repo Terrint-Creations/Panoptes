@@ -511,14 +511,16 @@ def _load_or_exit(case_id: int) -> Report:
     return report
 
 
-def _show_diff(old: Report, new: Report, output: Optional[Path]) -> None:
+def _show_diff(old: Report, new: Report, output: Optional[Path]) -> bool:
     from rich.markdown import Markdown
     from panoptes.compare import compare, to_markdown
-    text = to_markdown(compare(old, new))
+    diff = compare(old, new)
+    text = to_markdown(diff)
     console.print(Markdown(text))
     if output:
         output.write_text(text, encoding="utf-8")
         console.print(f"[green]Written:[/] {output.resolve()}")
+    return not diff.empty
 
 
 @cases_app.command("diff")
@@ -542,7 +544,6 @@ def cases_recheck(case_id: int, depth: int = typer.Option(1, "--depth", "-d", mi
     """Search a saved case's targets again and show only what changed (exit code 3 when something did).
 
     Run it from Task Scheduler or cron to watch a subject."""
-    from panoptes.compare import compare, to_markdown
     from panoptes.sources.base import PROFILES, apply_profile
     if scope not in ("quick", "standard", "full"):
         raise typer.BadParameter("scope must be quick, standard or full")
@@ -557,9 +558,9 @@ def cases_recheck(case_id: int, depth: int = typer.Option(1, "--depth", "-d", mi
         new = asyncio.run(engine.run(list(old.targets)))
     new.meta.update({k: v for k, v in old.meta.items() if k in ("case", "notes", "form")})
     cid = engine.save()
-    _show_diff(old, new, output)
+    changed = _show_diff(old, new, output)
     console.print(f"[dim]Saved as case #{cid}[/]")
-    if not compare(old, new).empty:
+    if changed:
         raise typer.Exit(3)
 
 

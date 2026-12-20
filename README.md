@@ -204,7 +204,7 @@ panoptes cases list | show 3 | export 3 case.stix.json
 panoptes history                               # earlier searches, united by what was searched for
 panoptes history "Jane Doe" --linked-to "John Roe"   # what ties two subjects together
 panoptes cases breaches 3                       # what leaked, where and when
-panoptes cases diff 3 7                         # what is new, changed or gone between two cases
+panoptes cases diff 3 7 -o changes.md           # compare findings, confidence and independent sources
 panoptes cases recheck 3                        # search a case again, show only what changed (exit code 3 if anything)
 panoptes breach jdoe42                          # breaches of an email, username or domain, or one breach by name
 panoptes password                               # is a password in known breaches? (it never leaves the computer)
@@ -224,6 +224,15 @@ panoptes search --file targets.txt              # many targets, one per line
 ```
 
 Toggles: `--no-coop --no-faces --no-reverse-image --no-alts --no-discovery --no-darkweb --passive`.
+
+In **Saved cases**, select two searches and compare them, or run `panoptes cases diff`. The comparison
+lists changes in independent sources even when the reported value stays the same. Two readers of the same
+profile count once. A confidence change of at least 20 percentage points gets a separate entry.
+Rechecks return exit code 3 for these changes too. An earlier finding listed under **Not checked again in full**
+doesn't trigger that code on its own. A missing source may simply have been unavailable.
+
+For common Nordic and English street formats, the explanation distinguishes a building match from a town
+match. A building can have several households. Check the original listings for unit numbers and dates.
 
 ## Adding a source
 

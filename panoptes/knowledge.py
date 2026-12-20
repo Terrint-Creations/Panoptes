@@ -269,10 +269,13 @@ def looks_like_name(text: str) -> bool:
     return True
 
 
+_COUNTRY_NAMES = sorted(COUNTRIES.items(), key=lambda x: -len(x[0]))
+
+
 def country_of(place: str) -> str | None:
     """ISO code of the country a place string names ('Reykjavik, Iceland' -> 'IS'), if it names one."""
     t = " " + re.sub(r"[^\w.' ]+", " ", place.lower()) + " "
-    for name, cc in sorted(COUNTRIES.items(), key=lambda x: -len(x[0])):
+    for name, cc in _COUNTRY_NAMES:
         if f" {name} " in t:
             return cc
     return None

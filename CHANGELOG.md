@@ -6,6 +6,17 @@ Number plates, aircraft, flights, boats and ships are new kinds of target, and a
 and where they live. Reddit is found every time and says far more, Fiverr sellers are found, and earlier searches have a
 History menu.
 
+- **Street addresses.** Matching now distinguishes a shared building from a shared town for common Nordic and English
+  street formats. A street and house number without a town carry less weight.
+- **History links.** Keep listings for the same street and number in different towns and show both sides of a conflict.
+- **Evidence changes.** Saved case comparisons show gains and losses of independent sources, even when the value stays
+  the same, and flag confidence drops of 20 percentage points or more.
+- **Incomplete checks.** Comparisons list earlier findings that could not be checked in full, use the completion journal
+  for interrupted searches and show every row by default. Multiple new values no longer imply one arbitrary replacement.
+- **Faster profiles and timelines.** Reuse evidence already counted during a build while retaining every listing.
+- **Less repeated work.** Reuse identifier keys and country ordering, avoid duplicate evidence processing when merging
+  and exporting findings, and calculate each recheck comparison once.
+
 - **History.** A menu next to Help. Every search of the same person, phone or address is united in one entry, however it was
   spelled, and opens as one report. A search with several targets is also an entry of its own, and each part of it still
   counts toward its individual entry. Entries can be filtered, searched again and compared. Also `panoptes history`.

@@ -420,10 +420,19 @@ def unconfirmed_guesses(report: Report) -> set[str]:
     return {e for e in spec if e not in tied and trust.get(e, 0) < 0.8} | family
 
 
-def _merge(item: ProfileItem, f: Finding, conf: float | None = None) -> None:
+def _merge(item: ProfileItem, f: Finding, lineages: dict, conf: float | None = None) -> None:
     conf = f.confidence if conf is None else conf
-    before = independent({x for g in item.findings for x in g.lineage()})
-    new = independent({x for g in [*item.findings, f] for x in g.lineage()}) > before
+    # Each build owns its items and its cache. Never reuse evidence across live snapshots.
+    key = (item.section, item.key)
+    if key not in lineages:
+        seen = {x for g in item.findings for x in g.lineage()}
+        lineages[key] = seen, independent(seen)
+    seen, before = lineages[key]
+    size = len(seen)
+    seen.update(f.lineage())
+    after = independent(seen) if len(seen) != size else before
+    lineages[key] = seen, after
+    new = after > before
     item.confidence = combine_confidence(item.confidence, conf) if new else max(item.confidence, conf)
     item.sources |= f.sources
     item.targets.add(str(f.target))
@@ -437,6 +446,7 @@ def _merge(item: ProfileItem, f: Finding, conf: float | None = None) -> None:
 
 def _timeline(findings: list[Finding], doubtful: set[str]) -> list[ProfileItem]:
     events: dict[tuple, ProfileItem] = {}
+    lineages = {}
     for f in findings:
         if f.category in ("summary", "insight", "lead") or str(f.target) in doubtful or f.confidence < 0.45:
             continue
@@ -468,7 +478,7 @@ def _timeline(findings: list[Finding], doubtful: set[str]) -> list[ProfileItem]:
                                       confidence=f.confidence, sources=set(f.sources), targets={str(f.target)},
                                       url=f.url, findings=[f], date=date)
         else:
-            _merge(item, f)
+            _merge(item, f, lineages)
     return sorted(events.values(), key=lambda i: (i.date, i.value))
 
 
@@ -492,6 +502,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         synthesized = [f for f in report.findings.values() if f.category in ("summary", "insight")]
 
     buckets: dict[str, dict[str, ProfileItem]] = {k: {} for k, _ in SECTIONS}
+    lineages = {}
 
     def add(section: str, key: str, label: str, value: str, f: Finding, status: str | None = None,
             conf: float | None = None):
@@ -504,7 +515,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
             if status:
                 item.status = status
         else:
-            _merge(item, f, conf)
+            _merge(item, f, lineages, conf)
         return item
 
     # Given identifiers (what the investigator typed) anchor the profile.

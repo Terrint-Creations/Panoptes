@@ -39,7 +39,7 @@ MANUAL = 8.0                # your own answer outweighs anything computed
 TOP, FLOOR = 0.97, 0.03
 WORDS = {"email": "email", "phone": "phone number", "born": "birth date", "link": "a link between them",
          "avatar": "picture", "work": "workplace or school", "place": "place", "name": "name",
-         "first": "first name", "years": "age", "masked": "partial email"}
+         "first": "first name", "years": "age", "masked": "partial email", "building": "street and house number"}
 
 
 def fold(s: str) -> str:
@@ -280,11 +280,59 @@ def _country(v: str) -> str | None:
     return country_of(v)
 
 
+_ROAD = re.compile(r"^(\d{1,5}[a-z]?) ((?:[^\W\d_][\w.-]* ){1,5}?)(street|st|road|rd|avenue|ave|"
+                   r"lane|ln|drive|dr|boulevard|blvd|court|ct|way|place|pl)\.?(?: |$)")
+_NORDIC = re.compile(r"^([^\W\d_]+(?:gata|vegur|braut|straeti|stigur|sund|vollur|bakki|gardur|"
+                     r"gatan|vagen|veien|vej|gade)) (\d{1,4}[a-z]?)(?: |$)")
+_SUFFIX = {"st": "street", "rd": "road", "ave": "avenue", "ln": "lane", "dr": "drive",
+           "blvd": "boulevard", "ct": "court", "pl": "place"}
+BUILDING = 1.6
+PARTIAL_BUILDING = 0.7
+_UNIT = re.compile(r"^(?:apt|apartment|unit|suite|flat|floor)\.? [\w-]+(?: |$)")
+
+
+def split_building(place: str) -> tuple[str, str]:
+    """Split a folded address into building and locality. Leave ambiguous formats alone."""
+    if not any(c.isdigit() for c in place):
+        return "", place
+    if m := _ROAD.match(place):
+        number, street, suffix = m.groups()
+        return f"{number} {street}{_SUFFIX.get(suffix, suffix)}", place[m.end():]
+    if m := _NORDIC.match(place):
+        return f"{m[1]} {m[2]}", place[m.end():]
+    return "", place
+
+
+def _same_locality(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    # One listing can omit the postal code. Two explicit codes must agree.
+    if a[:1].isdigit() and b[:1].isdigit():
+        return False
+    return re.sub(r"^\d+ ", "", a) == re.sub(r"^\d+ ", "", b)
+
+
 def place_relation(a: str, b: str) -> float | None:
     """How two places bear on one owner: the same town says something, the same country very little, different
     countries count against. None when they can't be compared ('Earth', a blank)."""
-    ta, tb = _place_tokens(a), _place_tokens(b)
+    ha, a = split_building(a)
+    hb, b = split_building(b)
     ca, cb = _country(a), _country(b)
+    if ha or hb:
+        if ca and cb and ca != cb:
+            return DIFFER["place"] - 0.2
+        # A street name may recur in many towns. A postcode alone is not a town.
+        a, b = _UNIT.sub("", a), _UNIT.sub("", b)
+        ta, tb = ({t for t in _place_tokens(v) if not t.isdigit()} for v in (a, b))
+        if ha and ha == hb:
+            if ta and tb and _same_locality(a, b):
+                return BUILDING
+            if not a or not b:
+                return PARTIAL_BUILDING
+        if not a or not b:
+            return None
+    else:
+        ta, tb = _place_tokens(a), _place_tokens(b)
     if ta & tb:
         return AGREE["place"]
     if ca and cb:
@@ -337,7 +385,13 @@ def compare(a: dict, b: dict, handles: list[str], made: frozenset = frozenset())
             scored = [(r, x, y) for x in a[kind] for y in b[kind] if (r := rel(x, y)) is not None]
             if scored:
                 r, x, y = max(scored)
-                step(kind, r, x if r > 0 else f"{x} / {y}")
+                if kind == "place" and r in (BUILDING, PARTIAL_BUILDING):
+                    detail = x if x == y else f"{x} / {y}"
+                    step("building", r, detail if r == BUILDING else split_building(x)[0] + ", locality incomplete")
+                elif kind == "place" and r > 0 and x != y and (split_building(x)[0] or split_building(y)[0]):
+                    step(kind, r, f"locality only, {x} / {y}")
+                else:
+                    step(kind, r, x if r > 0 else f"{x} / {y}")
     return total, why
 
 
@@ -416,6 +470,9 @@ def _pages(report: Report) -> dict[str, Page]:
             if k and ("/" in k or f.target.kind == "username" and re.sub(r"\W", "", f.target.value.lower()) in
                       re.sub(r"\W", "", k.split(".")[0])):
                 p = pages.setdefault(k, Page(k, f.target, f.title, f.url or f.value))
+                address = f.data.get("address")
+                if isinstance(address, str) and split_building(fold(address))[0]:
+                    p.add("place", address)
                 for dk in NAME_KEYS:
                     if isinstance(f.data.get(dk), str) and looks_like_name(f.data[dk]):
                         p.add("name", f.data[dk])
@@ -441,6 +498,8 @@ def _pages(report: Report) -> dict[str, Page]:
             p.add("email", f.value)
         elif f.category == "phone" and sum(c.isdigit() for c in f.value) >= 7:
             p.add("phone", f.value)
+        elif f.category == "address" and split_building(fold(f.value))[0]:
+            p.add("place", f.value)
         elif f.category == "location" and "gps" not in title.lower() and "time" not in title.lower():
             p.add("place", f.value)
         elif f.category == "profile" and BORN_TITLE.search(title):
@@ -504,8 +563,8 @@ def _given(report: Report) -> dict[str, dict[str, str]]:
             known.add("years", f"{c.born[0]}-{c.born[1]}")
     for f in list(report.findings.values()):
         if f.data.get("verdict") == "right":
-            if f.category in ("email", "phone", "location"):
-                known.add({"location": "place"}.get(f.category, f.category), f.value)
+            if f.category in ("email", "phone", "location", "address"):
+                known.add({"location": "place", "address": "place"}.get(f.category, f.category), f.value)
             elif f.category == "profile" and NAME_TITLE.search(f.title) and looks_like_name(f.value):
                 known.add("name", f.value)
     return known.facts

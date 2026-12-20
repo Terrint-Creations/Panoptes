@@ -64,6 +64,8 @@ def witness(source: str, url: str | None, category: str) -> tuple[str, str | Non
 def independent(pairs) -> int:
     """How many independent pieces are in (family, page) pairs: the most that can be picked so that no two share a
     family or a page. Without a page the family stands for itself."""
+    if isinstance(pairs, (set, list, tuple, frozenset)) and len(pairs) <= 1:
+        return int(bool(pairs and next(iter(pairs))[0]))
     graph: dict[str, set[str]] = {}
     for fam, pg in pairs:
         if fam:

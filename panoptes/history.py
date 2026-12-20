@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field
 
 from panoptes import storage
+from panoptes.identity import BUILDING, fold, place_relation, split_building
 from panoptes.models import Entity, Report, entity_from_str
 from panoptes.names import plain, respelled
 
@@ -198,17 +199,25 @@ class Link:
 
 def _street(text: str) -> str:
     """Street and number of an address, as a key: 'Testgata 5, 101 Reykjavík' -> 'testgata 5'."""
+    building, _ = split_building(fold(text))
+    if building:
+        return building
     m = HOUSE.search(text.split(",")[0])
     return " ".join(plain(m.group(0)).split()) if m else ""
 
 
-def _facts(report: Report) -> dict[tuple[str, str], tuple[str, float, str]]:
-    """What a report says that another person's could say too: key -> (value, confidence, where from)."""
-    out: dict[tuple[str, str], tuple[str, float, str]] = {}
+def _facts(report: Report) -> dict[tuple[str, str], dict[str, tuple[str, float, str]]]:
+    """Index shared facts by kind and key, then by address variant where relevant."""
+    out = {}
 
     def put(kind, key, value, conf, title):
-        if key and (kind, key) not in out or key and conf > out[(kind, key)][1]:
-            out[(kind, key)] = (value, conf, title)
+        if not key:
+            return
+        entries = out.setdefault((kind, key), {})
+        # Keep each locality. The strongest listing may be for the street in another town.
+        variant = fold(value) if kind == "address" else ""
+        if variant not in entries or conf > entries[variant][1]:
+            entries[variant] = (value, conf, title)
     for f in report.findings.values():
         if f.category in ("lead", "insight", "summary", "web", "breach", "bio"):
             continue
@@ -229,10 +238,25 @@ def links(left: Report, right: Report) -> list[Link]:
     """Everything two searches have in common that could tie their subjects together, strongest first."""
     a, b = _facts(left), _facts(right)
     out = []
-    for key in a.keys() & b.keys():
-        what, says = SHARED[key[0]]
-        (value, ca, wa), (_, cb, wb) = a[key], b[key]
-        out.append(Link(what, value, round(says * min(1, ca + 0.1) * min(1, cb + 0.1), 2), wa, wb))
+    for key in sorted(a.keys() & b.keys()):
+        for x, (value, ca, wa) in a[key].items():
+            for y, (other, cb, wb) in b[key].items():
+                what, says = SHARED[key[0]]
+                shown = value
+                if key[0] == "address":
+                    if x != y:
+                        shown = f"{value} / {other}"
+                    if split_building(x)[0] and split_building(y)[0]:
+                        score = place_relation(x, y)
+                        if score == BUILDING and x != y:
+                            what = "same street, number and locality"
+                        elif score != BUILDING:
+                            conflict = score is not None and score < 0
+                            what = "same street and number, different places" if conflict else "same street and number, check locality"
+                            says = 0.1 if conflict else 0.4
+                    elif x != y:
+                        what, says = "similar addresses, check locality", 0.4
+                out.append(Link(what, shown, round(says * min(1, ca + 0.1) * min(1, cb + 0.1), 2), wa, wb))
     for one, other, flip in ((left, right, False), (right, left, True)):
         for t in other.targets:
             if t.kind != "name" or len(plain(t.value).split()) < 2:

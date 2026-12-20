@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import time
+from functools import cached_property
 from dataclasses import dataclass, field
 
 from panoptes.evidence import Evidence, independent, witness
@@ -18,6 +19,10 @@ class Entity:
     value: str
 
     def key(self) -> tuple[str, str]:
+        return self._key
+
+    @cached_property
+    def _key(self) -> tuple[str, str]:
         v = " ".join(self.value.split()).lower()
         if self.kind in ("name", "company", "location"):
             # "Bjartmár Ásgeirsson" and "Bjartmar Asgeirsson" are the same person typed on different keyboards.
@@ -110,13 +115,15 @@ class Finding:
         return "to check" if self.is_check else f"{int(self.confidence * 100)}%"
 
     def merge(self, other: "Finding") -> None:
-        before = self.independent
         merged = self.all_evidence()
+        lineage = _lineage(merged, self.category)
         have = {(e.source, e.url) for e in merged}
-        merged += [e for e in other.all_evidence() if (e.source, e.url) not in have]
+        extra = [e for e in other.all_evidence() if (e.source, e.url) not in have]
+        merged += extra
         self.evidence = merged
         # Only evidence that is really independent adds up; another copy of the same page doesn't.
-        if independent(_lineage(merged, self.category)) > before:
+        added = _lineage(extra, self.category) - lineage
+        if added and independent(lineage | added) > independent(lineage):
             self.confidence = combine_confidence(self.confidence, other.confidence)
         else:
             self.confidence = max(self.confidence, other.confidence)
@@ -141,6 +148,7 @@ class Finding:
                    evidence=[Evidence(e["source"], e.get("url"), e.get("confidence", 0.0)) for e in d.get("evidence") or []])
 
     def to_dict(self) -> dict:
+        evidence = self.all_evidence()
         return {
             "target": str(self.target),
             "category": self.category,
@@ -150,8 +158,8 @@ class Finding:
             "confidence": round(self.confidence, 3),
             "sources": sorted(self.sources),
             "kind": self.kind,
-            "independent": self.independent,
-            "evidence": [e.to_dict() for e in self.all_evidence()],
+            "independent": independent(_lineage(evidence, self.category)),
+            "evidence": [e.to_dict() for e in evidence],
             "data": self.data,
             "pivots": [str(p) for p in self.pivots],
             "timestamp": self.timestamp,

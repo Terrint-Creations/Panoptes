@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import datetime as dt
+from collections import Counter
 from dataclasses import dataclass, field
 
 from panoptes.breachintel import display
-from panoptes.models import Entity, Finding, Report
+from panoptes.models import Entity, Finding, Report, entity_from_str
 
 # Re-worded on every run (counts, scores, search links): never news by themselves.
 NOISE = {"lead", "insight", "summary", "url", "weather", "sun", "web", "image-match"}
@@ -24,12 +25,15 @@ class Diff:
     gone: list[Finding] = field(default_factory=list)
     changed: list[tuple[Finding, Finding]] = field(default_factory=list)      # same fact, new value
     confirmed: list[tuple[float, Finding]] = field(default_factory=list)      # became notably more certain
+    weakened: list[tuple[float, Finding]] = field(default_factory=list)
+    support: list[tuple[Finding, Finding]] = field(default_factory=list)
     not_checked: list[Finding] = field(default_factory=list)                  # gone only because nothing re-checked it
     entities: list[Entity] = field(default_factory=list)
 
     @property
     def empty(self) -> bool:
-        return not (self.added or self.gone or self.changed or self.confirmed or self.entities)
+        return not (self.added or self.gone or self.changed or self.confirmed or self.weakened
+                    or self.support or self.entities)
 
 
 def _rank(f: Finding):
@@ -41,6 +45,24 @@ def _single(f: Finding) -> bool:
     return any(t == s or t.endswith(" " + s) for s in SINGLE)
 
 
+def _slot(f: Finding) -> tuple:
+    return f.target.key(), f.category, f.title.lower()
+
+
+def _origins(f: Finding) -> set[str]:
+    # Different readers of a single site are still one origin.
+    return {origin for origin, _ in f.lineage()}
+
+
+def _checked(report: Report) -> set[tuple[str, tuple[str, str]]]:
+    # Interrupted searches keep a completion journal. A partial result from a
+    # source that timed out does not mean it finished checking the identifier.
+    done = (report.meta.get("journal") or {}).get("done")
+    if done is not None:
+        return {(source, entity_from_str(target).key()) for source, target in done}
+    return {(s, f.target.key()) for f in report.findings.values() for s in f.sources}
+
+
 def compare(old: Report, new: Report) -> Diff:
     a = {k: f for k, f in old.findings.items() if f.category not in NOISE}
     b = {k: f for k, f in new.findings.items() if f.category not in NOISE}
@@ -50,24 +72,32 @@ def compare(old: Report, new: Report) -> Diff:
     slot: dict[tuple, list[Finding]] = {}
     for f in gone:
         if _single(f):
-            slot.setdefault((f.target.key(), f.category, f.title.lower()), []).append(f)
+            slot.setdefault(_slot(f), []).append(f)
+    arrivals = Counter(map(_slot, added))
     moved = set()
     for f in added:
-        before = slot.get((f.target.key(), f.category, f.title.lower()), [])
-        if _single(f) and len(before) == 1 and id(before[0]) not in moved:
+        before = slot.get(_slot(f), [])
+        if len(before) == 1 and arrivals[_slot(f)] == 1:
             d.changed.append((before[0], f))
             moved |= {id(before[0]), id(f)}
     d.added = sorted((f for f in added if id(f) not in moved), key=_rank)
     # A finding is only gone if its target and source were looked at again; otherwise nothing is known about it.
     targets = {e.key() for e, _d, _v in new.entities.values()}
-    ran = {(s, f.target.key()) for f in new.findings.values() for s in f.sources}
+    ran = _checked(new)
     for f in sorted((f for f in gone if id(f) not in moved), key=_rank):
-        checked = f.target.key() in targets and any((s, f.target.key()) in ran for s in f.sources)
+        checked = f.target.key() in targets and all((s, f.target.key()) in ran for s in f.sources)
         (d.gone if checked else d.not_checked).append(f)
-    for k in a.keys() & b.keys():
-        if b[k].confidence - a[k].confidence >= 0.2:
-            d.confirmed.append((a[k].confidence, b[k]))
-    d.confirmed.sort(key=lambda x: _rank(x[1]))
+    for k, current in b.items():
+        previous = a.get(k)
+        if previous is None:
+            continue
+        delta = round(current.confidence - previous.confidence, 12)
+        if abs(delta) >= 0.2:
+            (d.confirmed if delta > 0 else d.weakened).append((previous.confidence, current))
+        if _origins(previous) != _origins(current):
+            d.support.append((previous, current))
+    for changes in (d.confirmed, d.weakened, d.support):
+        changes.sort(key=lambda x: _rank(x[1]))
     d.entities = [e for k, (e, _dep, _v) in new.entities.items() if k not in old.entities]
     return d
 
@@ -76,7 +106,17 @@ def _when(r: Report) -> str:
     return dt.datetime.fromtimestamp(r.started).strftime("%Y-%m-%d %H:%M") if r.started else "?"
 
 
-def to_markdown(d: Diff, limit: int = 200) -> str:
+def _support_line(old: Finding, new: Finding) -> str:
+    before, after = _origins(old), _origins(new)
+    details = []
+    for label, origins in (("New", after - before), ("Not seen again", before - after)):
+        if origins:
+            details.append(f"{label} " + ", ".join(sorted(origins)))
+    return (f"- **{new.title}** {new.value} ({new.target}), independent sources "
+            f"{old.independent} → {new.independent}. " + ". ".join(details))
+
+
+def to_markdown(d: Diff, limit: int | None = None) -> str:
     out = [f"# What changed: {', '.join(t.value for t in d.new.targets)}", "", f"{_when(d.old)} → {_when(d.new)}", ""]
     if d.empty:
         out.append("Nothing new was found.")
@@ -84,16 +124,17 @@ def to_markdown(d: Diff, limit: int = 200) -> str:
     def section(title, lines):
         if lines:
             out.extend([f"## {title} ({len(lines)})", "", *lines[:limit]])
-            if len(lines) > limit:
+            if limit is not None and len(lines) > limit:
                 out.append(f"- … {len(lines) - limit} more")
             out.append("")
     section("New", [f"- **{f.category}** {f.title}: {display(f)} ({int(f.confidence * 100)}%, {f.target})" for f in d.added])
     section("Changed", [f"- **{n.title}** ({n.target}): {o.value} → {n.value}" for o, n in d.changed])
-    section("More certain", [f"- **{f.title}**: {f.value} ({int(c * 100)}% → {int(f.confidence * 100)}%)"
-                             for c, f in d.confirmed])
+    for label, changes in (("More certain", d.confirmed), ("Less certain", d.weakened)):
+        section(label, [f"- **{f.title}** {f.value} ({f.target}, {c:.0%} → {f.confidence:.0%})" for c, f in changes])
+    section("Evidence changes", [_support_line(o, n) for o, n in d.support])
     section("No longer found", [f"- **{f.category}** {f.title}: {f.value} ({f.target})" for f in d.gone])
     section("New identifiers searched", [f"- {e}" for e in d.entities])
     if d.not_checked:
-        out.append(f"{len(d.not_checked)} earlier finding(s) weren't checked again (their source didn't answer this time, "
-                   "or their identifier wasn't followed), so nothing is known about whether they still hold.")
+        section("Not checked again in full", [f"- **{f.title}** {f.value} ({f.target}, {', '.join(sorted(f.sources))})"
+                                      for f in d.not_checked])
     return "\n".join(out)
