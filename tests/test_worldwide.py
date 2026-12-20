@@ -458,6 +458,11 @@ def test_wikidata_names_kept_for_all_languages():
     assert wd_label({"labels": {"mul": {"value": "Jane T."}, "en": {"value": "Jane Testman"}}}) == "Jane Testman" and wd_label({}) == ""
 
 
+def test_an_office_is_no_place():
+    from panoptes.knowledge import no_place
+    assert no_place("The 27th Prime Minister of Australia.") and not no_place("President Street, Testville") and not no_place("Governors Island, New York")
+
+
 def test_everywhere_is_no_place():
     from panoptes.knowledge import no_place
     for x in ("Везде", "everywhere", "Planet Earth 🌍", "The Internet", "地球", "in your walls", "127.0.0.1", "Überall"):

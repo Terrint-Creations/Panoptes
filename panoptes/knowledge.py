@@ -298,9 +298,13 @@ _NO_PLACE = re.compile(r"""(the\s+)?(everywhere|nowhere|anywhere|somewhere|here|
     地球|世界|宇宙|どこか|どこでも|ネット|日本のどこか|火星|全球|互联网|网络|지구|우주|어딘가|인터넷)[\s.!…~🌍🌎🌏🌐❤♥️]*""", re.I | re.X)
 
 
+# 'The 27th Prime Minister of Australia': what somebody is, not where
+_AN_OFFICE = re.compile(r"\b(prime minister|president|senator|minister|governor|chancellor|founder|author|singer|actor|actress|official (page|account)|spokes\w+) (of|for|and|at)\b", re.I)
+
+
 def no_place(text: str) -> bool:
     """'Everywhere', 'Planet Earth', 'Везде', '地球': what people write when they don't say where they are."""
-    return bool(_NO_PLACE.fullmatch((text or "").strip(" .,🌍🌎🌏🌐📍✨-")))
+    return bool(_AN_OFFICE.search(text or "") or _NO_PLACE.fullmatch((text or "").strip(" .,🌍🌎🌏🌐📍✨-")))
 
 
 def country_of(place: str) -> str | None:
