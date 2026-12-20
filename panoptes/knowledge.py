@@ -533,7 +533,7 @@ def doubtful_entities(report: Report) -> set[str]:
     low_trust = {k for k, t in trust.items() if t < 0.8}
     # conflicts beat corroboration: a profile naming someone else outweighs a shared detail
     strong_conflict = {t for t in conflicted
-                       if sum(1 for f in report.findings.values() if str(f.target) == t and f.data.get("conflicts_with")) >= 2}
+                       if len({f.title for f in report.findings.values() if str(f.target) == t and f.data.get("conflicts_with")}) >= 2}  # two sites, not one twice
     return ((conflicted | speculative | low_trust) - corroborated - roots) | (strong_conflict - roots) | relatives(report)
 
 
@@ -543,14 +543,15 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
     Returns the findings that changed (already updated in place)."""
     changed = []
     for f in list(report.findings.values()):
-        if f.category not in ("account", "profile", "email", "related-domain") or f.confidence >= 0.97:
+        if f.category not in ("account", "profile", "email", "related-domain"):
             continue
+        sure = f.confidence >= 0.97             # nothing left to raise, but the page may still name somebody else
         text = " ".join(str(x) for x in (f.title, f.value, f.data.get("page_title", ""), f.data.get("page_desc", ""),
                                          f.data.get("display_name", "")))
         own = f.target.value if f.target.kind == "username" else None
         hits = [h for h in kb.evidence_in(text, exclude_username=own, exclude_value=f.value,
                                           from_sources=set(f.sources) - {"cross-check"})
-                if h not in f.data.get("corroborated_by", [])]
+                if h not in f.data.get("corroborated_by", [])] if not sure else []
         if own:
             handle = re.sub(r"[^a-z0-9]", "", own.lower())
             # A handle generated from the name ("linus-torvalds") trivially "contains" the name - not evidence.
@@ -565,7 +566,7 @@ def crosscheck(report: Report, kb: Knowledge) -> list[Finding]:
             f.sources.add("cross-check")
             changed.append(f)
         display = f.data.get("display_name") or (f.value if f.category == "profile" and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)) else "")
-        fuller = kb.fuller_name(display) if display else None
+        fuller = kb.fuller_name(display) if display and not sure else None
         if fuller and "fuller name" not in " ".join(f.data.get("corroborated_by", [])):
             # 'Jane Mary Doe' on the subject's own account: the same person's fuller name - a sharper lead
             f.data.setdefault("corroborated_by", []).append(f"fuller name of '{fuller}'")

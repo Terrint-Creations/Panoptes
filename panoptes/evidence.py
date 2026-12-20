@@ -15,7 +15,7 @@ FAMILIES = {
     **dict.fromkeys(("accounts", "sherlock", "maigret", "whatsmyname", "social-analyzer", "discovered", "walled-accounts",
                      "site-discovery"), "site-check"),
     **dict.fromkeys(("rdap", "rdap-ip"), "rdap"),
-    **dict.fromkeys(("comb", "comb-username"), "comb"),
+    **dict.fromkeys(("comb", "comb-username", "comb-names"), "comb"),
     **dict.fromkeys(("leakcheck", "leakcheck-pro"), "leakcheck"),
     **dict.fromkeys(("profile-metadata", "platform-profiles", "platform-intel", "social-pages"), "page-reader"),
 }

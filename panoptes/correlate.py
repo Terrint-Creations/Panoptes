@@ -135,9 +135,14 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     by_kind: dict[str, set[str]] = defaultdict(set)
     for e in entities:
         by_kind[e.kind].add(e.value)
+    basis: dict[tuple[str, str], float] = {}
     for f in findings:
         if str(f.target) in excluded or (ambiguous and not owned(report, f, ambiguous, tied)):
             continue
+        for p in f.pivots:
+            if f.category not in ("summary", "insight"):
+                k = p.kind, p.value.lower()
+                basis[k] = max(basis.get(k, 0.0), f.confidence)
         if f.target.kind == "ip":
             continue  # network owners' contacts, not the subject's
         for p in f.pivots:
@@ -188,8 +193,12 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
                         ("crypto", "Wallet")):
         for v in sorted(by_kind.get(kind, ()))[:15]:
             searched = any(e.kind == kind and e.value.lower() == v.lower() for e in entities)
+            conf = 0.9 if searched else 0.7
+            if kind in ("email", "phone") and (kind, v.lower()) in basis and not any(
+                    depth == 0 and e.kind == kind and e.value.lower() == v.lower() for e, depth, _ in report.entities.values()):
+                conf = min(conf, basis[kind, v.lower()])           # repeating what a source said can't make it surer than the source was
             out.append(Finding(category="summary", title=title, value=v, source="correlation", target=primary,
-                               confidence=0.9 if searched else 0.7, data={"searched": searched}))
+                               confidence=conf, data={"searched": searched}))
 
     accounts_by_user: dict[str, int] = defaultdict(int)
     for f in findings:
@@ -613,6 +622,8 @@ def _associates(primary: Entity, findings: list[Finding], doubtful: set[str]) ->
         if f.category not in ("associate", "relationship") or str(f.target) in doubtful or f.confidence < 0.4:
             continue
         raw = re.sub(r"\s*\(\d+x\)\s*$", "", f.value).strip()
+        if f.title == "LittleSis profile" or _fold(raw.split(" - ")[0]) == _fold(f.target.value):
+            continue                                # the subject's own entry
         if f.category == "relationship":
             raw = raw.split(" - ")[0].strip()
         key = raw.lstrip("@").lower()

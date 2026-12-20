@@ -10,7 +10,7 @@ import httpx
 
 from panoptes.detect import social_handle
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails
+from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails, mail_robot
 
 RECORD_TYPES = ("A", "AAAA", "CNAME", "MX", "NS", "TXT", "SOA", "CAA")
 
@@ -47,7 +47,7 @@ class DNSSource(Source):
             yield Finding(category="dns", title="DMARC", value=dmarc[0], **base)
             for addr in re.findall(r"mailto:([^,;\s]+)", dmarc[0]):
                 own = addr.lower().endswith(("@" + domain.lower(), "." + domain.lower()))      # else it belongs to the firm that reads the reports
-                yield Finding(category="email" if own else "dns", title="DMARC report address", value=addr.lower(), source=self.name,
+                yield Finding(category="email" if own and not mail_robot(addr) else "dns", title="DMARC report address", value=addr.lower(), source=self.name,
                               target=entity, confidence=0.7, data={"note": "where this domain's mail abuse reports go"})
         elif any(r for _, r in results[:-1]):
             yield Finding(category="dns", title="DMARC", value="No DMARC policy (domain spoofable)", **base)

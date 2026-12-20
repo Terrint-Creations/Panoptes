@@ -98,7 +98,8 @@ class XSource(Source):
         if u.get("location"):
             yield _f(S, e, "location", "X location", u["location"], url, 0.75, pivots=[Entity("location", u["location"])])
         if u.get("created_at"):
-            yield _f(S, e, "profile", "X account created", u["created_at"], url, 0.95)
+            from panoptes.profile import parse_date
+            yield _f(S, e, "profile", "X account created", parse_date(u["created_at"]) or u["created_at"], url, 0.95)
         for link in (u.get("entities", {}).get("url", {}).get("urls") or []):
             target = link.get("expanded_url") or link.get("url")
             if target:

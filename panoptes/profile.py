@@ -137,6 +137,7 @@ MONTHS = {m: i for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", 
 ISO = re.compile(r"\b((?:19|20)\d{2})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?")
 WORDY = re.compile(r"\b(\d{1,2})?\s*(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*(\d{1,2})?,?\s*((?:19|20)\d{2})\b", re.I)
 YEAR = re.compile(r"\b((?:19|20)\d{2})\b")
+STAMP = re.compile(r"\b[A-Z][a-z]{2} ([A-Z][a-z]{2}) (\d{1,2}) \d\d:\d\d:\d\d (?:[+-]\d{4} |[A-Z]{3,4} )?((?:19|20)\d{2})\b")       # 'Thu Oct 31 19:02:04 +0000 2013'
 
 
 def parse_date(text: str, allow_year: bool = False) -> str | None:
@@ -148,6 +149,9 @@ def parse_date(text: str, allow_year: bool = False) -> str | None:
     if m and 1 <= int(m.group(2)) <= 12:
         y, mo, d = m.group(1), int(m.group(2)), m.group(3)
         return f"{y}-{mo:02d}-{int(d):02d}" if d and 1 <= int(d) <= 31 else f"{y}-{mo:02d}"
+    m = STAMP.search(text)
+    if m and m.group(1).lower() in MONTHS:
+        return f"{m.group(3)}-{MONTHS[m.group(1).lower()]:02d}-{int(m.group(2)):02d}"
     m = WORDY.search(text)
     if m:
         day = m.group(1) or m.group(3)
@@ -455,7 +459,8 @@ def _merge(item: ProfileItem, f: Finding, lineages: dict, conf: float | None = N
     seen.update(f.lineage())
     after = independent(seen) if len(seen) != size else before
     lineages[key] = seen, after
-    new = after > before
+    # An entry that began as Panoptes' own summary has no witness yet: the first finding is its basis, not a second opinion.
+    new = after > before > 0
     item.confidence = combine_confidence(item.confidence, conf) if new else max(item.confidence, conf)
     item.sources |= f.sources
     item.targets.add(str(f.target))

@@ -413,6 +413,11 @@ def code_emails(html: str) -> set[str]:
     return extract_emails(hidden, plain=True) - extract_emails(html) if "@" in hidden else set()
 
 
+def mail_robot(address: str) -> bool:
+    """A mailbox that only machines write to (reports about forged mail), not a way to reach anybody."""
+    return bool(re.match(r"(re[+-])?[\w.+-]*(dmarc|tls-?rpt)|(rua|ruf|postmaster|mailer-daemon|no-?reply)\b", address.lower().split("@")[0]))
+
+
 def extract_emails(text: str, plain: bool = False) -> set[str]:
     out = set()
     text = text or ""

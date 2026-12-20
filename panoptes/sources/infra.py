@@ -11,7 +11,7 @@ import dns.exception
 import httpx
 
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import API_HEADERS, Context, Source, findings_for, patient_get
+from panoptes.sources.base import API_HEADERS, Context, Source, findings_for, mail_robot, patient_get
 
 
 async def _records(name: str, rtype: str, timeout: float = 6) -> list[str]:
@@ -194,7 +194,7 @@ class MailSecuritySource(Source):
         for t in dmarc:
             for addr in re.findall(r"mailto:([^\s,;!]+@[^\s,;!]+)", t)[:4]:
                 own = addr.lower().endswith("@" + d) or addr.lower().endswith("." + d)
-                yield Finding(category="email" if own else "dns", title="DMARC report address", value=addr.lower(),
+                yield Finding(category="email" if own and not mail_robot(addr) else "dns", title="DMARC report address", value=addr.lower(),
                               confidence=0.85,
                               data={"note": "where this domain's mail abuse reports go"}, **base)
         used = {DKIM[s] for s in found if DKIM[s]}

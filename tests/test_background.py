@@ -171,3 +171,43 @@ def test_one_programme_kept_twice_is_shown_once(monkeypatch):
 
 async def _later(x):
     return x
+
+
+def test_one_leak_is_one_witness_and_a_summary_is_none():
+    from panoptes.correlate import correlate
+    from panoptes.models import Report
+    from panoptes.profile import build_profile
+    r = Report(targets=[Entity("name", "Jane Testman")])
+    r.entities = {"name:Jane Testman": (Entity("name", "Jane Testman"), 0, None), "username:jane.testman": (Entity("username", "jane.testman"), 1, "x")}
+    mail = Entity("email", "jane.testman@example.org")
+    for title, source, target, conf in (("Email made of this name (leak)", "comb-names", "name:Jane Testman", 0.4),
+                                        ("Email using this handle (leak)", "comb-username", "username:jane.testman", 0.6)):
+        kind, value = target.split(":")
+        r.add(Finding("email", title, mail.value, source, Entity(kind, value), confidence=conf, pivots=[mail]))
+    correlate(r)
+    item = next(i for s in build_profile(r).sections if s.key == "contact" for i in s.items if i.value == mail.value)
+    assert item.confidence == 0.6 and item.status == "possible" and item.independent == 1
+
+
+def test_mailboxes_for_machines_are_not_contacts():
+    from panoptes.sources.base import mail_robot
+    assert all(map(mail_robot, ("dmarcreports@example.org", "dmarc_agg@example.org", "rua@example.org", "postmaster@example.org")))
+    assert not any(map(mail_robot, ("jane@example.org", "ruth@example.org", "re@example.org")))
+
+
+def test_the_date_format_x_uses_is_read():
+    from panoptes.profile import parse_date
+    assert parse_date("Thu Oct 31 19:02:04 +0000 2013") == "2013-10-31"
+
+
+def test_a_sure_page_that_names_somebody_else_says_so():
+    from panoptes.knowledge import Knowledge, crosscheck
+    from panoptes.models import Report
+    r = Report(targets=[Entity("name", "Jane Testman")])
+    r.entities = {"name:Jane Testman": (Entity("name", "Jane Testman"), 0, None)}
+    kb = Knowledge(0.85)
+    f = Finding("account", "Venmo", "https://example.org/u/jane-te", "accounts", Entity("username", "jane-te"), confidence=0.98, data={"display_name": "Jane Otherson"})
+    r.add(f)
+    kb.add_entity(Entity("name", "Jane Testman"), user_supplied=True, confidence=0.99)
+    crosscheck(r, kb)
+    assert "differs from known name" in next(iter(r.findings.values())).data.get("conflicts_with", "")
