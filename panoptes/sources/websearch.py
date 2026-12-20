@@ -99,6 +99,16 @@ def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
                          f'staff OR employee OR team)'),
                 ("Work before now", f'{q} (former OR formerly OR appointed OR joined OR "previously worked" OR resigned OR retired OR founder OR "managing director")'),
                 ("Organisations", f'{q} ("board member" OR trustee OR treasurer OR chairman OR volunteer OR association OR foundation OR union OR "member of")'),
+                ("Questions & writing", f'{q} (site:quora.com OR site:medium.com OR site:substack.com OR site:stackexchange.com OR '
+                                        f'site:stackoverflow.com OR site:wattpad.com OR site:archiveofourown.org)'),
+                ("Talks & podcasts", f'{q} (site:ted.com OR site:podcasts.apple.com OR site:open.spotify.com OR site:speakerdeck.com OR '
+                                     f'site:slideshare.net OR speaker OR podcast OR interview)'),
+                ("Races & events", f'{q} (site:athlinks.com OR site:runsignup.com OR site:my.raceresult.com OR site:timataka.net OR '
+                                   f'site:meetup.com OR site:eventbrite.com OR marathon OR triathlon)'),
+                ("Fundraisers, reviews & petitions", f'{q} (site:gofundme.com OR site:justgiving.com OR site:kickstarter.com OR '
+                                                     f'site:indiegogo.com OR site:change.org OR site:tripadvisor.com OR site:trustpilot.com)'),
+                ("Patents & books", f'{q} (site:patents.google.com OR inventor OR site:books.google.com OR site:goodreads.com/author OR '
+                                    f'site:openlibrary.org OR author)'),
                 ("Boats & vehicles", f'{q} (boat OR yacht OR skipper OR "race car" OR rally OR pilot OR aircraft OR truck)'),
                 ("People around them", f'{q} (obituary OR wedding OR "son of" OR "daughter of" OR married OR '
                                        f'members OR committee OR board)')]
@@ -107,7 +117,9 @@ def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
                                         f'site:leetcode.com OR site:lichess.org OR site:chess.com OR site:speedrun.com)'),
                 ("Hobby profile", f'{q} (site:goodreads.com OR site:letterboxd.com OR site:myanimelist.net OR '
                                   f'site:discogs.com OR site:last.fm OR site:boardgamegeek.com OR site:strava.com)'),
-                ("Sports / results mention", f'{q} (results OR ranking OR tournament OR league OR team)')]
+                ("Sports / results mention", f'{q} (results OR ranking OR tournament OR league OR team)'),
+                ("Questions & forums", f'{q} (site:quora.com OR site:stackexchange.com OR site:stackoverflow.com OR site:disqus.com OR '
+                                       f'site:medium.com OR site:news.ycombinator.com)')]
     if kind == "email":
         return [("Lists, rosters & results", f'{q} (members OR participants OR results OR roster OR committee OR '
                                              f'attendees)'),
@@ -677,13 +689,13 @@ class PublicRecordsSource(Source):
     name = "public-records"
     kinds = ("name",)
     option = "websearch"
-    description = "Wikipedia, ORCID, OpenAlex (academic), Interpol red notices, FBI wanted, US FEC political donations"
+    description = "Wikipedia, ORCID, OpenAlex and Semantic Scholar (academic), Interpol red notices, FBI wanted, US FEC political donations"
 
     async def search(self, entity: Entity, ctx: Context):
         name = entity.value
         parts = name.split()
         jobs = [self._wikipedia(name, entity, ctx), self._orcid(parts, entity, ctx), self._openalex(name, entity, ctx),
-                self._interpol(parts, entity, ctx), self._fbi(name, entity, ctx), self._fec(name, entity, ctx)]
+                self._semantic_scholar(name, entity, ctx), self._interpol(parts, entity, ctx), self._fbi(name, entity, ctx), self._fec(name, entity, ctx)]
         for fut in asyncio.as_completed(jobs):
             try:
                 for f in await fut:
@@ -729,6 +741,22 @@ class PublicRecordsSource(Source):
             inst = ", ".join(i.get("display_name", "") for i in (a.get("last_known_institutions") or [])[:2])
             out.append(self._f(e, "record", "Academic author (OpenAlex)", f"{a['display_name']} - {a.get('works_count')} works"
                                + (f", {inst}" if inst else ""), a.get("id"), 0.5, note="name match"))
+        return out
+
+    async def _semantic_scholar(self, name, e, ctx):
+        """Authors of papers in every field. Only the whole name, accents aside: 'A. Testman' may be anybody."""
+        from panoptes.exclude import plain
+        r = await ctx.get("https://api.semanticscholar.org/graph/v1/author/search", headers=API_HEADERS,
+                          params={"query": name, "fields": "name,affiliations,paperCount,url,homepage", "limit": 10})
+        if r.status_code != 200:
+            return []
+        out = []
+        for a in r.json().get("data") or []:
+            if plain(a.get("name") or "") != plain(name) or not a.get("paperCount"):
+                continue
+            inst = ", ".join((a.get("affiliations") or [])[:2])
+            out.append(self._f(e, "record", "Academic author (Semantic Scholar)", f"{a['name']} - {a['paperCount']} paper(s)"
+                               + (f", {inst}" if inst else ""), a.get("url"), 0.5, homepage=a.get("homepage"), note="name match"))
         return out
 
     async def _interpol(self, parts, e, ctx):

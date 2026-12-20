@@ -8,8 +8,8 @@ History menu. Searches now reach registers and sites on every continent.
 
 - **Family and marital status**, shown only when all but certain: said by the person on their own page, recorded in an entry already tied to
   them, or stated by separate sites that are clearly about them. Contradictions, shared surnames, shared addresses and data-broker
-  "relatives" never count. Statements that fall short stay in the list of findings, and the profile says how many were left out. Children
-  under 18 are not named.
+  "relatives" never count. Statements that fall short stay in the list of findings, and the profile says how many were left out. Family
+  members are shown by name as the pages give it, so you can see everything about yourself that is public.
 - **Work, past and present.** Panoptes now reads the pages it finds for what they say: employers, former employers, offices held, boards,
   clubs and associations. A job that has ended is listed as past, and one employer named by several sources is one entry.
 - **Second round of searches.** The schools, employers, clubs and contests found with a person are searched together with the name.
@@ -25,6 +25,12 @@ History menu. Searches now reach registers and sites on every continent.
 - **15 minutes** is a new preset.
 - **A name in quotation marks is that name only.** `"Jane Doe"` leaves out Jane Ann Doe, Jane A. Doe and everyone else with a name in
   between. The search says how many results it left out. In the terminal, use `--exact`.
+- **Leave out what you have ruled out.** A term with a minus before it, `-"jdoe_other"` or `-"Jane Ann Doe"`, is left out: nothing that
+  names it is searched, followed or shown, and search engines are asked to leave it out too. Check what a search found, then run it again
+  without what belongs to somebody else. Running a saved case again with a minus term removes what names it. The investigation form has a
+  Leave out field, and the terminal has `--leave-out`.
+- **More places to look.** Quora, Medium, Substack and Stack Exchange answers; talks and podcasts; race results and events; fundraisers,
+  reviews and petitions; patents and books. Disqus, Pastebin, Untappd and Hackaday accounts, and Semantic Scholar for papers in every field.
 - **Pages that name somebody far down are found.** When a search engine gives a page for a name but its preview doesn't show the name, the
   page (or PDF) is opened and read: result lists, school news, award lists. Titles and previews that several engines' results lost are
   kept, and a name typed with a misspelled patronymic is searched in the right spelling everywhere.

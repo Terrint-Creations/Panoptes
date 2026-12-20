@@ -246,6 +246,7 @@ def search(
     no_save: bool = typer.Option(False, "--no-save", help="Don't save this search as a case"),
     case: Optional[str] = typer.Option(None, "--case", help="Case name to save under"),
     exact: bool = typer.Option(False, "--exact", "-x", help='Names exactly as typed: nobody with another name in between. The same as typing the name in quotation marks in the app'),
+    leave_out: List[str] = typer.Option([], "--leave-out", "-L", help='Leave out results that name this (a username, a name, a site). Repeatable. The same as typing -"term" with a target'),
     no_coop: bool = typer.Option(False, "--no-coop", help="Don't let sources cross-verify each other with shared facts"),
     no_faces: bool = typer.Option(False, "--no-faces", help="Skip local face detection/matching"),
     no_reverse: bool = typer.Option(False, "--no-reverse-image", help="Skip automated reverse image search (it uploads local photos to Yandex)"),
@@ -277,6 +278,17 @@ def search(
         raise typer.BadParameter("give at least one target, or a --file of them")
     if scope not in ("quick", "standard", "full"):
         raise typer.BadParameter("scope must be quick, standard or full")
+    from panoptes.exclude import split as minus_terms
+    minus = list(leave_out)
+    split_targets = []
+    for t in targets:
+        rest, terms = minus_terms(t) if "\n" not in t else (t, [])
+        minus += terms
+        if rest:
+            split_targets.append(rest)
+    targets = split_targets
+    if not targets:
+        raise typer.BadParameter("give at least one target to search besides what is left out")
     try:
         from panoptes.detect import parse_all
         entities = [e for t in targets for e in (parse_all(t) if type == "all" else [parse_target(t, type)])]
@@ -290,7 +302,7 @@ def search(
                             concurrency=concurrency, include=_split(only), exclude=_split(skip) or set(),
                             active_dns=not passive, name_permutations=perms, cooperative=not no_coop, faces=not no_faces,
                             reverse_image=not no_reverse, alt_accounts=not no_alts, discover_sites=not no_discovery,
-                            darkweb=not no_darkweb, websearch=not no_websearch)
+                            darkweb=not no_darkweb, websearch=not no_websearch, leave_out=list(dict.fromkeys(minus)))
     from panoptes.sources.base import PROFILES, apply_profile
     if profile not in PROFILES:
         raise typer.BadParameter(f"profile must be one of: {', '.join(PROFILES)}")
@@ -364,6 +376,7 @@ def investigate(
     id_number: List[str] = typer.Option([], "--id-number", help="National ID number, read on this computer only (repeatable)"),
     case: Optional[str] = typer.Option(None, "--case", help="Case name"),
     notes: str = typer.Option("", "--notes", help="Case notes / context"),
+    leave_out: List[str] = typer.Option([], "--leave-out", "-L", help='Leave out results that name this (a username, a name, a site). Repeatable'),
     depth: int = typer.Option(2, "--depth", "-d", min=0, max=4, help="Pivot hops (default 2 for investigations)"),
     scope: str = typer.Option("full", "--scope", "-s", help="Username site scope (default full)"),
     nsfw: bool = typer.Option(True, "--nsfw/--no-nsfw"),
@@ -410,6 +423,7 @@ def investigate(
         console.print("[red]Nothing to investigate.[/]")
         raise typer.Exit(1)
     options = investigation_options(depth, scope, nsfw, passive, bool(fields["name"]))
+    options.leave_out = list(dict.fromkeys(leave_out))
     from panoptes.sources.base import PROFILES, apply_profile
     if profile not in PROFILES:
         raise typer.BadParameter(f"profile must be one of: {', '.join(PROFILES)}")

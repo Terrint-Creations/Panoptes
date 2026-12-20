@@ -170,8 +170,8 @@ def settle(report: Report, who=None) -> Settled:
     for g, p in sure:
         c = g[0]
         past, minor = any(x.past for x in g), any(x.minor for x in g)
-        # a child is not somebody to look up: the page says who it is, the profile only that there is one
-        value = "a child under 18 (named on the page)" if minor and c.relation == "child" else max((x.value for x in g), key=len)
+        # shown as the pages say it: what is public about somebody is best seen in full, also by the person themselves
+        value = max((x.value for x in g), key=len) + (" (under 18, as the page says)" if minor and c.relation == "child" else "")
         label = ("Former " + LABEL[c.relation].lower()) if past and c.relation in ("spouse", "partner") else LABEL.get(c.relation, c.relation)
         why = ("their own words" if any(x.own for x in g) else "an entry about them" if any(x.recorded for x in g) else f"{_sites(g)} separate sites say so")
         res.shown.append(Finding("family", label, value, "family", target, p, c.finding.url, sources={s for x in g for s in x.finding.sources},

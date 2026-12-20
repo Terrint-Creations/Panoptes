@@ -139,9 +139,9 @@ def test_guesses_from_a_shared_surname_or_address_are_not_family():
     assert [(i.label, i.value) for i in build_profile(r, final=True).section("associates").items] == [("Listed at the same address (register)", "Tom Testman")]
 
 
-def test_a_child_under_eighteen_is_not_named():
+def test_a_child_under_eighteen_is_named_as_the_page_says():
     got, _ = shown(*[claim("Tom Example", "child", f"https://{x}.example/1", minor=True) for x in "ab"])
-    assert got == {("Child", "a child under 18 (named on the page)")}
+    assert got == {("Child", "Tom Example (under 18, as the page says)")}
 
 
 def test_own_words_count_only_on_their_own_page():

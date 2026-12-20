@@ -334,6 +334,8 @@ async def search_every(ctx, query: str) -> list[dict]:
     """The same question to every engine that answers, results together. Engines know different pages: a name that one
     has never seen is often on another's first page. For the one or two queries that matter most."""
     from panoptes import browser
+    from panoptes.exclude import result_left_out, with_minus
+    query = with_minus(query)
     cache = ctx.shared.setdefault("search-every", {})
     key = _norm(query)
     if key not in cache:
@@ -360,7 +362,7 @@ async def search_every(ctx, query: str) -> list[dict]:
     while not cache[key].done():
         await asyncio.wait({cache[key]}, timeout=5)
         ctx.touch()
-    return [dict(x) for x in cache[key].result()]
+    return [dict(x) for x in cache[key].result() if not result_left_out(x)]
 
 
 async def _browser(ctx, query: str, only: str | None = None) -> list[dict] | None:
@@ -465,9 +467,16 @@ async def _browser(ctx, query: str, only: str | None = None) -> list[dict] | Non
 async def search(ctx, query: str) -> list[dict]:
     """Results for `query` from the best engine that's currently answering. Each result has title, url, snippet
     and engine. Never raises; an empty list means no engine had results (see status()).
+    Terms typed as -"term" are left out of the query and of the results.
 
     Order: a search API key (unless local search is set to 'first') -> the local browser -> keyless HTTP engines.
     The same query asked by several sources at once runs once; the others wait for its answer."""
+    from panoptes.exclude import result_left_out, with_minus
+    query = with_minus(query)
+    return [r for r in await _search_cached(ctx, query) if not result_left_out(r)]
+
+
+async def _search_cached(ctx, query: str) -> list[dict]:
     cache = ctx.shared.setdefault("search-cache", {})
     key = _norm(query)
     if key in cache:

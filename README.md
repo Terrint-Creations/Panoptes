@@ -211,6 +211,7 @@ panoptes search jane@x.com -d 2 -o report.html
 panoptes search "40.6892, -74.0445"             # GEOINT for coordinates
 panoptes search "Acme Holdings Ltd"             # company
 panoptes search "Jane Doe" --exact              # that name only, not Jane Ann Doe (quotation marks in the app)
+panoptes search "Jane Doe" -L jdoe_other         # leave out what names jdoe_other (-"jdoe_other" in the app)
 panoptes search "山田太郎" "Сергей Петров"        # names in any alphabet
 panoptes search "Anna, climbs, around Bergen, born about 1992"   # a description: clues searched together, candidates ranked
 panoptes cases brief 3                          # who it most likely is, how sure, who else, what's missing

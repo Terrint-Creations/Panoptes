@@ -618,8 +618,9 @@ class InvestigationDialog(QDialog):
               ("tracker", "Tracking IDs", "ca-pub-…, G-…, UA-…, GTM-…"), ("iban", "Bank accounts (IBAN)", "IS14 0159 2600 …"),
               ("id-number", "National ID numbers", "kennitala, personnummer, CPF, CURP, codice fiscale, NIK, PAN…"),
               ("hash", "File hashes", "MD5 / SHA-1 / SHA-256"), ("asn", "Networks (AS numbers)", "AS13335"),
-              ("cve", "Vulnerabilities", "CVE-2021-44228")]
-    SEMICOLON = {"company", "location"}
+              ("cve", "Vulnerabilities", "CVE-2021-44228"),
+              ("leave_out", "Leave out", "jdoe_other; Jane Ann Doe  (results that name these are left out; separate with ;)")]
+    SEMICOLON = {"company", "location", "leave_out"}
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -717,18 +718,28 @@ class InvestigationDialog(QDialog):
         return out
 
     def _accept(self):
-        if not any(self.values().values()):
+        if not any(v for k, v in self.values().items() if k != "leave_out"):
             QMessageBox.information(self, "Panoptes", "Fill in at least one field.")
             return
         self.accept()
 
     def build(self) -> tuple[list[Entity], SearchOptions, dict]:
         vals = self.values()
+        from panoptes.exclude import split as minus_terms
+        leave = [x.strip().strip('"“”') for x in vals.pop("leave_out", [])]
+        for kind in vals:
+            kept = []
+            for v in vals[kind]:
+                rest, minus = minus_terms(v)
+                leave += minus
+                kept += [rest] if rest else []
+            vals[kind] = kept
         targets = [parse_target(v, kind) for kind, items in vals.items() for v in items]
         options = investigation_options(self.depth.value(), self.scope.currentText(), self.nsfw.isChecked(),
                                         not self.active.isChecked(), bool(vals["name"]) and self.perms.isChecked())
         for key, cb in self.caps.items():
             setattr(options, key, cb.isChecked())
+        options.leave_out = list(dict.fromkeys(x for x in leave if x))
         if Config.load().get("tor_proxy"):
             options.pivot_kinds |= {"onion"}
         meta = {"case": self.case.text().strip() or "Investigation", "notes": self.notes.toPlainText().strip(),
@@ -1006,7 +1017,9 @@ class MainWindow(QMainWindow):
                                        "what you know: \"Anna, climbs, around Bergen, born about 1992\"")
         self.target.setToolTip("Enter adds the target and lets you type the next one (the same as typing ;)\n"
                                "Ctrl+Enter or the Search button starts the search\n\n"
-                               "Put a name in quotation marks to get that name only: \"Jane Doe\" leaves out Jane Ann Doe\n\nA description is read into clues: exact identifiers "
+                               "Put a name in quotation marks to get that name only: \"Jane Doe\" leaves out Jane Ann Doe\n"
+                               "Put a minus before a term in quotation marks to leave it out: -\"jdoe_other\" -\"Jane Ann Doe\". "
+                               "Nothing that names it is searched or shown\n\nA description is read into clues: exact identifiers "
                                "in it are searched, and everyone found is scored against the rest")
         self.target.submitted.connect(self.start_search)
         row.addWidget(self.target, 1)
@@ -1269,7 +1282,11 @@ class MainWindow(QMainWindow):
                 self.close()
                 return
         from panoptes.morsel import is_headers
+        from panoptes.exclude import split as minus_terms
         text = self.target.text()
+        minus: list[str] = []
+        if not is_headers(text):
+            text, minus = minus_terms(text)       # -"term": left out of the search and its results
         # several targets are separated by ';' - but pasted email headers are full of them and are one target
         raw = [text.strip()] if is_headers(text) else [t.strip() for t in text.split(";") if t.strip()]
         if not raw:
@@ -1292,6 +1309,7 @@ class MainWindow(QMainWindow):
                                 verify=self.verify.isChecked(), include_disputed=self.disputed.isChecked())
         for key, act in self.cap_actions.items():
             setattr(options, key, act.isChecked())
+        options.leave_out = minus
         if self.report is not None and "journal" in self.report.meta and getattr(self, "case_report", None) is self.report                 and {t.key() for t in targets} == {t.key() for t in self.report.targets}:
             box = QMessageBox(self)
             box.setWindowTitle("Unfinished search")

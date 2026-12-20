@@ -271,6 +271,7 @@ class Engine:
             report.finished = None
         self.report = report
         self._quoted(report, targets)
+        self._minus(report, targets)
         unfinished = None if resume else report.meta.get("journal")      # extending a stopped case doesn't finish it
         report.meta["journal"] = {"done": sorted(map(list, self._done)),
                                   "options": unfinished["options"] if unfinished else self._saved_options()}
@@ -331,6 +332,21 @@ class Engine:
             self.events.on_log("info", f"Only the name exactly as quoted: {', '.join(exact)}")
         only_these(exact)
 
+    def _minus(self, report: Report, targets: list[Entity]) -> None:
+        """Terms typed as -"term": nothing that names them is searched, followed or shown. A term that is part of what
+        is searched would leave out everything, so that one is not used."""
+        from panoptes.exclude import leave_out, plain
+        terms = list(dict.fromkeys(report.meta.get("excluded", []) + list(self.options.leave_out or [])))
+        searched = [plain(t.value) for t in targets + list(report.targets)]
+        kept = [t for t in terms if not any(plain(t) in s for s in searched)]
+        for t in terms:
+            if t not in kept:
+                self.events.on_log("warning", f'Not leaving out "{t}": it is part of what is searched')
+        if kept:
+            report.meta["excluded"] = kept
+            self.events.on_log("info", "Leaving out: " + ", ".join(f'"{t}"' for t in kept))
+        leave_out(kept)
+
     def _someone_else(self, report: Report, f: Finding) -> bool:
         """With a name in quotation marks: is this about somebody with a longer name? What you typed yourself (an email, a
         username) stays yours whatever name its pages show."""
@@ -342,13 +358,20 @@ class Engine:
         return f.target.key() not in typed and about_another(f)
 
     def _leave_out(self, report: Report) -> None:
-        """An account's page is often read after the account was found: with a name in quotation marks, look again."""
-        if not report.meta.get("exact_names"):
+        """An account's page is often read after the account was found: with a name in quotation marks, or a term
+        typed with a minus, look again. A case extended with a new minus term loses what names it."""
+        from panoptes.exclude import entity_left_out, finding_left_out
+        if not report.meta.get("exact_names") and not report.meta.get("excluded"):
             return
         for key, f in list(report.findings.items()):
-            if self._someone_else(report, f):
+            if finding_left_out(f):
+                del report.findings[key]
+                report.meta["excluded_out"] = report.meta.get("excluded_out", 0) + 1
+            elif self._someone_else(report, f):
                 del report.findings[key]
                 report.meta["left_out"] = report.meta.get("left_out", 0) + 1
+            else:
+                f.pivots = [p for p in f.pivots if not entity_left_out(p)]
 
     # ---- memory
     def _saved_options(self) -> dict:
@@ -496,6 +519,10 @@ class Engine:
             also = [x for n in report.meta["exact_names"] for x in (respelled(n), other_spelling(respelled(n))) if x and x != n]
             if also:
                 lines.append("The same name in its other spelling was looked for too: " + ", ".join(dict.fromkeys(also)) + ".")
+        if report.meta.get("excluded"):
+            terms = ", ".join(f'-"{t}"' for t in report.meta["excluded"])
+            lines.append(f"Left out as you asked ({terms}): {report.meta.get('excluded_out', 0)} result(s) that named it were not kept, "
+                         "and nothing naming it was searched.")
         used = st.get("used", {})
         if used:
             via = "the local browser" if st.get("local") else "a search API" if st.get("keyed") else "free search engines"
@@ -572,6 +599,12 @@ class Engine:
                 self.events.on_log("error", f"{source.name} finalize failed: {exc}")
 
     def _add(self, report: Report, finding: Finding) -> bool:
+        from panoptes.exclude import LEFT_OUT, entity_left_out, finding_left_out
+        if LEFT_OUT.get():
+            if finding_left_out(finding):
+                report.meta["excluded_out"] = report.meta.get("excluded_out", 0) + 1
+                return False
+            finding.pivots = [p for p in finding.pivots if not entity_left_out(p)]
         if self._someone_else(report, finding):
             report.meta["left_out"] = report.meta.get("left_out", 0) + 1
             return False

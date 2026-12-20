@@ -49,6 +49,7 @@ class SearchOptions:
     image_workers: int = 6              # images downloaded/analysed in parallel
     include: set[str] | None = None     # only run these sources
     exclude: set[str] = field(default_factory=set)
+    leave_out: list[str] = field(default_factory=list)   # terms typed as -"term": nothing naming them is searched or shown
     pivot_kinds: set[str] = field(default_factory=lambda: {"username", "email", "domain", "ip", "phone", "name",
                                                            "company", "vin", "plate", "aircraft", "flight", "ship"})
     pivot_min_confidence: float = 0.6
