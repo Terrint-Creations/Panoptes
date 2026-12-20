@@ -113,6 +113,7 @@ class NameDirectorySource(Source):
             if p.get("name") and not same_person_name(p["name"], name):
                 continue
             blog = p.get("blog") or ""
+            blog = "" if "@" in blog and not re.search(r"[/.]\w+/@", blog) else blog          # an address, not a website
             out.append(("GitHub", u["login"], u.get("html_url") or f"https://github.com/{u['login']}",
                         {"avatar": u.get("avatar_url"), "matched_name": p.get("name"), "display_name": p.get("name"),
                          "location": p.get("location"), "bio": p.get("bio"), "company": p.get("company"), "website": blog,
@@ -176,6 +177,14 @@ WD_FACTS = {  # property -> (title, section hint)
 }
 
 
+# which editions of Wikidata know a name written in this alphabet, and where a citizen's name is written in another one
+WD_LANGUAGES = {"han": ("zh", "ja"), "kana": ("ja",), "hangul": ("ko",), "cyrillic": ("ru", "uk"), "greek": ("el",), "hebrew": ("he",), "arabic": ("ar", "fa"),
+                "devanagari": ("hi",), "bengali": ("bn",), "tamil": ("ta",), "thai": ("th",), "georgian": ("ka",), "armenian": ("hy",)}
+WD_HOME = {"Q17": "ja", "Q884": "ko", "Q423": "ko", "Q148": "zh", "Q865": "zh", "Q8646": "zh", "Q159": "ru", "Q212": "uk", "Q184": "ru", "Q219": "bg", "Q232": "ru",
+           "Q41": "el", "Q229": "el", "Q801": "he", "Q79": "ar", "Q851": "ar", "Q878": "ar", "Q822": "ar", "Q810": "ar", "Q1028": "ar", "Q262": "ar", "Q948": "ar",
+           "Q796": "ar", "Q858": "ar", "Q794": "fa", "Q869": "th", "Q230": "ka", "Q399": "hy", "Q403": "sr", "Q221": "mk", "Q902": "bn"}
+
+
 class WikidataSource(Source):
     name = "wikidata"
     kinds = ("name", "company")
@@ -210,23 +219,31 @@ class WikidataSource(Source):
     async def search(self, entity: Entity, ctx: Context):
         names = list(dict.fromkeys([entity.value, _ascii_name(entity.value)]))
         cands: list[str] = []
-        for n in names:
-            r = await self._api(ctx, {"action": "wbsearchentities", "search": n, "language": "en", "type": "item",
+        from panoptes.scripts import script_of
+        script = script_of(entity.value)
+        tongues = WD_LANGUAGES.get(script, ("en",))
+        for n, lang in [(n, lang) for lang in tongues for n in (names if lang == "en" else names[:1])]:
+            r = await self._api(ctx, {"action": "wbsearchentities", "search": n, "language": lang, "uselang": lang, "type": "item",
                                       "limit": 7})
             for c in (r or {}).get("search") or []:
-                if (_same_name(c.get("label", ""), entity.value) or any(_same_name(a, entity.value)
-                                                                         for a in c.get("aliases") or []))                         and c["id"] not in cands:
+                shown = [c.get("label", ""), (c.get("match") or {}).get("text", ""), *(c.get("aliases") or [])]
+                if any(_same_name(a, entity.value) for a in shown) and c["id"] not in cands:
                     cands.append(c["id"])
         if not cands:
             return
         d = await self._api(ctx, {"action": "wbgetentities", "ids": "|".join(cands[:5]),
-                                  "props": "claims|descriptions|labels|sitelinks/urls", "languages": "en",
+                                  "props": "claims|descriptions|labels|sitelinks/urls",
+                                  "languages": "|".join(["en"] + sorted({x for v in WD_LANGUAGES.values() for x in v} | set(WD_HOME.values()))),
                                   "sitefilter": "enwiki"})
         if not d:
             return
         want_human = entity.kind == "name"
         items = []
+        from panoptes.names import is_quoted, not_the_quoted
         for qid, it in (d.get("entities") or {}).items():
+            called = [v.get("value", "") for v in it.get("labels", {}).values()]
+            if is_quoted(entity.value) and any(map(not_the_quoted, called)) and not any(_same_name(x, entity.value) for x in called):
+                continue            # "George Bush" in quotation marks isn't George W. Bush, though he is listed under both
             kinds = {c["mainsnak"].get("datavalue", {}).get("value", {}).get("id")
                      for c in it.get("claims", {}).get("P31", []) if c.get("mainsnak", {}).get("datavalue")}
             if want_human == ("Q5" in kinds):
@@ -251,6 +268,9 @@ class WikidataSource(Source):
             label = (it.get("labels", {}).get("en") or {}).get("value") or entity.value
             yield Finding(category="profile", title="Wikidata description", value=f"{label}: {desc}" if desc else label,
                           url=url, source=self.name, target=entity, confidence=base, data=extra)
+            if want_human:
+                for f in self._other_names(entity, it, url, base, extra):
+                    yield f
             wiki = (it.get("sitelinks", {}).get("enwiki") or {}).get("url")
             if wiki:
                 yield Finding(category="web", title="Wikipedia article", value=wiki, url=wiki, source=self.name,
@@ -276,8 +296,11 @@ class WikidataSource(Source):
                         piv = ([Entity("location", v)] if hint == "place" else
                                [Entity("name", v)] if hint == "person" and len(v.split()) >= 2 else
                                [Entity("company", v)] if p in ("P108", "P749") else [])
+                        when = self._period(c)
+                        # a former home is still a home, only not the one they have now
+                        past = p in ("P551", "P108", "P26", "P159") and when.get("to")
                         yield Finding(category=cat, title=title, value=v, url=url, source=self.name, target=entity,
-                                      confidence=base, data=extra, pivots=piv if base >= 0.6 else [])
+                                      confidence=round(base * 0.8, 3) if past else base, data={**extra, **when}, pivots=piv if base >= 0.6 else [])
             for p, vals in handles.items():
                 platform, tmpl, kind = WD_HANDLES[p]
                 for v in vals[:3]:
@@ -297,6 +320,39 @@ class WikidataSource(Source):
                     img = f"https://commons.wikimedia.org/wiki/Special:FilePath/{quote(f.replace(' ', '_'))}?width=400"
                     yield Finding(category="image", title="Wikidata photo", value=img, url=img, source=self.name,
                                   target=entity, confidence=base, data=extra)
+
+    def _other_names(self, e: Entity, it: dict, url: str, conf: float, extra: dict) -> list[Finding]:
+        """The same person's name in the other alphabet, as they write it: '岸田文雄' and 'Fumio Kishida'."""
+        from panoptes.scripts import east_asian_name, script_of
+        labels = {k: v.get("value", "") for k, v in it.get("labels", {}).items()}
+        claims = it.get("claims", {})
+        if script_of(e.value) != "latin":
+            found = [("Name in Latin letters", labels.get("en", ""))]
+        else:
+            own = [((c.get("mainsnak", {}).get("datavalue") or {}).get("value") or {}).get("text", "") for c in claims.get("P1559", [])]
+            lands = [((c.get("mainsnak", {}).get("datavalue") or {}).get("value") or {}).get("id") for c in claims.get("P27", [])]
+            found = [("Name as written at home", x) for x in own + [labels.get(WD_HOME.get(q, ""), "") for q in lands]]
+            found.sort(key=lambda x: " " in x[1] and east_asian_name(x[1]))       # '岸田文雄' before '岸田 文雄', which is the same
+        out = []
+        for title, name in found:
+            name = re.sub(r"\s*[(（].*?[)）]", "", name).strip()
+            if name and (script_of(name) == "latin") != (script_of(e.value) == "latin") and name.replace(" ", "") not in [f.value.replace(" ", "") for f in out] \
+                    and not (e.exact and not east_asian_name(name) and len(name.split()) != len(e.value.split())):
+                out.append(Finding(category="alias", title=title, value=name, url=url, source=self.name, target=e, confidence=max(conf, 0.5),
+                                   data=dict(extra), pivots=[Entity("name", name, exact=e.exact)] if conf >= 0.6 else []))
+        return out[:2]
+
+    @staticmethod
+    def _period(claim: dict) -> dict:
+        """When a home, a job or a marriage began and ended."""
+        out = {}
+        for prop, key in (("P580", "from"), ("P582", "to")):
+            for q in (claim.get("qualifiers") or {}).get(prop, [])[:1]:
+                t = ((q.get("datavalue") or {}).get("value") or {})
+                if t.get("time"):
+                    n = {11: 10, 10: 7}.get(t.get("precision", 11), 4)
+                    out[key] = t["time"].lstrip("+")[:n]
+        return out
 
     @staticmethod
     def _str(claim) -> str | None:

@@ -36,7 +36,9 @@ COORD_RE = re.compile(r"^\s*(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)
 ONION_RE = re.compile(r"^(?:https?://)?([a-z2-7]{16}|[a-z2-7]{56})\.onion(?:[/:].*)?$", re.I)
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{2}(?:[:\-][0-9A-Fa-f]{2}){5}$")
 COMPANY_RE = re.compile(r"\b(inc|inc\.|llc|l\.l\.c\.|ltd|ltd\.|limited|gmbh|corp|corp\.|corporation|plc|s\.a\.|"
-                        r"sa|ag|bv|b\.v\.|nv|srl|s\.r\.l\.|oy|ab|as|pty|co\.|company|holdings|group)$", re.I)
+                        r"sa|ag|bv|b\.v\.|nv|llp|s\.p\.a\.|spa|ltda|s\.a\.s\.|sas|sdn bhd|pvt|pte|ооо|оао|зао|пао|ао|тов|тоо|srl|s\.r\.l\.|oy|ab|as|pty|co\.|company|holdings|group|tbk|berhad|bhd|kft|zrt|doo|d\.o\.o\.?|eood|ood|a\.ş\.?|aş|şti|jsc|pjsc|k\.k\.?)$"
+                        # and the countries that put the form first
+                        r"|^(ооо|оао|зао|пао|ао|тов|тоо|пат|прат|pt|ud|sia|uab|شركة|株式会社)\s+\S", re.I)
 
 # host -> regex capturing the handle from the URL path
 SOCIAL_PROFILE_PATTERNS: dict[str, re.Pattern] = {
@@ -180,8 +182,13 @@ def detect_kind(value: str) -> str:
         return "url"
     if DOMAIN_RE.match(v):
         return "domain"
+    from panoptes import scripts
+    if not v.isascii() and scripts.COMPANY.search(v):
+        return "company"
     if " " in v:
         return "company" if COMPANY_RE.search(v) else "name"
+    if not v.isascii() and scripts.east_asian_name(v):
+        return "name"                                         # '山田太郎', '김민수': written without a space
     return "username"
 
 
@@ -191,7 +198,12 @@ def number_kind(v: str) -> str | None:
     if valid_iban(v):
         return "iban"
     # only with its dash: without one it could as well be a phone number
-    if re.fullmatch(r"\d{6,8}[-+A-FU-Y]\w{4,5}", v) and any(x["checked"] for x in readings(v)):
+    if len(v) > 24 or sum(c.isdigit() for c in v) < 5:
+        return None
+    if re.fullmatch(r"\d{6,8}[-+A-FU-Y]\w{4,5}", v) and any(x["checked"] and "plain" not in x for x in readings(v)):
+        return "id-number"
+    from panoptes.idworld import world_readings
+    if any(x["plain"] for x in world_readings(v)):              # the rest of the world: written the way that country writes it
         return "id-number"
     return None
 
@@ -246,11 +258,14 @@ def clean_flight(v: str) -> str:
 # 'plate: AB 12 345' says outright what it is
 SAID = re.compile(r"^\s*(plate|car|licen[cs]e plate|number plate|vin|aircraft|plane|tail|flight|ship|boat|yacht|vessel|"
                   r"address|location|place|company|parcel|landnr|licen[cs]e|link|url|tracker|tracking id|iban|"
-                  r"kennitala|kt|id number|id-number|personnummer|cpr|ssn)\s*:\s*(\S.*)$", re.I)
+                  r"kennitala|kt|id number|id-number|personnummer|cpr|ssn|cpf|cnpj|curp|rut|cuit|cuil|dni|nie|codice fiscale|nric|mykad|nik|ktp|"
+                  r"cnic|aadhaar|pan|egn|cnp|jmbg|pesel|tckn|national id)\s*:\s*(\S.*)$", re.I)
 SAID_KIND = {"vin": "vin", "aircraft": "aircraft", "plane": "aircraft", "tail": "aircraft", "flight": "flight",
              "address": "location", "location": "location", "place": "location", "company": "company",
              "link": "link", "url": "link", "tracker": "tracker", "tracking id": "tracker", "iban": "iban",
-             **dict.fromkeys(("kennitala", "kt", "id number", "id-number", "personnummer", "cpr", "ssn"), "id-number"),
+             **dict.fromkeys(("kennitala", "kt", "id number", "id-number", "personnummer", "cpr", "ssn", "cpf", "cnpj", "curp", "rut", "cuit", "cuil",
+                              "dni", "nie", "codice fiscale", "nric", "mykad", "nik", "ktp", "cnic", "aadhaar", "pan", "egn", "cnp", "jmbg", "pesel", "tckn",
+                              "national id"), "id-number"),
              "parcel": "parcel", "landnr": "parcel", "licence": "licence", "license": "licence",
              **dict.fromkeys(("ship", "boat", "yacht", "vessel"), "ship")}
 
@@ -273,7 +288,13 @@ CLEAN = {"iban": lambda v: re.sub(r"[\s\-]", "", v).upper(),
 
 
 def parse_target(value: str, kind: str | None = None) -> Entity:
-    """Turn raw user input into an Entity, auto-detecting the kind if not given."""
+    """Turn raw user input into an Entity, auto-detecting the kind if not given. A name in quotation marks means that name
+    and no other."""
+    from panoptes.names import quoted
+    inner = quoted(value)
+    if inner and kind in (None, "auto", "name"):
+        e = parse_target(inner, kind)
+        return Entity("name", e.value, exact=True) if e.kind == "name" else e
     from panoptes.morsel import is_morsel
     said = SAID.match(value) if kind in (None, "auto") else None
     if kind in (None, "auto") and (plain := said_plainly(value)):
@@ -331,6 +352,9 @@ def normalize_domain(value: str) -> str:
 
 def parse_all(value: str) -> list[Entity]:
     """Target type 'all': every plausible reading of the input (a handle, a person's name, the detected type…)."""
+    from panoptes.names import quoted
+    if (inner := quoted(value)) and detect_kind(inner) == "name":
+        return [parse_target(value)]                          # in quotation marks: a name, and no guess around it
     from panoptes.morsel import expand, is_morsel
     if SAID.match(value) or said_plainly(value) or is_street_address(value) or number_kind(value.strip()):
         return [parse_target(value)]

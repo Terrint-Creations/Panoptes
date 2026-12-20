@@ -4,8 +4,33 @@
 
 Number plates, aircraft, flights, boats and ships are new kinds of target, and a name alone now leads to what someone owns
 and where they live. Reddit is found every time and says far more, Fiverr sellers are found, and earlier searches have a
-History menu.
+History menu. Searches now reach registers and sites on every continent.
 
+- **A name in quotation marks is that name only.** `"Jane Doe"` leaves out Jane Ann Doe, Jane A. Doe and everyone else with a name in
+  between. The search says how many results it left out. In the terminal, use `--exact`.
+- **Names in every alphabet.** Names in Cyrillic, Greek, Hebrew, Arabic, Chinese, Japanese and Korean used to match nothing. They are
+  now compared as written, recognised across alphabets (Сергей Петров is Sergei Petrov), and searched in Latin letters as well. Japanese names are read as
+  Japanese (佐藤健一 is Kenichi Sato, not a Chinese name), Ukrainian ones as in Ukrainian passports, and where Wikidata knows how
+  somebody's name is written at home or abroad, both are searched.
+- **US homes by owner.** The land registers of twelve states (Florida, North Carolina, Massachusetts, Wisconsin, Tennessee and others) and of
+  Phoenix, Houston, Fort Worth, Atlanta, Columbus, Denver, Philadelphia and Detroit, by name: address, where the owner's post goes,
+  co-owner, value and year built.
+- **35 more US tables.** Payrolls, pensions, business owners and officers, notaries, estate agents, doctors, donors, landlords, jail
+  bookings, births, marriages, deaths and naturalisations.
+- **Registers worldwide.** Israel (accountants, notaries, vets, estate agents, companies), Australia (financial advisers, auditors, banned
+  persons, companies), New Zealand (charity officers), Singapore (estate agents), Taiwan (company directors), India (election candidates and
+  their declared cases), Japan and Brazil (parliament), Colombia (state suppliers with phone and email, contracts, sanctions), Ireland, Canada (public pay in Ontario and
+  British Columbia among others) and Queensland (building licences, also suspended ones, and the state archive's indexes).
+- **25 more profile sites,** read in detail: Qiita, note, Zenn, Hatena, Ameba, Velog, Naver Blog, Tistory, V2EX, Bangumi, Plurk, CodeChef,
+  GeeksforGeeks, Habr, Pikabu, DOU, WakaTime and others.
+- **One record counts once.** An address found under several spellings of a name, or repeated inside the record it came from, no longer
+  looks like several sources agreeing. A former home or employer ranks below the present one, with the years where they are known.
+- **Whose email it is.** The address in the licence note of a font or script on a website was shown as the site owner's. It is now
+  listed as what it is.
+- **Large results are quicker.** A search with 13,000 findings takes a quarter of the time to put together, and the summary of where
+  somebody lives no longer gives up when time is short.
+- **ID numbers of 45 countries,** among them China, India, Indonesia, South Korea, Brazil, Mexico, South Africa, Egypt, Italy, France, Spain and
+  the United States: birth date, sex and place of issue where the number carries them. A Brazilian company number gives the company.
 - **One more tool: user-scanner.** About 60 more sites are asked whether an email address has an account, and some 2,300 checks read
   the profile behind a username: name, place, age, links and join date. Every hit is checked again with a made-up name, and
   sites that say yes to anything are dropped. Checks that would send the owner a message, try a password or start a sign-up are left out.

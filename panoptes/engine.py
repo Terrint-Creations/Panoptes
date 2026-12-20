@@ -23,6 +23,7 @@ STAGES = ("primary", "enrich", "late")
 GUESS_SOURCES = ("Alias", "alt on", "Username candidate", "Likely email", "Domain named after", "Same/similar image",
                  "Frequently mentions", "Tagged / mentioned", "Network:", "@handle in image", "name match",
                  "Co-hosted domain", "Close associate", "Leaked ", "using this handle")
+SAME_NAME = ("Name in Latin letters", "Name in Cyrillic", "Name as written at home")          # the searched name in another alphabet
 LOG_FILE = DATA_DIR / "logs" / "panoptes.log"
 EARLY_PIVOT = 0.85        # leads this strong are followed while their entity is still being searched
 
@@ -255,6 +256,7 @@ class Engine:
                 self.knowledge.add_entity(e, user_supplied=d == 0)
             report.finished = None
         self.report = report
+        self._quoted(report, targets)
         unfinished = None if resume else report.meta.get("journal")      # extending a stopped case doesn't finish it
         report.meta["journal"] = {"done": sorted(map(list, self._done)),
                                   "options": unfinished["options"] if unfinished else self._saved_options()}
@@ -278,6 +280,7 @@ class Engine:
             try:
                 await self._pivot_stream(ctx, report, targets, via, resume)
                 await self._finalize(ctx, report)
+                self._leave_out(report)
                 self._crosscheck(report)
                 self._discount_untrusted(report)
                 self._search_note(ctx, report)
@@ -304,6 +307,34 @@ class Engine:
                                            f"{len(report.entities)} entities, {report.finished - self._began:.0f}s")
         self._emit_snapshot(final=True)
         return report
+
+    def _quoted(self, report: Report, targets: list[Entity]) -> None:
+        """Names typed in quotation marks mean exactly that name: nobody with another name in between."""
+        from panoptes.names import only_these
+        exact = list(dict.fromkeys(report.meta.get("exact_names", []) + [t.value for t in targets if t.kind == "name" and t.exact]))
+        if exact:
+            report.meta["exact_names"] = exact
+            self.events.on_log("info", f"Only the name exactly as quoted: {', '.join(exact)}")
+        only_these(exact)
+
+    def _someone_else(self, report: Report, f: Finding) -> bool:
+        """With a name in quotation marks: is this about somebody with a longer name? What you typed yourself (an email, a
+        username) stays yours whatever name its pages show."""
+        from panoptes.names import about_another, not_the_quoted
+        if not report.meta.get("exact_names"):
+            return False
+        f.pivots = [p for p in f.pivots if p.kind != "name" or not not_the_quoted(p.value)]
+        typed = {t.key() for t in report.targets if t.kind != "name"}
+        return f.target.key() not in typed and about_another(f)
+
+    def _leave_out(self, report: Report) -> None:
+        """An account's page is often read after the account was found: with a name in quotation marks, look again."""
+        if not report.meta.get("exact_names"):
+            return
+        for key, f in list(report.findings.items()):
+            if self._someone_else(report, f):
+                del report.findings[key]
+                report.meta["left_out"] = report.meta.get("left_out", 0) + 1
 
     # ---- memory
     def _saved_options(self) -> dict:
@@ -443,6 +474,10 @@ class Engine:
         if self._missed:
             lines.append(f"The {self.options.time_limit / 60:.0f}-minute limit was reached with this still to do: "
                          f"{_listed(self._missed)}. Continue the case to finish it.")
+        if report.meta.get("exact_names"):
+            names = ", ".join(f'"{n}"' for n in report.meta["exact_names"])
+            lines.append(f"Only {names}, as you put the name in quotation marks: {report.meta.get('left_out', 0)} result(s) about "
+                         "people with another name in between were left out.")
         used = st.get("used", {})
         if used:
             via = "the local browser" if st.get("local") else "a search API" if st.get("keyed") else "free search engines"
@@ -519,6 +554,9 @@ class Engine:
                 self.events.on_log("error", f"{source.name} finalize failed: {exc}")
 
     def _add(self, report: Report, finding: Finding) -> bool:
+        if self._someone_else(report, finding):
+            report.meta["left_out"] = report.meta.get("left_out", 0) + 1
+            return False
         self._capture(finding)
         merged, is_new = report.add(finding)
         self._changes += 1
@@ -714,7 +752,7 @@ class Engine:
         candidates: dict[tuple, tuple[Entity, str, float]] = {}
         from panoptes.identity import resolve
         who = resolve(report) if self.options.cooperative else None
-        doubtful, ambiguous, unsettled, settled = set(), set(), set(), set()
+        doubtful, ambiguous, unsettled, settled, same = set(), set(), set(), set(), set()
         from panoptes.knowledge import confirmed_handles
         sure = confirmed_handles(report) if self.options.cooperative else {}
         if self.options.cooperative:
@@ -744,17 +782,18 @@ class Engine:
                        if f.category in ("alias", "profile") and "name" in f.title.lower() + " display title"}
         from panoptes.sources.registries import registered_in
         from panoptes.sources.sitedb import platform_hosts
+        tied: dict = {}
         for f in report.findings.values():
             floor = max(self.options.pivot_min_confidence, min_conf or 0)
             made = f.title == "Username candidate" and min_conf is not None and f.confidence >= self.options.pivot_min_confidence
-            if f.target.key() not in current or f.confidence < floor and not made and not (
+            if f.target.key() not in current or f.confidence < floor and not made and not (f.title in SAME_NAME and f.confidence >= 0.45) and not (
                     # a company with a register we can ask: the register checks it against the subject's name
                     min_conf is None and f.confidence >= 0.45
                     and any(p.kind == "company" and registered_in(p.value) for p in f.pivots)):
                 continue
             if str(f.target) in doubtful:
                 continue
-            shared = bool(ambiguous) and not owned(report, f, ambiguous)
+            shared = bool(ambiguous) and not owned(report, f, ambiguous, tied)
             if shared and (f.confidence < 0.75 or min_conf is not None):
                 continue
             if f.data.get("conflicts_with"):
@@ -765,6 +804,16 @@ class Engine:
                 if p.kind == "domain" and f.target.kind in ("username", "name", "email", "phone") \
                         and p.value.lower().removeprefix("www.") in platform_hosts():
                     continue              # a link to an account on a platform, not a website of their own
+                if p.kind == "name" and f.title in SAME_NAME and any(f.target == t for t in report.targets):
+                    # the searched name in the other alphabet is no lead to somebody new: searched first, and as much theirs
+                    settled.add(p.key())
+                    same.add(p.key())
+                    if p.exact and p.value not in report.meta.setdefault("exact_names", []):
+                        from panoptes.names import only_these
+                        report.meta["exact_names"].append(p.value)
+                        only_these(report.meta["exact_names"])
+                    candidates[p.key()] = (p, f"{f.target} → {f.title}", 0.97)
+                    continue
                 if f.confidence < floor and not made and not (p.kind == "company" and registered_in(p.value)):
                     continue
                 if p.kind == "name":
@@ -799,7 +848,7 @@ class Engine:
             t = conf * trust.get(parent, 1.0)
             if any(k in via for k in GUESS_SOURCES) or e.key() in unsettled - settled:
                 t = min(t, 0.6)
-            if e.key() in sure:
+            if e.key() in sure or e.key() in same:
                 t = max(t, 0.9)
             if e.kind == "name" and e.value in tied_names:
                 t = max(t, min(0.95, trust.get(parent, 1.0)))   # tied to the subject's known name: as trusted as

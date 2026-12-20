@@ -34,7 +34,7 @@ OWN_PROBES = {
     "code-search": ("email", "torvalds@linux-foundation.org"), "github-email": ("email", "torvalds@linux-foundation.org"),
     "offshore-leaks": ("name", "Ian Cameron"), "sec-edgar": ("company", "Apple Inc."), "usaspending": ("company", "Boeing"),
     "organisation-records": ("company", "Mozilla Foundation"), "site-breaches": ("domain", "adobe.com"),
-    "harvester": ("domain", "mozilla.org"), "europe-people": ("name", "Manfred Weber"), "web3-identity": ("crypto", "vitalik.eth"),
+    "harvester": ("domain", "mozilla.org"), "web3-identity": ("crypto", "vitalik.eth"),
     "is-races": ("name", "Arnar Pétursson"), "is-intellectual-property": ("company", "Bónus"),
     "is-transport": ("company", "Icelandair ehf."),
     "reykjavik-races": ("name", "Willy Fink"),
@@ -50,6 +50,8 @@ OWN_PROBES = {
     "europe-people": ("name", "Angela Merkel"), "forum-profiles": ("username", "codinghorror"),
     "reddit-history": ("username", "spez"), "archived-accounts": ("username", "amandapalmer"),
     "owned-vehicles": ("company", "Icelandair"), "owned-boats": ("company", "Brim hf."), "homes-and-licences": ("name", "John Smith"),
+    "us-property": ("name", "John Smith"), "civic-records": ("name", "John Smith"), "world-registers": ("name", "John Smith"),
+    "world-companies": ("company", "Atlassian Pty Ltd"), "world-profiles": ("username", "mizchi"), "other-alphabets": ("name", "Сергей Петров"),
     "science-olympiads": ("name", "Sigurður Örn Stefánsson"), "comb-names": ("name", "John Smith"), "email-traces": ("email", "lamby@debian.org"),
 }
 # sources that check thousands of sites: too heavy for a quick health check, run with --all

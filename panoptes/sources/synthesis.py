@@ -10,7 +10,9 @@ country-specific sites the person uses, and name-origin hints (e.g. Icelandic pa
 """
 from __future__ import annotations
 
+import asyncio
 import re
+import time
 from collections import defaultdict
 
 from panoptes.knowledge import doubtful_entities, norm_text
@@ -30,7 +32,22 @@ SWEDISH_SURNAMES = {"andersson", "johansson", "karlsson", "nilsson", "eriksson",
                     "jakobsson", "fredriksson", "danielsson", "henriksson", "lundberg", "håkansson", "nyström"}
 
 
+def _script_origin(name: str) -> tuple[str, float] | None:
+    """An alphabet used in one country says where a name is from; Cyrillic and Arabic are shared, but some letters aren't."""
+    from panoptes.scripts import COUNTRY, script_of
+    script = script_of(name)
+    if script in COUNTRY:
+        return COUNTRY[script], 0.7
+    low = name.lower()
+    if script == "cyrillic":
+        return ("UA", 0.6) if re.search("[іїєґ]|ськ|цьк|^(володимир|олександр|микола|дмитро|михайло|олексій|ольга |наталія)", low) else ("RS", 0.5) if re.search("[ђјљњћџ]", low) else \
+            ("RU", 0.4) if re.search("[ыэъё]", low) else None
+    return ("IR", 0.4) if script == "arabic" and re.search("[پچژگ]", low) else None
+
+
 def _name_origin(name: str) -> tuple[str, float] | None:
+    if not name.isascii() and (found := _script_origin(name)):
+        return found
     parts = name.split()
     if len(parts) < 2:
         return None
@@ -74,8 +91,9 @@ class AliasSource(Source):
         from panoptes.knowledge import ambiguous_handles, owned
         ambiguous = ambiguous_handles(ctx.report) if ctx.report else set()
         aliases: dict[str, dict] = {}
+        tied: dict = {}
         for f in findings_for(ctx, entity):
-            if ambiguous and not owned(ctx.report, f, ambiguous):
+            if ambiguous and not owned(ctx.report, f, ambiguous, tied):
                 continue  # a shared handle: only display names from accounts tied to the subject
             if f.confidence < 0.6 or f.data.get("conflicts_with") or f.source == "profile-metadata":
                 continue  # page <title>s ("x's profile on Site") are not display names
@@ -153,10 +171,11 @@ class LocationSynthesisSource(Source):
             evidence[cc].append(why)
 
         texts: dict[str, tuple[float, str]] = {}
+        tied: dict = {}
         for f in report.findings.values():
             if str(f.target) in doubtful or f.data.get("conflicts_with") or f.confidence < 0.55:
                 continue
-            if ambiguous and not owned(report, f, ambiguous):
+            if ambiguous and not owned(report, f, ambiguous, tied):
                 continue
             is_loc = f.category == "location" or (f.category == "profile" and re.search(r"\blocation\b", f.title, re.I))
             if is_loc and "timezone" not in f.title.lower():
@@ -185,8 +204,13 @@ class LocationSynthesisSource(Source):
                 tld = host.rsplit(".", 1)[-1] if "." in host else ""
                 if f.category in ("web", "news", "record", "company") and len(tld) == 2 and tld not in GENERIC_TLDS:
                     vote(tld, 0.15, f"{f.title} on .{tld} site")
+        until = time.monotonic() + min(ctx.options.source_timeout, ctx.clock.hard_left * 0.6 if ctx.clock else 60) * 0.6
         for text, (w, why) in sorted(texts.items(), key=lambda kv: -kv[1][0])[:12]:
-            res = await nominatim(ctx, "search", {"q": text, "limit": 1, "addressdetails": 1})
+            try:                                # looking places up is slow: what is known by now still gives an answer
+                res = await asyncio.wait_for(nominatim(ctx, "search", {"q": text, "limit": 1, "addressdetails": 1}),
+                                             max(0.5, until - time.monotonic()))
+            except asyncio.TimeoutError:
+                break
             if res:
                 a = res[0].get("address", {})
                 cc = (a.get("country_code") or "").upper()

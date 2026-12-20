@@ -105,7 +105,7 @@ class Clues:
 
     def entities(self) -> list[Entity]:
         """The exact identifiers, searched like anything typed into the search box."""
-        out = ([Entity("name", n) for n in self.names] + [Entity("email", e) for e in self.emails]
+        out = ([Entity("name", n, exact=bool(re.search(rf'["“„]{re.escape(n)}["”“]', self.text))) for n in self.names] + [Entity("email", e) for e in self.emails]
                + [Entity("phone", p) for p in self.phones] + [Entity("username", h) for h in self.handles]
                + [Entity("ip", i) for i in self.ips] + [Entity("domain", d) for d in self.domains])
         for u in self.urls:

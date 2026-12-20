@@ -136,7 +136,10 @@ class GitHubProfileSource(Source):
             None if p.get("_scraped") else
             add("GitHub followers", f"{p.get('followers', 0)} followers / {p.get('public_repos', 0)} public repos"),
         ]
-        if p.get("blog"):
+        mail = re.fullmatch(r"(?:https?://|mailto:)?([\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+)/?", p.get("blog") or "", re.I)
+        if mail and _real_email(mail[1]):                 # some people put their address in the website field
+            out.append(add("Public email", mail[1].lower(), category="email", pivots=[Entity("email", mail[1].lower())]))
+        elif p.get("blog") and not mail:
             blog = p["blog"]
             handle = social_handle(blog)
             piv = [Entity("username", handle)] if handle else [Entity("domain", normalize_domain(blog))]

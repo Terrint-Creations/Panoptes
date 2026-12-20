@@ -229,7 +229,7 @@ def _split(value: Optional[str]) -> Optional[set[str]]:
 
 @app.command()
 def search(
-    targets: Optional[List[str]] = typer.Argument(None, help="Username, email, phone, domain, IP, URL, wallet, VIN, CVE, AS number, file hash or \"Full Name\". Several allowed."),
+    targets: Optional[List[str]] = typer.Argument(None, help="Username, email, phone, domain, IP, URL, wallet, VIN, CVE, AS number, file hash or \"Full Name\" (add --exact for that name only). Several allowed."),
     file: Optional[Path] = typer.Option(None, "--file", "-f", help="Read targets from a text file, one per line (# starts a comment)"),
     type: str = typer.Option("auto", "--type", "-t", help=f"Force target type: auto, all, {', '.join(KINDS)}"),
     depth: int = typer.Option(1, "--depth", "-d", min=0, max=4, help="Pivot hops to follow (0 = target only)"),
@@ -245,6 +245,7 @@ def search(
     perms: bool = typer.Option(False, "--name-perms", help="Turn full names into candidate usernames and search them"),
     no_save: bool = typer.Option(False, "--no-save", help="Don't save this search as a case"),
     case: Optional[str] = typer.Option(None, "--case", help="Case name to save under"),
+    exact: bool = typer.Option(False, "--exact", "-x", help='Names exactly as typed: nobody with another name in between. The same as typing the name in quotation marks in the app'),
     no_coop: bool = typer.Option(False, "--no-coop", help="Don't let sources cross-verify each other with shared facts"),
     no_faces: bool = typer.Option(False, "--no-faces", help="Skip local face detection/matching"),
     no_reverse: bool = typer.Option(False, "--no-reverse-image", help="Skip automated reverse image search (it uploads local photos to Yandex)"),
@@ -281,6 +282,8 @@ def search(
         entities = [e for t in targets for e in (parse_all(t) if type == "all" else [parse_target(t, type)])]
         from panoptes.morsel import expand
         entities = expand(entities)            # a description's exact identifiers are searched as typed
+        if exact:
+            entities = [Entity("name", e.value, exact=True) if e.kind == "name" else e for e in entities]
     except ValueError as exc:
         raise typer.BadParameter(str(exc))
     options = SearchOptions(depth=depth, scope=scope, nsfw=nsfw, verify=not no_verify, include_disputed=disputed, timeout=timeout,

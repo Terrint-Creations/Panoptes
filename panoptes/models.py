@@ -18,6 +18,7 @@ UNION_KEYS = {"exposed", "leaked_fields", "secrets_leaked", "provider_fields"}
 class Entity:
     kind: str
     value: str
+    exact: bool = field(default=False, compare=False, repr=False)     # a name typed in quotation marks: this name and no other
 
     def key(self) -> tuple[str, str]:
         return self._key
@@ -90,7 +91,8 @@ class Finding:
         return list(self.evidence) + [Evidence(s, self.url, self.confidence) for s in sorted(self.sources - known)]
 
     def lineage(self) -> set[tuple[str, str | None]]:
-        return _lineage(self.all_evidence(), self.category)
+        # A fact taken out of a finding has the witness that finding had: it isn't a second one.
+        return _lineage(self.all_evidence(), self.data.get("from_category") or self.category)
 
     @property
     def independent(self) -> int:

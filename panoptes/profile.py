@@ -311,8 +311,12 @@ def route(f: Finding, doubtful: set[str]) -> str:
     return CATEGORY_SECTION.get(cat, "details")
 
 
+US_STATES = set("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA WA WV WI WY".split())
+
+
 def _item_key(section: str, f: Finding) -> tuple[str, str, str]:
     """(dedup key, label, value) for a finding in a section."""
+    from panoptes.sources.interests import country_name
     v = f.value.strip()
     if section in ("accounts", "social", "gaming", "dev"):
         label = re.sub(r"\s*\((user|channel|profile)\)$", "", f.title, flags=re.I)
@@ -332,11 +336,15 @@ def _item_key(section: str, f: Finding) -> tuple[str, str, str]:
     if section == "identity" and (f.category == "alias" or (f.category in ("profile", "key")
                                                              and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)))):
         is_name = f.category != "alias" and len(v.split()) >= 2
+        if f.category == "alias" and f.title.startswith(("Name in ", "Name as ", "Possible spelling")):
+            return "name:" + _fold(v), f.title, v
         return "name:" + _fold(v), "Name" if is_name else "Alias / display name", v
     if section == "places" and f.category in ("location", "address") or (section == "places" and PLACE_TITLE.search(f.title)):
         label = "Address" if f.category == "address" or "address" in f.title.lower() else "Place"
         if re.search(r"time ?zone", f.title, re.I):
             label = "Time zone"
+        if re.fullmatch(r"[A-Z]{2}", v) and v not in US_STATES and label == "Place":
+            v = country_name(v) or v          # "JP" and "Japan" are one place
         return f"place:{label}:{_fold(v)}", label, v
     if section == "media" and f.category in ("image", "face"):
         return "img:" + _url_key((f.url or v).split("?")[0]), f.title, v
@@ -393,14 +401,14 @@ def data_facts(f: Finding) -> list[Finding]:
             v = re.sub(r"\s+", " ", v).strip()
             if not v or len(v) > 600 or _SKIP_FACT.match(v) or (label == "Display name" and len(v) < 2):
                 continue
-            if label == "Location" and f.category == "location":
+            if label == "Location" and f.category == "location" or label == "Bio" and f.category == "breach":
                 continue
             title = f"{platform} {label.lower()}" if platform and label not in ("Display name",) else label
             if label == "Display name":
                 title = f"{platform} display name" if platform else "Display name"
             out.append(Finding(category=cat, title=title, value=v[:600], source=f.source, target=f.target,
                                confidence=round(f.confidence * 0.95, 3), url=f.url, sources=set(f.sources),
-                               data={"from_finding": f.title}))
+                               data={"from_finding": f.title, "from_category": f.category}))
             break
     return out
 
@@ -587,6 +595,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
     # Only names that correlation actually voted for are "Name"; any other display name is an alias.
     voted = {_fold(f.value) for f in synthesized if f.category == "summary" and f.title == "Name"}
     voted |= {_fold(e.value) for e, d, _ in list(report.entities.values()) if e.kind == "name" and d == 0}
+    tied: dict = {}
     for f in findings:
         sec = route(f, doubtful)
         key, label, value = _item_key(sec, f)
@@ -599,7 +608,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
                                                         "vehicles", "finance", "infra"):
             sec, key, label = "work", f"org:{f.target}:{key}", f"{f.target.value}: {f.title}"     # the employer's, not the person's
         conf = None
-        if who.of(f) is None and ambiguous and sec not in ("unverified", "accounts") and not owned(report, f, ambiguous):
+        if who.of(f) is None and ambiguous and sec not in ("unverified", "accounts") and not owned(report, f, ambiguous, tied):
             # A handle several people use: details from accounts not tied to the subject may be a namesake's.
             conf = round(f.confidence * 0.6, 3)
         item = add(sec, key, label, value, f, conf=conf)
@@ -652,7 +661,7 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
         "name": thing or top("identity", "Name"),
         "thing": thing,
         "place": top("places", "Place", 0.45) or top("places", "Address", 0.45),       # under the name: not a namesake's
-        "time_zone": (top("places", "Time zone") or "").split(" - ")[0] or None,
+        "time_zone": (top("places", "Time zone", 0.3) or "").split(" - ")[0] or None,
         "accounts": accounts,
         "emails": sum(1 for s in sections if s.key == "contact" for i in s.items if i.label == "Email"),
         "phones": sum(1 for s in sections if s.key == "contact" for i in s.items if i.label == "Phone"),

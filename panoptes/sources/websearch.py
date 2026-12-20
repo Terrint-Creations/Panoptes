@@ -200,7 +200,12 @@ class WebSearchSource(Source):
             from panoptes.sources.localpress import local_queries
             out.append(("Local web", f"{q} site:.{country.lower()}"))
             out += local_queries(q, country)
-        if _ascii(v) != v:
+        from panoptes import scripts
+        if entity.kind == "name" and scripts.script_of(v) != "latin":
+            out += [("Web mention (in Latin letters)", f'"{x}"') for x in scripts.latin_forms(v)[:2]]
+        elif entity.kind == "name":
+            out += [("Web mention (in Cyrillic)", f'"{x}"') for x in scripts.home_forms(v, country)]
+        if _ascii(v) != v and len(_ascii(v)) >= len(v) - 1:
             out.append(("Web mention (no accents)", f'"{_ascii(v)}"'))
         from panoptes.names import written_forms
         for label, form in written_forms(v, country):

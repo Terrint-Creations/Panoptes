@@ -12,13 +12,11 @@ Design rules (so cooperation can't snowball into nonsense):
 from __future__ import annotations
 
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 
 from panoptes.evidence import families, family, independent, page
 from panoptes.models import Entity, Finding, Report, combine_confidence
-from panoptes.models import translit
 
 # Sources whose links/emails are declared by the account owner themselves (not inferred).
 OWNER_DECLARED = {"github", "platform-profiles", "gravatar", "link-pages", "social-profiles", "pgp-keys"}
@@ -27,8 +25,8 @@ GENERIC_NAMES = {"admin", "user", "test", "unknown", "anonymous", "me", "officia
 
 
 def norm_text(s: str) -> str:
-    s = unicodedata.normalize("NFKD", translit(s or "")).encode("ascii", "ignore").decode().lower()
-    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9@.\- ]+", " ", s)).strip()
+    from panoptes.scripts import keep_letters
+    return re.sub(r"\s+", " ", re.sub(r"[^\w@.\- ]+|_", " ", keep_letters(s or ""))).strip()
 
 
 @dataclass
@@ -211,8 +209,9 @@ class Knowledge:
             o = norm_text(other).split()
             if kind == "name" and len(o) == len(d) and o[:-1] == d[:-1] and o[-1] != d[-1] and o[-1].startswith(d[-1]):
                 return None
+        from panoptes.names import is_quoted
         for n in self.trusted_values("name"):
-            if _extends(d, norm_text(n).split()):
+            if _extends(d, norm_text(n).split()) and not is_quoted(n):
                 return n
         return None
 
@@ -260,7 +259,10 @@ NOT_NAME_WORDS = {
 def looks_like_name(text: str) -> bool:
     """A person's name: 2-5 words, letters only, no initials, none of them a job, brand or filler word.
     'Jane Mary Doe' yes; 'Jane Doe Photographer', 'Jane D.', 'Jane Doe | Studio' no."""
+    from panoptes.scripts import east_asian_name
     words = re.split(r"\s+", re.sub(r"\s\(@.*$", "", text.strip()))
+    if not text.isascii() and east_asian_name(words[0]) and len(words) == 1:
+        return True
     if not 2 <= len(words) <= 5:
         return False
     for w in words:
@@ -380,18 +382,30 @@ def ambiguous_handles(report: Report) -> set[str]:
     return out
 
 
-def corroborated_hosts(report: Report, target: str) -> set[str]:
-    """Platforms whose account for this handle is independently tied to the subject."""
-    return {_host(f.url) for f in report.findings.values()
-            if str(f.target) == target and f.data.get("corroborated_by") and f.url}
+def corroborated_hosts(report: Report) -> dict[str, set[str]]:
+    """For each handle, the platforms whose account for it is independently tied to the subject."""
+    out: dict[str, set[str]] = {}
+    for f in report.findings.values():
+        if f.url and f.data.get("corroborated_by"):
+            out.setdefault(str(f.target), set()).add(_host(f.url))
+    return out
 
 
-def owned(report: Report, f: Finding, ambiguous: set[str]) -> bool:
-    """Can we trust that this finding is about the subject (for following its leads)?"""
+def owned(report: Report, f: Finding, ambiguous: set[str], tied: dict | None = None) -> bool:
+    """Can we trust that this finding is about the subject (for following its leads)? Going through a whole report, pass the
+    same empty dict as `tied` each time: the report is then read once instead of once per finding."""
     t = str(f.target)
     if t not in ambiguous:
         return True
-    return bool(f.data.get("corroborated_by")) or (f.url and _host(f.url) in corroborated_hosts(report, t))
+    if f.data.get("corroborated_by"):
+        return True
+    if not f.url:
+        return False
+    if tied is None:
+        tied = {}
+    if "" not in tied:
+        tied.update(corroborated_hosts(report), **{"": set()})
+    return _host(f.url) in tied.get(t, ())
 
 
 LINKING_EVIDENCE = ("name '", "email '", "phone '", "domain '", "username '", "same face as")

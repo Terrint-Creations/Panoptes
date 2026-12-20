@@ -603,7 +603,7 @@ class SettingsDialog(QDialog):
 class InvestigationDialog(QDialog):
     """The full-investigation form: everything known about a subject, every capability switched on."""
 
-    FIELDS = [("name", "Full name", "Jane Doe"), ("username", "Usernames", "jdoe, jane_d"),
+    FIELDS = [("name", "Full name", "Jane Doe  (in quotation marks: only that name, not Jane Ann Doe)"), ("username", "Usernames", "jdoe, jane_d"),
               ("email", "Emails", "jane@example.com"), ("phone", "Phone numbers", "+1 555 010 0000"),
               ("domain", "Websites / domains", "example.com"), ("ip", "IP addresses", "203.0.113.7"),
               ("company", "Companies / organisations", "Acme Ltd; Example Inc  (separate with ;)"),
@@ -616,7 +616,7 @@ class InvestigationDialog(QDialog):
               ("licence", "Tourism or aviation licences (Iceland)", "IS-001, IS.ATO-001"),
               ("link", "Links to posts or pages", "https://x.com/jdoe/status/…, a short link, a Discord invite"),
               ("tracker", "Tracking IDs", "ca-pub-…, G-…, UA-…, GTM-…"), ("iban", "Bank accounts (IBAN)", "IS14 0159 2600 …"),
-              ("id-number", "National ID numbers", "kennitala, personnummer, CPR"),
+              ("id-number", "National ID numbers", "kennitala, personnummer, CPF, CURP, codice fiscale, NIK, PAN…"),
               ("hash", "File hashes", "MD5 / SHA-1 / SHA-256"), ("asn", "Networks (AS numbers)", "AS13335"),
               ("cve", "Vulnerabilities", "CVE-2021-44228")]
     SEMICOLON = {"company", "location"}
@@ -1002,10 +1002,11 @@ class MainWindow(QMainWindow):
         row.addSpacing(12)
         self.target = TargetField()
         self.target.setObjectName("target")
-        self.target.setPlaceholderText("username, email, phone, number plate, flight, domain, IP, company, \"Full Name\" - or "
+        self.target.setPlaceholderText("name, username, email, phone, number plate, flight, domain, IP, company - or "
                                        "what you know: \"Anna, climbs, around Bergen, born about 1992\"")
         self.target.setToolTip("Enter adds the target and lets you type the next one (the same as typing ;)\n"
-                               "Ctrl+Enter or the Search button starts the search\n\nA description is read into clues: exact identifiers "
+                               "Ctrl+Enter or the Search button starts the search\n\n"
+                               "Put a name in quotation marks to get that name only: \"Jane Doe\" leaves out Jane Ann Doe\n\nA description is read into clues: exact identifiers "
                                "in it are searched, and everyone found is scored against the rest")
         self.target.submitted.connect(self.start_search)
         row.addWidget(self.target, 1)

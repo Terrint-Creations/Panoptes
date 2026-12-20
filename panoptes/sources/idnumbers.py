@@ -15,7 +15,10 @@ COUNTRIES = {"IS": "Iceland", "SE": "Sweden", "NO": "Norway", "DK": "Denmark", "
              "FR": "France", "ES": "Spain", "PT": "Portugal", "IT": "Italy", "AT": "Austria", "CH": "Switzerland", "CZ": "Czechia",
              "SK": "Slovakia", "HU": "Hungary", "RO": "Romania", "BG": "Bulgaria", "GR": "Greece", "HR": "Croatia", "SI": "Slovenia",
              "LU": "Luxembourg", "MT": "Malta", "CY": "Cyprus", "FO": "the Faroe Islands", "GL": "Greenland", "LI": "Liechtenstein",
-             "TR": "Turkey", "UA": "Ukraine", "RS": "Serbia"}
+             "TR": "Turkey", "UA": "Ukraine", "RS": "Serbia", "CN": "China", "TW": "Taiwan", "HK": "Hong Kong", "IN": "India", "MX": "Mexico",
+             "LK": "Sri Lanka", "CL": "Chile", "KR": "South Korea", "MY": "Malaysia", "ID": "Indonesia", "ZA": "South Africa",
+             "YU": "the former Yugoslavia", "TH": "Thailand", "PK": "Pakistan", "EG": "Egypt", "BR": "Brazil", "AR": "Argentina", "KZ": "Kazakhstan",
+             "KW": "Kuwait", "VN": "Vietnam", "US": "the United States", "CA": "Canada", "AE": "the United Arab Emirates"}
 
 
 def _date(y: int, m: int, d: int) -> str | None:
@@ -100,7 +103,8 @@ def readings(value: str) -> list[dict]:
         if "-" in v and n[6] in "012" and (1101 - _sum(n, (1, 6, 3, 7, 9, 10, 5, 8, 4, 2))) % 11 == int(n[10]):
             if born := _date(1800 + 100 * int(n[6]) + int(n[4:6]), int(n[2:4]), int(n[:2])):
                 add("LV", "personas kods", born)
-    return out
+    from panoptes.idworld import world_readings
+    return out + world_readings(v if value.strip() != value.strip().lower() else value.strip())
 
 
 def valid_iban(value: str) -> bool:
@@ -124,8 +128,9 @@ BANKS = {"IS01": "Landsbankinn", "IS03": "Arion banki", "IS05": "Íslandsbanki",
 class IdNumberSource(Source):
     name = "id-numbers"
     kinds = ("id-number", "iban")
-    description = ("National ID numbers (Iceland, the Nordic and Baltic countries, Poland) and IBANs, read on this computer: birth "
-                   "date, sex, country, bank. Nothing is sent out, except that a company's number is looked up in the company register")
+    description = ("National ID numbers of 45 countries on every continent (Iceland and the Nordic countries to China, India, Brazil, South Africa and the United "
+                   "States) and IBANs, read on this computer: birth date, sex, place of issue, country, bank. Nothing is sent out, except that a company's number is "
+                   "looked up in the company register of Iceland or Brazil")
 
     def _f(self, e, cat, title, value, conf=0.97, pivots=(), url=None, **data) -> Finding:
         return Finding(category=cat, title=title, value=value, url=url, source=self.name, target=e, confidence=conf,
@@ -156,13 +161,48 @@ class IdNumberSource(Source):
             conf = (0.95 if sure == 1 else 0.7) if x["checked"] else 0.2 if sure else 0.6
             firm = x["what"] == "company"
             yield self._f(entity, "record", "ID number", f"{x['type']}, {COUNTRIES[x['country']]}", conf,
-                          note="" if x["checked"] else "fits the form; Danish numbers have no check digit")
-            yield self._f(entity, "record" if firm else "profile", "Registered" if firm else f"Born ({x['type']})", x["born"], conf)
+                          note="; ".join(v for v in (x.get("note"), "" if x["checked"] else "fits the form, which has no check digit to prove it") if v))
+            if x["born"]:
+                yield self._f(entity, "record" if firm else "profile", "Registered" if firm else f"Born ({x['type']})", x["born"], conf)
+            if x.get("place"):
+                yield self._f(entity, "profile", f"Place in the number ({x['type']})", x["place"], conf, country=COUNTRIES[x["country"]])
             if x["sex"]:
                 yield self._f(entity, "profile", "Sex in the register", x["sex"], conf)
-            if firm:
+            if firm and x["country"] == "BR":
+                async for f in self._brazil(re.sub(r"\D", "", number), entity, ctx):
+                    yield f
+            elif firm and x["country"] == "IS":
                 async for f in self._company(re.sub(r"\D", "", number), entity, ctx):
                     yield f
+
+    async def _brazil(self, cnpj: str, e: Entity, ctx: Context):
+        """A Brazilian company, its address, phone and partners, from the open copy of the federal register."""
+        from panoptes.sources.base import API_HEADERS, patient_get
+        try:
+            r = await patient_get(ctx, f"https://brasilapi.com.br/api/cnpj/v1/{cnpj}", headers=API_HEADERS, timeout=30)
+            d = r.json() if r.status_code == 200 else {}
+        except (httpx.HTTPError, ValueError):
+            return
+        if not d.get("razao_social"):
+            return
+        url = f"https://brasilapi.com.br/api/cnpj/v1/{cnpj}"
+        street = " ".join(str(d.get(k) or "").strip() for k in ("descricao_tipo_de_logradouro", "logradouro")).strip()
+        where = ", ".join(x for x in (street, str(d.get("numero") or ""), d.get("bairro") or "", d.get("municipio") or "", d.get("uf") or "", "Brazil") if x)
+        yield self._f(e, "company", "Brazilian company (register)", d["razao_social"], 0.97, [Entity("company", d["razao_social"])], url, trading_name=d.get("nome_fantasia"),
+                      founded=d.get("data_inicio_atividade"), status=d.get("descricao_situacao_cadastral"), activity=d.get("cnae_fiscal_descricao"))
+        yield self._f(e, "location", "Company address (Brazilian register)", where, 0.95, [Entity("location", where)], url)
+        if d.get("email"):
+            yield self._f(e, "email", "Company email (Brazilian register)", d["email"].lower(), 0.9, [Entity("email", d["email"].lower())], url)
+        for k in ("ddd_telefone_1", "ddd_telefone_2"):
+            digits = re.sub(r"\D", "", str(d.get(k) or ""))
+            if len(digits) in (10, 11):
+                phone = f"+55 {digits[:2]} {digits[2:]}"
+                yield self._f(e, "phone", "Company phone (Brazilian register)", phone, 0.9, [Entity("phone", phone)], url)
+        for p in (d.get("qsa") or [])[:20]:
+            who = str(p.get("nome_socio") or "").title()
+            if who:
+                yield self._f(e, "relationship", "Partner (Brazilian register)", who, 0.9, [Entity("name", who)] if p.get("identificador_de_socio") == 2 else [], url,
+                              role=p.get("qualificacao_socio"), since=p.get("data_entrada_sociedade"), age=p.get("faixa_etaria"))
 
     async def _company(self, kt: str, e: Entity, ctx: Context):
         from panoptes.sources.registries import HEADERS, IcelandRegistrySource, _text, parse_is_company

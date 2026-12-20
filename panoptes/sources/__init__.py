@@ -5,7 +5,8 @@ from panoptes.sources.archives import ArchivedAccountsSource, RedditHistorySourc
 from panoptes.sources.flights import AircraftSource, FlightSource
 from panoptes.sources.vehicles import OwnedVehiclesSource, VehicleRegisterSource
 from panoptes.sources.boats import OwnedBoatsSource, ShipRegisterSource
-from panoptes.sources.homes import HomesSource
+from panoptes.sources.alphabets import AlphabetSource
+from panoptes.sources.homes import CivicRecordsSource, HomesSource
 from panoptes.sources.accounts import AccountsSource, WalledAccountsSource
 from panoptes.sources.base import Context, SearchOptions, Source
 from panoptes.sources.breaches import (BreachDirectorySource, CombNameSource, LeakLookupSource, CombSource, HIBPSource, InfostealerSource, LeakCheckSource, XposedOrNotSource)
@@ -69,11 +70,14 @@ from panoptes.sources.iceland_open import (IntellectualPropertySource, RaceResul
                                            TransportSource)
 from panoptes.sources.idnumbers import IdNumberSource
 from panoptes.sources.links import AdAccountSource, LinkSource
+from panoptes.sources.property import PropertyOwnersSource
 from panoptes.sources.uk_fleet import UKFleetSource
 from panoptes.sources.userscan import EmailScanSource, ProfileScanSource
 from panoptes.sources.leakdb import (CombUsernameSource, DeHashedSource, IntelXSource, LeakCheckProSource,
                                      SnusbaseSource)
 from panoptes.sources.social_login import FacebookSearchSource, InstagramSearchSource, LinkedInSearchSource
+from panoptes.sources.world import WorldCompaniesSource, WorldRegistersSource
+from panoptes.sources.worldprofiles import WorldProfilesSource
 from panoptes.sources.websearch import CorrelatedSearchSource, NewsSource, PublicRecordsSource, WebSearchSource
 
 SOURCES: list[Source] = [
@@ -84,7 +88,7 @@ SOURCES: list[Source] = [
     EmailDiscoverySource(), AliasSource(), DevRegistriesSource(), ProfileHistorySource(), FacebookSource(),
     LinkedInSource(), SteamSource(), GamingSource(), SocialDiscoverySource(), FacebookSearchSource(),
     LinkedInSearchSource(), InstagramSearchSource(), CommunityProfilesSource(), InterestProfilesSource(),
-    PackageAuthorsSource(), Web3IdentitySource(),
+    PackageAuthorsSource(), Web3IdentitySource(), WorldProfilesSource(),
     # search engines, news, public records
     WebSearchSource(), CorrelatedSearchSource(), NewsSource(), PublicRecordsSource(),
     # email
@@ -92,7 +96,7 @@ SOURCES: list[Source] = [
     GitHubEmailSource(), PGPKeySource(), XposedOrNotSource(), HIBPSource(), CombSource(), CombUsernameSource(), ProtonSource(),
     DeHashedSource(), SnusbaseSource(), LeakCheckProSource(), IntelXSource(), EmailFootprintSource(), ExposureInferenceSource(),
     # phone / name
-    PhoneInfoSource(), PhoneRegistrationSource(), NumverifySource(), PhoneLeadsSource(), NameUsernamesSource(),
+    PhoneInfoSource(), PhoneRegistrationSource(), NumverifySource(), PhoneLeadsSource(), NameUsernamesSource(), AlphabetSource(),
     NameLeadsSource(), NameDirectorySource(), WikidataSource(), WhitePagesSource(), USPeopleSource(), SocialPageReaderSource(), PublishedWorksSource(), PursuitsSource(), IcelandSource(), IcelandLocalSource(), BritainSource(), GermanySource(), NordicSource(), EuropeSource(), ForumProfilesSource(), EmailTracesSource(), ClueSearchSource(),
     # companies & people networks
     SexOffenderRegistrySource(), USRecordsSource(), USOpenRecordsSource(), OffshoreLeaksSource(), USASpendingSource(),
@@ -109,7 +113,8 @@ SOURCES: list[Source] = [
     GeoIPSource(), RDAPIPSource(), InternetDBSource(), IPReputationSource(), AbuseReportsSource(), ReverseDNSSource(), ReverseIPSource(), VulnIntelSource(), ASNSource(),
     # cars, aircraft, flights
     VehicleRegisterSource(), AircraftSource(), FlightSource(), OwnedVehiclesSource(),
-    ShipRegisterSource(), UKFleetSource(), OwnedBoatsSource(), HomesSource(), AtAddressSource(),
+    ShipRegisterSource(), UKFleetSource(), OwnedBoatsSource(), HomesSource(), PropertyOwnersSource(), AtAddressSource(),
+    CivicRecordsSource(), WorldRegistersSource(), WorldCompaniesSource(),
     IcelandLandSource(), ReykjavikSource(), ReykjavikRaceSource(), TourismSource(), TransportSource(), AddressRegistersSource(),
     RaceResultsSource(), IntellectualPropertySource(),
     # links, tracking IDs, ID and account numbers

@@ -208,8 +208,10 @@ class ProfileMetadataSource(Source):
     max_pages = 40
 
     async def search(self, entity: Entity, ctx: Context):
+        # Whichever source reported an account first, its page is read - unless a reader made for that site already has the picture.
+        pictured = {f.data.get("profile") for f in findings_for(ctx, entity, "image")}
         accounts = sorted((f for f in findings_for(ctx, entity, "account") if f.url and f.confidence >= 0.6
-                           and f.source == "accounts"), key=lambda f: -f.confidence)[: self.max_pages]
+                           and (f.source == "accounts" or "accounts" in f.sources and f.url not in pictured)), key=lambda f: -f.confidence)[: self.max_pages]
         if not accounts:
             return
         ctx.progress(self.name, entity, 0, len(accounts))

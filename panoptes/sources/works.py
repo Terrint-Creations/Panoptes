@@ -7,27 +7,43 @@ from __future__ import annotations
 
 import asyncio
 import re
-import unicodedata
 import xml.etree.ElementTree as ET
 from urllib.parse import quote
 
 import httpx
 
-from panoptes.models import Entity, Finding, translit
+from panoptes.models import Entity, Finding
+from panoptes.scripts import east_asian_name, keep_letters, same_across
 from panoptes.sources.base import API_HEADERS, Context, Source, extract_emails, patient_get
 from panoptes.sources.exposure import strip_legal
 
 
 def _fold(s: str) -> str:
-    s = unicodedata.normalize("NFKD", translit((s or "").lower()))
-    s = " ".join(re.sub(r"[^a-z0-9 ]", " ", "".join(c for c in s if not unicodedata.combining(c))).split())
+    s = " ".join(re.sub(r"[^\w ]|_", " ", keep_letters(s or "")).split())
     return re.sub(r"asson\b", "ason", s)           # 'Bragasson' and 'Bragason' are one name, differently spelled
 
 
 def same_person(a: str, b: str) -> bool:
-    """First and last name agree in full ('Anna B. Smith' is 'Anna Smith'; 'A Smith' isn't)."""
+    """First and last name agree in full ('Anna B. Smith' is 'Anna Smith'; 'A Smith' isn't). The same name in another
+    alphabet agrees too ('Сергей Петров' is 'Sergei Petrov')."""
+    if not (a.isascii() and b.isascii()):
+        if east_asian_name(a) and east_asian_name(b):
+            return _fold(a).replace(" ", "") == _fold(b).replace(" ", "")
+        across = same_across(a, b)
+        if across is not None:
+            return across
     x, y = _fold(a).split(), _fold(b).split()
+    if _cyrillic_order(x, y):
+        return True
     return len(x) >= 2 and len(y) >= 2 and x[0] == y[0] and x[-1] == y[-1] and len(x[0]) > 1
+
+
+def _cyrillic_order(x: list[str], y: list[str]) -> bool:
+    """'Петров Иван Сергеевич' is 'Иван Петров': registers put the family name first."""
+    if min(len(x), len(y)) < 2 or not re.match("[а-яіїєґ]", x[0]):
+        return False
+    small, large = sorted((x, y), key=len)
+    return set(small) <= set(large)
 
 
 def same_one(shown: str, name: str) -> bool:

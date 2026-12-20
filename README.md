@@ -86,9 +86,10 @@ Optional extras: `gui`, `email` (Holehe), `scan` (user-scanner), `phone` (Ignora
 | **Profile deep-parse** | Blackbird/Maigret-style page metadata; Keybase proofs, Mastodon, HN, GitLab, Dev.to, Chess.com APIs; Linktree-style link pages |
 | **X / Twitter** | twint forks / birdwatcher: profile, recent tweets, who they mention, shared links, posting-hour timezone (no login; cookies optional) |
 | **Profiles behind a username** | user-scanner: some 2,300 checks that read name, place, age, links and join date, each hit re-checked with a made-up name |
+| **Profiles in Asia and Eastern Europe** (original) | Qiita, note, Zenn, Hatena, Ameba, Velog, Naver Blog, Tistory, Brunch, V2EX, Bangumi, Luogu, PIXNET, Plurk, CodeChef, GeeksforGeeks, HackerEarth, Habr, Pikabu, DOU and more |
 | **Links** | Unfurl-style: when a post was made, read from its ID (also when deleted), who posted it, where short links lead, Discord inviters, page authors and dates |
 | **Tracking IDs & ad accounts** | Other sites with the same Analytics, Tag Manager or AdSense ID, and the legal name Google pays for a site's ads |
-| **ID numbers & IBANs** | Nordic, Baltic and Polish ID numbers and bank accounts, read on this computer only |
+| **ID numbers & IBANs** | ID numbers of 45 countries (birth date, sex, place of issue) and bank accounts, read on this computer only |
 | **Instagram** | Toutatis + Instaloader: profile, business contacts, post locations/mentions/tags; with a session, hidden contact fields + obfuscated recovery email/phone |
 | **TikTok, Telegram, Reddit** | Public profile parsing; Reddit (app keys) adds top communities and an activity-hour timezone |
 | **Email → accounts** | Holehe (121 modules) + user-scanner (about 60 more sites) + Blackbird email checks; Gravatar, GitHub, PGP keyservers, public Google Calendar (GHunt-style) |
@@ -103,6 +104,10 @@ Optional extras: `gui`, `email` (Holehe), `scan` (user-scanner), `phone` (Ignora
 | **GEOINT** | GEOINT toolkits / Geo-Sleuth / SunCalc: geocoding, nearby landmarks, time zone, elevation, sun position & shadows, historical weather at a photo's capture time, satellite/street-level links, WiGLE Wi-Fi geolocation |
 | **Companies & power networks** | OpenCorporates, GLEIF, SEC EDGAR, UK Companies House (officers + appointments), OpenSanctions, LittleSis (the data behind **Oligrapher**) |
 | **National company registers** (original) | Iceland, Norway, Denmark, Finland, France, Czech Republic, Slovakia, Estonia and Latvia, free: address, founding date, website, board, managers and beneficial owners (birth month, share). The subject's own roles are picked out; France and Latvia also list every company a person runs |
+| **US homes by owner** (original) | Land registers of 12 whole states and 9 large counties or cities by owner's name: address, where the owner's post goes, co-owner, value, year built |
+| **US city and state records** (original) | 60 open tables by name: payrolls, pensions, businesses and their officers, notaries and other licences, donors, permits, jail bookings, births, marriages, deaths |
+| **Registers worldwide** (original) | Israel, Australia, New Zealand, Singapore, Taiwan, India, Japan, Brazil, Colombia, Canada and Ireland: licences, company directors, charity officers, candidates, public pay, burials |
+| **Names in every alphabet** (original) | Cyrillic, Greek, Hebrew, Arabic, Chinese, Japanese, Korean, Georgian and Armenian names are compared as written and searched in Latin letters too |
 | **Icelandic licences** | Current and cancelled travel agency and day tour licences, trade names, air operator certificates, flight training organisations and driving schools |
 | **Icelandic land and city records** | HMS addresses, land numbers and parcel areas. Reykjavík building districts, conservation records, institutions, sports facilities, parks, named buildings, heritage sites and public art |
 | **Icelandic races, trademarks and patents** | Race results since 2013 by name, with birth year and club; marks, patents and designs by owner or inventor |
@@ -201,6 +206,8 @@ panoptes search johndoe                         # type auto-detected
 panoptes search jane@x.com -d 2 -o report.html
 panoptes search "40.6892, -74.0445"             # GEOINT for coordinates
 panoptes search "Acme Holdings Ltd"             # company
+panoptes search "Jane Doe" --exact              # that name only, not Jane Ann Doe (quotation marks in the app)
+panoptes search "山田太郎" "Сергей Петров"        # names in any alphabet
 panoptes search "Anna, climbs, around Bergen, born about 1992"   # a description: clues searched together, candidates ranked
 panoptes cases brief 3                          # who it most likely is, how sure, who else, what's missing
 panoptes search photo.jpg                       # metadata, GPS → GEOINT, faces, reverse search

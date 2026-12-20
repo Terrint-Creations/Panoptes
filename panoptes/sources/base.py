@@ -396,9 +396,24 @@ IGNORED_EMAIL_PARTS = ("example.", "@sentry", "noreply", "no-reply", "@email.com
 TRACKER = re.compile(r"^[0-9a-f]{24,}@|@(?:[\w-]+\.)*(?:ingest|error-tracking)\.")
 
 
-def extract_emails(text: str) -> set[str]:
+# The licence notes of fonts and scripts built into a page ('Copyright 2012 Jane Testman (jane@fonts.example), with Reserved Font
+# Name...') name whoever made those, not whoever has the site.
+STYLES = re.compile(r"<style\b.*?</style>", re.S | re.I)
+LICENCE_NOTE = re.compile(r"/\*(?:(?!\*/).)*?(?:copyright|licen[cs]e|\(c\)|@author|reserved font)(?:(?!\*/).)*\*/", re.S | re.I)
+
+
+def code_emails(html: str) -> set[str]:
+    """Addresses that stand only in a page's styles or in the licence notes of its scripts."""
+    hidden = " ".join(STYLES.findall(html or "") + LICENCE_NOTE.findall(html or ""))
+    return extract_emails(hidden, plain=True) - extract_emails(html) if "@" in hidden else set()
+
+
+def extract_emails(text: str, plain: bool = False) -> set[str]:
     out = set()
-    for m in EMAIL_IN_TEXT.findall(text or ""):
+    text = text or ""
+    if not plain and "<" in text:
+        text = LICENCE_NOTE.sub(" ", STYLES.sub(" ", text))
+    for m in EMAIL_IN_TEXT.findall(text):
         low = m.lower().strip(".")
         if not any(bad in low for bad in IGNORED_EMAIL_PARTS) and not TRACKER.search(low):
             out.add(low)

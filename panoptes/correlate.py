@@ -81,11 +81,11 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     # guessed handles nothing has tied to the subject don't vote on who the subject is
     from panoptes.profile import unconfirmed_guesses
     excluded = doubtful | unconfirmed_guesses(report) | employers(report)
-    ambiguous = ambiguous_handles(report)
+    ambiguous, tied = ambiguous_handles(report), {}
     for f in findings:
         if f.category in ("summary", "insight") or str(f.target) in excluded:
             continue
-        if ambiguous and not owned(report, f, ambiguous):
+        if ambiguous and not owned(report, f, ambiguous, tied):
             continue  # a shared handle: other people's profiles don't describe the subject
         if f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
             # one vote per *platform* ("Codewars name", "GitHub name"), not per Panoptes module
@@ -95,7 +95,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
             if p.kind == "name" and f.category in ("profile", "person") and NAME_TITLE.search(re.sub(r"\(.*?\)", " ", f.title)):
                 vote(names, p.value, re.sub(r"\s*(real |display |full )?name$", "", f.title, flags=re.I) or f.source, True)
         if f.category == "location" or (f.category == "profile" and LOCATION_TITLE.search(f.title)):
-            if f.category == "location" and "GPS" in f.title:
+            if f.category == "location" and ("GPS" in f.title or re.search(r"time ?zone", f.title, re.I)):      # 'UTC-5' isn't a place
                 continue
             for s in families(f.sources):        # readers of one page have one vote between them
                 vote(locations, f.value, s)
@@ -136,7 +136,7 @@ def correlate(report: Report, mutate: bool = True) -> list[Finding]:
     for e in entities:
         by_kind[e.kind].add(e.value)
     for f in findings:
-        if str(f.target) in excluded or (ambiguous and not owned(report, f, ambiguous)):
+        if str(f.target) in excluded or (ambiguous and not owned(report, f, ambiguous, tied)):
             continue
         if f.target.kind == "ip":
             continue  # network owners' contacts, not the subject's

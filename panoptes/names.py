@@ -6,6 +6,7 @@ becomes an initial."""
 from __future__ import annotations
 
 import re
+from contextvars import ContextVar
 
 # first names whose vowel or ending changes: nominative -> (accusative, dative, genitive)
 IRREGULAR = {
@@ -130,6 +131,8 @@ def listed_forms(name: str) -> list[tuple[str, str]]:
     """(form, what it leaves out) for each way a register may list somebody, the fullest first. Somebody with a
     patronymic and a family name is often listed under only one of them."""
     parts, right = name.split(), respelled(name)
+    if is_quoted(name):
+        return [(name, "")]
     out = [(name, "")]
     if right != name:
         out.append((right, ""))
@@ -148,7 +151,7 @@ def icelandic(name: str, country: str | None = None) -> bool:
 def shortened(name: str) -> list[str]:
     """'Helgi Páll Árnason' is also listed as 'Helgi P. Árnason' and 'Helgi Árnason'."""
     parts = name.split()
-    if len(parts) < 3:
+    if len(parts) < 3 or is_quoted(name):
         return []
     return [f"{parts[0]} {' '.join(p[0] + '.' for p in parts[1:-1])} {parts[-1]}", f"{parts[0]} {parts[-1]}"]
 
@@ -158,7 +161,7 @@ def written_forms(name: str, country: str | None = None) -> list[tuple[str, str]
     out = [("Web mention (declined)", x) for x in (declined(name) if icelandic(name, country) else [])]
     if respelled(name) != name:
         out.insert(0, ("Web mention (patronymic as usually spelled)", respelled(name)))
-    if mid := middle_patronymic(respelled(name)):
+    if (mid := middle_patronymic(respelled(name))) and not is_quoted(name):
         out += [("Web mention (without the family name)", f"{name.split()[0]} {mid}"),
                 ("Web mention (without the patronymic)", f"{name.split()[0]} {name.split()[-1]}")]
     out += [("Web mention (middle name as initial)", x) for x in shortened(name)[:1]]
@@ -170,6 +173,11 @@ def named_in(text: str, name: str, country: str | None = None) -> str | None:
     share) or None."""
     flat = " ".join(re.sub(r"[^\w.' -]+", " ", text.lower()).split())
     found = [label for label, f in written_forms(name, country) if re.search(rf"(?<!\w){re.escape(f.lower())}(?!\w)", flat)]
+    if not found:
+        from panoptes import scripts
+        low = text.lower()
+        if any(f.lower() in low for f in scripts.latin_forms(name) + scripts.home_forms(name, country)):
+            return "full"
     return None if not found else "partial" if all("(without" in x for x in found) else "full"
 
 
@@ -198,6 +206,8 @@ def other_middle(name: str, shown: str) -> bool:
     """Do both give a middle name, and not the same one? Then 'Jane Ann Testman' isn't 'Jane Ruth Testman'. One that is
     missing, extra or an initial says nothing against it."""
     from panoptes.identity import middle_swapped
+    if is_quoted(name):
+        return not_the_quoted(shown)
     def words(x):                # plain() writes 'Þ.' as 'th' and 'Æ.' as 'ae': still initials, of 'Þór' and 'Ægir'
         mid = plain(respelled(x)).replace(".", "").split()[1:-1]
         return [{"th": "t", "ae": "a"}.get(w, w.replace("th", "t", 1) if w.startswith("th") else w) for w in mid]
@@ -239,3 +249,107 @@ def kinship(subject: str, other: str) -> str | None:
     if family:
         return "possibly a relative (same surname)"
     return None
+
+
+# ---- a name in quotation marks: that name and no other
+# the quoted names of the running search, each as its words without accents. A context variable, so that two searches at once
+# (the app can extend a case while another runs) don't mix.
+QUOTED: ContextVar[tuple[tuple[str, ...], ...]] = ContextVar("quoted_names", default=())
+QUOTES = re.compile("^\\s*(?:\"([^\"]+)\"|“([^”“\"]+)[”“\"]|„([^“”\"]+)[“”\"]|«\\s*([^»]+?)\\s*»|「([^」]+)」)\\s*$")
+TITLES = {"dr", "mr", "mrs", "ms", "miss", "prof", "professor", "sir", "jr", "sr", "ii", "iii", "iv", "phd", "md", "herr", "frau", "rev"}
+
+
+def quoted(text: str) -> str | None:
+    """The name inside quotation marks, when the whole input stands in them."""
+    m = QUOTES.match(text)
+    return next((" ".join(g.split()) for g in m.groups() if g), None) if m else None
+
+
+def _words(name: str) -> list[str]:
+    return [w for w in re.sub(r"[^\w' ]+|_", " ", plain(name.replace("-", ""))).split() if w]
+
+
+def only_these(names) -> None:
+    """From here on, these names mean exactly themselves."""
+    QUOTED.set(tuple(dict.fromkeys(tuple(_words(n)) for n in names if len(_words(n)) > 1)))
+
+
+def is_quoted(name: str) -> bool:
+    want = QUOTED.get()
+    return bool(want) and tuple(_words(name)) in want
+
+
+def not_the_quoted(shown: str) -> bool:
+    """A name that holds a quoted one and another name with it: 'Jane Ann Testman' or 'J. Testman' when "Jane Testman" was asked."""
+    from panoptes.knowledge import COUNTRIES, NOT_NAME_WORDS, looks_like_name
+    shown = re.sub(r"\(.*?\)|\s[|–—-]\s.*$", " ", shown)
+    have = [w for w in _words(shown) if w not in TITLES]
+    if len(have) < 2:
+        return False
+    for want in QUOTED.get():
+        first, last = want[0], want[-1]
+        if have == list(want) or sorted(have) == sorted(want):
+            return False
+    for want in QUOTED.get():
+        first, last = want[0], want[-1]
+        if not {first, last} <= set(have):
+            continue
+        a, b = have.index(first), len(have) - 1 - have[::-1].index(last)
+        between = have[a + 1:b] if a < b else []
+        if a < b and between != list(want[1:-1]):
+            return True
+        extra = [w for w in have if w not in want]
+        if extra and looks_like_name(" ".join(w for w in shown.replace(",", " ").split() if w.strip(".").lower() not in TITLES)) \
+                and not any(w in NOT_NAME_WORDS or w in COUNTRIES for w in extra):
+            return True
+    return False
+
+
+def _cased(text: str) -> str:
+    """Accents off, capitals kept."""
+    import unicodedata
+    for a, b in (("Þ", "Th"), ("þ", "th"), ("Ð", "D"), ("ð", "d"), ("Æ", "Ae"), ("æ", "ae"), ("Ø", "O"), ("ø", "o")):
+        text = text.replace(a, b)
+    return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
+
+
+def names_only_others(text: str) -> bool:
+    """Does a text name somebody with a name in between ('Jane Ann Testman') and nowhere the quoted person? False when it
+    names neither."""
+    want = QUOTED.get()
+    if not want or not text:
+        return False
+    flat = " ".join(re.sub(r"[\"“”„'’]", "", _cased(text)).split())
+    others = False
+    for words in want:
+        forms = [list(words)] + [_words(d) for d in declined(" ".join(w.capitalize() for w in words))]
+        for f in forms:
+            whole = r"[ \-_.]+".join(map(re.escape, f))
+            back = rf"{re.escape(f[-1])},? {' '.join(map(re.escape, f[:-1]))}(?! [A-Z][a-zA-Z]*\b)"
+            if re.search(rf"(?<!\w){whole}(?!\w)", flat, re.I) or re.search(rf"(?<!\w)(?i:{back})(?!\w)", flat):
+                return False
+            first, last = re.escape(f[0]), re.escape(f[-1])
+            if re.search(rf"(?<!\w)(?i:{first})(?: [A-Z][\w\-]*\.?){{1,3}} (?i:{last})(?!\w)", flat) or \
+                    re.search(rf"(?<!\w)(?i:{last}), (?i:{first}) [A-Z][\w\-]*", flat):
+                others = True
+    return others
+
+
+NAMED = ("person", "display_name", "matched_name", "full_name", "owner", "holder", "name")
+
+
+def about_another(finding) -> bool:
+    """Is this finding about somebody whose name only contains the quoted one? What was worked out, and other people around
+    the subject, are left alone."""
+    if not QUOTED.get() or finding.category in ("insight", "summary") or finding.category == "relationship" and "profile" not in finding.title.lower():
+        return False
+    d = finding.data
+    shown = [v for k in NAMED if isinstance(v := d.get(k), str)]
+    if finding.category in ("profile", "person", "alias") and "name" in finding.title.lower():
+        shown.append(finding.value)
+    if "display title" in finding.title.lower() or finding.category == "relationship" or finding.title.startswith("Wikipedia"):
+        shown.append(re.split(r"\s[|–—(-]\s?|\s@", finding.value)[0])              # 'Jane Ann Testman | @janet', 'Jane Ann Testman - painter'
+    if any(not_the_quoted(x) for x in shown):
+        return True
+    text = " · ".join(str(x) for x in (finding.title, finding.value, d.get("page_title"), d.get("snippet")) if x)
+    return names_only_others(text)

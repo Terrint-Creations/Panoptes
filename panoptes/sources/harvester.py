@@ -14,7 +14,7 @@ import httpx
 
 from panoptes.detect import social_handle
 from panoptes.models import Entity, Finding
-from panoptes.sources.base import Context, Source, extract_emails
+from panoptes.sources.base import Context, Source, code_emails, extract_emails
 from panoptes.sources.files import analyze, metadata_findings
 
 DOC_EXT = (".pdf", ".docx", ".xlsx", ".pptx")
@@ -69,6 +69,7 @@ class HarvesterSource(Source):
         start = [f"https://{domain}/", f"https://www.{domain}/"]
         queue, seen, out = list(start), set(start), []
         emails: dict[str, str] = {}
+        makers: dict[str, str] = {}
         phones: dict[str, str] = {}
         socials: dict[str, str] = {}
         hosts: set[str] = set()
@@ -92,6 +93,8 @@ class HarvesterSource(Source):
                     continue
                 for e in extract_emails(page):
                     emails.setdefault(e, url)
+                for e in code_emails(page):
+                    makers.setdefault(e, url)
                 for t in TEL.findall(page):
                     from panoptes.phones import valid as _phone_valid
                     if not _phone_valid(t, None, lenient=True):
@@ -124,6 +127,10 @@ class HarvesterSource(Source):
             own = e.endswith("@" + domain) or e.endswith("." + domain)
             out.append(Finding(category="email", title="Email on website", value=e, url=src,
                                confidence=0.85 if own else 0.65, pivots=[Entity("email", e)], **base))
+        for e, src in sorted(makers.items()):
+            if e not in emails:
+                out.append(Finding(category="web", title="Email in the site's code", value=e, url=src, confidence=0.4,
+                                   data={"note": "in the licence note of a font or script the site uses: whoever made that"}, **base))
         for p, src in phones.items():
             out.append(Finding(category="phone", title="Phone on website", value=p, url=src, confidence=0.8,
                                pivots=[Entity("phone", p)], **base))

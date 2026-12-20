@@ -321,7 +321,7 @@ class AltAccountSource(Source):
             return  # alt-hunting for an unverified lead only multiplies guesses
         catalog = {s.name: s for s in ctx.shared.get("account-catalog") or []}
         mains = [f for f in findings_for(ctx, entity, "account")
-                 if f.source == "accounts" and f.confidence >= 0.7 and f.title in catalog
+                 if "accounts" in f.sources and f.confidence >= 0.7 and f.title in catalog
                  and not f.data.get("conflicts_with")]
         if not mains:
             return
