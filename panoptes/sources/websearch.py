@@ -109,6 +109,8 @@ def FIELD_QUERIES(q: str, kind: str) -> list[tuple[str, str]]:
                                                      f'site:indiegogo.com OR site:change.org OR site:tripadvisor.com OR site:trustpilot.com)'),
                 ("Patents & books", f'{q} (site:patents.google.com OR inventor OR site:books.google.com OR site:goodreads.com/author OR '
                                     f'site:openlibrary.org OR author)'),
+                ("Travels", f'{q} (travelled OR traveled OR "exchange student" OR "study abroad" OR erasmus OR expedition OR '
+                            f'"volunteered in" OR "lived in" OR "moved to" OR trip)'),
                 ("Boats & vehicles", f'{q} (boat OR yacht OR skipper OR "race car" OR rally OR pilot OR aircraft OR truck)'),
                 ("People around them", f'{q} (obituary OR wedding OR "son of" OR "daughter of" OR married OR '
                                        f'members OR committee OR board)')]

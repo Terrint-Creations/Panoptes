@@ -191,15 +191,28 @@ class CommunityProfilesSource(ProfileReaders):
             obs = await self._json(ctx, "https://api.inaturalist.org/v1/observations",
                                    params={"user_login": me["login"], "per_page": 60, "order_by": "created_at"})
             places: dict[str, int] = {}
+            when: dict[str, set] = {}
             for x in (obs or {}).get("results", []):
                 p = ", ".join(w.strip() for w in (x.get("place_guess") or "").split(",")[-2:] if not re.search(r"\d", w))
                 if p:
                     places[p] = places.get(p, 0) + 1
+                    when.setdefault(p, set()).add(str(x.get("observed_on") or "")[:7])
+            best = None
             if places:
                 best, n = max(places.items(), key=lambda kv: kv[1])
                 if n >= 8:
                     o.field("observations mostly in", best, cat="location", conf=0.6,
                             note=f"{n} of the latest {sum(places.values())} observations")
+                else:
+                    best = None
+            # the other places they recorded wildlife, with the months: where they have been
+            for p in sorted(places, key=lambda p: -places[p])[:15]:
+                if p == best:
+                    continue
+                months = sorted(m for m in when[p] if m)
+                o.items.append(Finding("travel", "Recorded wildlife there (iNaturalist)", " · ".join(x for x in (p, months[-1] if months else "") if x),
+                                       self.name, e, 0.6, f"https://www.inaturalist.org/people/{me['login']}",
+                                       data={"date": months[-1] if months else "", "observations": places[p], "months": months[-6:], "place": p}))
         return o.items
 
     async def _on_launchpad(self, u, e, ctx):

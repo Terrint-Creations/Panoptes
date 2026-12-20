@@ -103,6 +103,7 @@
       <tr><td><code>+1 202 555 0143</code></td><td>A phone number (include the country code)</td></tr>
       <tr><td><code>Jane Doe</code>, <code>山田太郎</code>, <code>Иван Петров</code></td><td>A person's name, in any alphabet. Jane Ann Doe and J. Doe count as the same name</td></tr>
       <tr><td><code>"Jane Doe"</code></td><td>That name and no other: in quotation marks, anyone called Jane Ann Doe is left out. In the terminal, use <code>--exact</code></td></tr>
+      <tr><td><code>Jane Doe -"jdoe_other"</code></td><td>Leave out what you have ruled out: nothing that names a term with a minus before it is searched, followed or shown. Several are allowed, such as <code>-"Jane Ann Doe"</code> or <code>-@handle</code>. In the terminal, use <code>--leave-out</code></td></tr>
       <tr><td><code>example.com</code>, <code>203.0.113.7</code></td><td>A domain or an IP address</td></tr>
       <tr><td><code>Laugavegur 40, 101 Reykjavík</code></td><td>A street address: who is listed there, companies registered there, and what homes there were sold for, where the country publishes it</td></tr>
       <tr><td><code>40.6892, -74.0445</code></td><td>A location</td></tr>
@@ -219,6 +220,7 @@
     <table>
       <tr><th>Option</th><th>Effect</th></tr>
       <tr><td><code>-t, --type</code></td><td>Force the type: username, email, phone, name, company, domain, ip, location, file, crypto, onion, bssid, hash, cve, asn, vin, plate, aircraft, flight, ship, parcel, licence, link, tracker, iban, id-number, all</td></tr>
+      <tr><td><code>-L, --leave-out</code></td><td>Leave out results that name this: a username, a name or a site. Repeatable</td></tr>
       <tr><td><code>-d, --depth</code></td><td>How many hops of new leads to follow (0 to 4, default 1)</td></tr>
       <tr><td><code>-s, --scope</code></td><td>Username site list: quick, standard or full</td></tr>
       <tr><td><code>-f, --file</code></td><td>Read targets from a text file, one per line</td></tr>

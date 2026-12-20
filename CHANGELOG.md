@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.8.0 (in development)
+## 1.8.0
 
 Number plates, aircraft, flights, boats and ships are new kinds of target, and a name alone now leads to what someone owns
 and where they live. Reddit is found every time and says far more, Fiverr sellers are found, and earlier searches have a
@@ -13,8 +13,10 @@ History menu. Searches now reach registers and sites on every continent.
 - **Work, past and present.** Panoptes now reads the pages it finds for what they say: employers, former employers, offices held, boards,
   clubs and associations. A job that has ended is listed as past, and one employer named by several sources is one entry.
 - **Second round of searches.** The schools, employers, clubs and contests found with a person are searched together with the name.
-- **Travel history.** Towns where contests were held, journeys named on a page and dated photos with coordinates. None of it is used to
-  say where somebody lives.
+- **Travel history.** Where somebody has been, newest first, with the countries counted at the top: towns where contests were held,
+  speedcubing competitions (World Cube Association) and powerlifting meets, places they recorded wildlife on iNaturalist, earlier homes
+  with dates, dated photos with coordinates, and what pages say: visited, lived in, studied in, competed in, travelled to. A list such as
+  "Japan, Korea and China" is three places. None of it is used to say where somebody lives.
 - **Offices.** "Mayor of Testville" in a profile's location field is listed as an office, and a practice or business address as an office
   address. Neither is treated as a home.
 - **More competitions.** Chemistry, linguistics, Baltic informatics, the European girls' olympiads in mathematics and informatics, WorldSkills

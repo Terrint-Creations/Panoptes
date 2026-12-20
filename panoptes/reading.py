@@ -62,6 +62,7 @@ class Said:
     past: bool = False
     quote: str = ""
     minor: bool = False      # a child said to be under eighteen
+    how: str = ""            # for a trip: 'visited', 'lived', 'studied' or 'competed'
 
 
 def _sentences(text: str) -> list[str]:
@@ -217,7 +218,42 @@ def _trips(s: str, n: str) -> list[Said]:
         if place and _a_place(place) and _clean(s, m):
             when = re.search(r"\b(?:19|20)\d\d\b", s)
             out.append(Said("trip", place, when[0] if when else "", False, s[:300]))
+    # 'Jane Testman visited Japan', 'spent a semester in Spain', 'grew up in Canada', 'competed in Lund, Sweden'
+    for how, verbs in STAYS.items():
+        for m in re.finditer(rf"{n}\s*,?\s*(?:who\s+)?(?:has\s+|had\s+|also\s+|then\s+|later\s+)*(?:{verbs})\s+(?P<place>{ORG})(?:,\s+(?P<land>{ORG}))?", s):
+            if not _clean(s, m):
+                continue
+            when = re.search(r"\b(?:19|20)\d\d\b", s)
+            for place in _places(m["place"], m["land"]):
+                if not any(x.value == place for x in out):
+                    out.append(Said("trip", place, when[0] if when else "", how == "lived" and bool(re.search(r"\b(?:grew up|lived|used to)", m[0])),
+                                    s[:300], how=how))
     return out
+
+
+def _places(first: str, rest: str | None) -> list[str]:
+    """'Lund, Sweden' is one place; 'Japan, Korea and China' are three."""
+    from panoptes.knowledge import COUNTRIES
+    items = [p for x in re.split(r",\s*|\s+(?:and|og|und|och|&)\s+", ", ".join(x for x in (first, rest) if x)) if (p := _org(x))]
+    if not items or not _a_place(items[0]):
+        return []
+    if len(items) == 2 and items[1].lower() in COUNTRIES and items[0].lower() not in COUNTRIES:
+        return [f"{items[0]}, {items[1]}"]
+    if items[0].lower() in COUNTRIES:
+        return [x for x in items if _a_place(x)]
+    return items[:1]
+
+
+SPAN = r"(?:a|an|the|one|two|three|four|five|six|several|many|\d+)\s+(?:\w+\s+)?(?:days?|weeks?|months?|years?|semesters?|terms?|summers?|winters?|holidays?)"
+STAYS = {
+    "visited": rf"visited|toured|(?:holidayed|vacationed|backpacked)\s+(?:in|through|around)|spent\s+{SPAN}\s+(?:in|travell?ing)|was\s+on\s+(?:holiday|vacation)\s+in|"
+               r"heimsótti|var\s+í\s+fríi\s+á|besuchte|besökte|besøkte|visitó|a\s+visité",
+    "lived": r"(?:has\s+)?lived\s+(?:abroad\s+)?in|grew\s+up\s+in|resided\s+in|used\s+to\s+live\s+in|was\s+(?:born\s+and\s+)?raised\s+in|relocated\s+to|"
+             r"bjó\s+(?:í|á)|ólst\s+upp\s+(?:í|á)|wohnte\s+in|bodde\s+i",
+    "studied": r"studied\s+(?:abroad\s+)?in|was\s+an?\s+exchange\s+student\s+in|did\s+an?\s+exchange\s+(?:year|semester)\s+in|"
+               r"spent\s+(?:a|an|one|the)\s+(?:exchange\s+)?(?:year|semester|term)\s+(?:studying\s+)?in|var\s+skiptinemi\s+(?:í|á)|nam\s+(?:í|á)|studierte\s+in",
+    "competed": r"competed\s+in|raced\s+in|took\s+part\s+in\s+(?:a|the)\s+\w+(?:\s+\w+)?\s+in|keppti\s+(?:í|á)",
+}
 
 
 SPOUSE = r"wife|husband|spouse|eiginkona|eiginmaður|maki|ehefrau|ehemann|hustru|ektemann|épouse|époux|esposa|esposo"

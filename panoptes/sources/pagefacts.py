@@ -180,6 +180,11 @@ def finding(source: str, entity: Entity, s: Said, url: str | None, title: str, t
         relation = s.role if s.kind == "family" else s.kind
         return Finding("family", f"Said to be family ({relation})" if s.kind == "family" else "Family statement", s.value, source, entity, 0.4, url,
                        data={**data, "relation": relation, "minor": s.minor, "note": "one statement: shown in the profile only when others bear it out"})
+    if s.kind == "trip" and s.how:
+        title = {"visited": "Visited (named on a page)", "lived": "Lived there (named on a page)", "studied": "Studied there (named on a page)",
+                 "competed": "Competed there (named on a page)"}[s.how]
+        return Finding("travel", title, f"{s.value}{f' · {s.role}' if s.role else ''}", source, entity, conf, url,
+                       data={**data, "date": s.role, "role": "", "how": s.how, "past": s.past})
     if s.kind == "trip":
         return Finding("travel", "Journey (named on a page)", f"{s.value}{f' · {s.role}' if s.role else ''}", source, entity, conf, url, data={**data, "date": s.role, "role": ""})
     label = "Worked at" if s.past and s.kind == "job" else ("Former office" if s.past else WORDS[s.kind]) if s.kind != "job" else WORDS["job"]

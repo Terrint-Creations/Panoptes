@@ -482,6 +482,11 @@ def journeys(findings: list[Finding]) -> list[Finding]:
             what = f.data.get("contest") or f.data.get("event") or f.title
             out.append(Finding("travel", "Took part in a contest held there", " \u00b7 ".join(x for x in (place, year, what) if x), f.source, f.target,
                                round(f.confidence * 0.95, 3), f.url, sources=set(f.sources), data={"date": year, "from_finding": f.title}))
+    for f in findings:                         # a home with dates from a record: somewhere they lived, not where they live
+        if f.category == "location" and f.title == "Residence" and (f.data.get("from") or f.data.get("to")):
+            span = "–".join(str(f.data.get(k) or "")[:4] for k in ("from", "to")).strip("–")
+            out.append(Finding("travel", "Lived there", f"{f.value} · {span}", f.source, f.target, f.confidence, f.url, sources=set(f.sources),
+                               data={"date": str(f.data.get("to") or f.data.get("from") or "")[:10], "from_finding": f.title}))
     taken = {str(f.target): d for f in findings if f.target.kind == "file" and re.search(r"taken|original date|datetime", f.title, re.I) and (d := parse_date(f.value))}
     for f in findings:
         if f.category == "location" and f.title.endswith("GPS coordinates") and str(f.target) in taken:
@@ -489,6 +494,18 @@ def journeys(findings: list[Finding]) -> list[Finding]:
             out.append(Finding("travel", "Photo taken there", f"{f.value} \u00b7 {when}", f.source, f.target, f.confidence, f.url, sources=set(f.sources),
                                data={"date": when, "from_finding": f.title}))
     return out
+
+
+def countries_in(items) -> list[str]:
+    """The countries in a travel history, most visits first: 'Lund, Sweden · 2024' is Sweden."""
+    from panoptes.knowledge import COUNTRIES, country_of
+    from panoptes.sources.interests import country_name
+    count: dict[str, int] = {}
+    for i in items:
+        place = i.value.split(" · ")[0]
+        if (code := country_of(place)) and (name := country_name(code) or next((n.title() for n, c in COUNTRIES.items() if c == code), "")):
+            count[name] = count.get(name, 0) + 1
+    return sorted(count, key=lambda n: (-count[n], n))
 
 
 def unconfirmed_guesses(report: Report) -> set[str]:
@@ -718,6 +735,9 @@ def build_profile(report: Report | None, final: bool | None = None) -> Profile:
             items.sort(key=lambda i: (sev.get(i.severity or "info", 9), -i.confidence, i.label))
         elif key == "travel":
             items.sort(key=lambda i: (max((str(f.data.get("date") or "") for f in i.findings), default=""), i.confidence), reverse=True)
+            if (lands := countries_in(items)) and len(items) > 1:
+                items.insert(0, ProfileItem("travel:countries", "travel", "Countries", ", ".join(lands), max(i.confidence for i in items),
+                                            {s for i in items for s in i.sources}, note=f"from the {len(items)} entries below"))
         elif key == "vehicles":                                   # what it is, then where it was, newest first
             when = lambda i: max((str(f.data.get("date") or "") for f in i.findings), default="")
             items.sort(key=lambda i: (-i.score, i.label.lower(), i.value.lower()))

@@ -28,6 +28,7 @@ KEY_FACTS = (("identity", lambda x: x in ("Name", "Alias / display name") or x.l
              ("family", lambda x: True),
              ("education", lambda x: x.lower().startswith(("education", "educated at", "academic degree", "certificate", "thesis"))),
              ("legal", lambda x: "name match" not in x.lower()),
+             ("travel", lambda x: x == "Countries"),
              ("social", _accountish), ("dev", _accountish), ("gaming", _accountish))
 
 

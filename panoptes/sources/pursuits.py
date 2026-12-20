@@ -106,13 +106,34 @@ class PursuitsSource(_Named):
         d = await self._json(ctx, f"https://www.worldcubeassociation.org/api/v0/search/users?q={quote(e.value)}"
                                   f"&persons_table=true")
         out = []
-        for p in (d.get("result") or [])[:10]:
-            if not p.get("wca_id") or not same_person(p.get("name", ""), e.value):
-                continue
-            out += self._page(e, "World Cube Association", f"https://www.worldcubeassociation.org/persons/{p['wca_id']}",
+        people = [p for p in (d.get("result") or [])[:10] if p.get("wca_id") and same_person(p.get("name", ""), e.value)]
+        for p in people:
+            url = f"https://www.worldcubeassociation.org/persons/{p['wca_id']}"
+            out += self._page(e, "World Cube Association", url,
                               re.sub(r"\s*\(.*\)$", "", p["name"]), place=(p.get("country") or {}).get("name", ""),
                               competitor_id=p["wca_id"], first_competed=p["wca_id"][:4])
+            if len(people) <= 3:              # where each competition was held: a journey when it is away from home
+                comps = await self._json(ctx, f"https://www.worldcubeassociation.org/api/v0/persons/{p['wca_id']}/competitions")
+                out += self._journeys(e, url, "World Cube Association", [
+                    (c.get("city"), _country(c.get("country_iso2")), c.get("start_date"), c.get("name"), c.get("latitude_degrees"), c.get("longitude_degrees"))
+                    for c in (comps if isinstance(comps, list) else [])])
         return out
+
+    def _journeys(self, e: Entity, url: str, site: str, events, conf: float = 0.5) -> list[Finding]:
+        """Each place an event was held, once a year: (town, country, date, event, latitude, longitude)."""
+        out, seen = [], set()
+        for town, land, date, what, lat, lon in events:
+            place = ", ".join(x for x in (town, land) if x and x != "Multiple Countries")
+            year = str(date or "")[:4]
+            if not place or (place, year) in seen:
+                continue
+            seen.add((place, year))
+            data = {"date": str(date or "")[:10], "event": what, "place": place, "site": site}
+            if lat and lon:
+                data |= {"lat": lat, "lon": lon}
+            out.append(Finding("travel", f"Competed there ({site})", " · ".join(x for x in (place, str(date or "")[:10], what) if x),
+                               self.name, e, conf, url, data=data))
+        return out[:40]
 
     async def _on_uschess(self, e: Entity, ctx) -> list[Finding]:
         d = await self._json(ctx, "https://ratings-api.uschess.org/api/v1/members", params={"Fuzzy": e.value, "Size": 20})
@@ -216,6 +237,8 @@ class PursuitsSource(_Named):
                              last_meet=" · ".join(x for x in (rows[0].get("Date"), rows[0].get("MeetName"),
                                                               rows[0].get("MeetTown"), rows[0].get("MeetCountry")) if x),
                              age=f"{int(float(age['Age']))} in {age['Date'][:4]}" if age else "")
+            got += self._journeys(e, f"{site}/u/{one}", "OpenPowerlifting", [
+                (x.get("MeetTown"), x.get("MeetCountry"), x.get("Date"), x.get("MeetName"), None, None) for x in rows])
             for handle in re.findall(r"instagram\.com/([\w.]+)", head.group(1))[:1]:
                 got.append(Finding(category="alias", title="OpenPowerlifting linked instagram handle", value=handle,
                                    url=f"{site}/u/{one}", source=self.name, target=e, confidence=0.5,

@@ -242,3 +242,40 @@ def test_the_page_reader_reads_a_page_and_follows_what_it_says(monkeypatch):
     assert ("Works at (named on a page)", "Testco Ltd \u00b7 head of sales") in got
     assert ("Worked at (named on a page)", "Sample Hospital \u00b7 nurse") in got
     assert asked == ['"Jane Testman" Testco Ltd']
+
+
+@pytest.mark.parametrize("text, place, how", [
+    ("Jane Testman visited Japan in 2019.", "Japan", "visited"),
+    ("Jane Testman grew up in Canada.", "Canada", "lived"),
+    ("Jane Testman, who competed in Lund, Sweden in 2024, won.", "Lund, Sweden", "competed"),
+    ("Jane Testman was an exchange student in Germany in 2015.", "Germany", "studied"),
+])
+def test_where_a_page_says_they_have_been(text, place, how):
+    got = [x for x in read(text, NAME) if x.kind == "trip"]
+    assert [(x.value, x.how) for x in got] == [(place, how)]
+
+
+@pytest.mark.parametrize("text", ["Jane Testman visited the Museum of Modern Art.", "Jane Testman never visited France.",
+                                  "Jane Testman competed in the 100m final.", "Bob Wrong visited Japan with friends.",
+                                  "Jane Testman played in Norway in 2018."])
+def test_not_a_journey(text):
+    assert not [x for x in read(text, NAME) if x.kind == "trip"]
+
+
+def test_a_list_of_countries_is_several_journeys():
+    got = [x.value for x in read("Jane Testman visited Japan, Korea and China.", NAME) if x.kind == "trip"]
+    assert got == ["Japan", "Korea", "China"]
+
+
+def test_travel_history_lists_the_countries_and_past_homes():
+    from panoptes.profile import journeys
+    r = Report(targets=[JANE])
+    home = Finding("location", "Residence", "Oslo", "wikidata", JANE, 0.9, "https://wd.example/1", data={"from": "2010-01-01", "to": "2014-06-01"})
+    trips = [Finding("travel", "Competed there (World Cube Association)", f"{p} · {d}", "pursuits", JANE, 0.9, f"https://wca.example/{i}", data={"date": d})
+             for i, (p, d) in enumerate((("Lund, Sweden", "2024-03-01"), ("Malmö, Sweden", "2023-03-01"), ("Shanghai, China", "2022-07-01")))]
+    assert [f.value for f in journeys([home])] == ["Oslo · 2010–2014"]
+    for f in [home, *trips]:
+        r.add(f)
+    travel = build_profile(r, final=True).section("travel").items
+    assert travel[0].label == "Countries" and travel[0].value.startswith("Sweden, ")
+    assert {"Oslo · 2010–2014", "Lund, Sweden · 2024-03-01"} <= {i.value for i in travel}
